@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.44.0";
+const APP_VERSION = "0.45.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -147,7 +147,7 @@ function renderSyncDevices() {
     const row = (name, version, when, latest) => {
         const outdated = deviceVersionBehind(version, latest);
         const versionColor = outdated ? "var(--accent-yellow)" : "var(--accent-green)";
-        return `<div style="display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px solid rgba(255,255,255,0.05);">
+        return `<div style="display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px solid rgba(var(--fg-rgb), 0.05);">
             <span style="color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${name}</span>
             <span style="white-space:nowrap;">
                 <strong style="color:${versionColor}; font-family:monospace;">v${escapeHtmlSafe(version || "?")}</strong>
@@ -326,10 +326,46 @@ const SIZE_PRESETS = {
 // Chart Instance
 let usageChartInstance = null;
 
+/* Light / dark theme: per device in localStorage; nothing stored = follow the system. */
+const THEME_KEY = "ud_theme";
+function storedTheme() {
+    try { const t = localStorage.getItem(THEME_KEY); return t === "light" || t === "dark" ? t : null; } catch (_) { return null; }
+}
+function isLightTheme() {
+    const t = document.documentElement.dataset.theme;
+    if (t) return t === "light";
+    return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+}
+function themeVar(name, fallback) {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+}
+function applyTheme() {
+    const html = typeof document !== "undefined" && document.documentElement;
+    if (!html || !html.dataset) return;
+    const t = storedTheme();
+    if (t) html.dataset.theme = t;
+    else delete html.dataset.theme;
+    const meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", isLightTheme() ? "#f3f5fa" : "#0a0e17");
+}
+function initThemeToggle() {
+    const rerender = () => { applyTheme(); if (usageChartInstance) renderAnalyticsChart(); };
+    const btn = document.getElementById("btn-theme-toggle");
+    if (btn) btn.addEventListener("click", () => {
+        try { localStorage.setItem(THEME_KEY, isLightTheme() ? "dark" : "light"); } catch (_) {}
+        rerender();
+    });
+    const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+    if (mq && mq.addEventListener) mq.addEventListener("change", () => { if (!storedTheme()) rerender(); });
+}
+applyTheme();
+
 /* ==========================================================================
    INITIALIZATION & AUTHENTICATION
    ========================================================================== */
 document.addEventListener("DOMContentLoaded", () => {
+    initThemeToggle();
     setupEventListeners();
     initUsageByModel();
     initApp();
@@ -1457,7 +1493,7 @@ function renderBlockFabMenu() {
             return `<button class="add-block-item fab-restore-item" data-restore-idx="${i}">
                 <span class="block-toggle-dot" style="background:var(--color-${meta.cls});"></span>
                 <span style="flex:1;text-align:left;">${label}</span>
-                <span style="font-size:0.72rem;color:#86efac;"><i class="fa-solid fa-rotate-left"></i> Restore</span>
+                <span style="font-size:0.72rem;color:var(--green-text, #86efac);"><i class="fa-solid fa-rotate-left"></i> Restore</span>
             </button>`;
         }).join("");
     }
@@ -2878,17 +2914,17 @@ function renderAnalyticsChart() {
             maintainAspectRatio: false,
             plugins: {
                 legend: {
-                    labels: { color: "#9ca3af", font: { family: "Inter" } }
+                    labels: { color: themeVar("--text-muted", "#9ca3af"), font: { family: "Inter" } }
                 }
             },
             scales: {
                 x: {
-                    grid: { color: "rgba(255,255,255,0.03)" },
-                    ticks: { color: "#9ca3af" }
+                    grid: { color: "rgba(" + themeVar("--fg-rgb", "255,255,255") + "," + (isLightTheme() ? "0.08" : "0.03") + ")" },
+                    ticks: { color: themeVar("--text-muted", "#9ca3af") }
                 },
                 y: {
-                    grid: { color: "rgba(255,255,255,0.03)" },
-                    ticks: { color: "#9ca3af", precision: 0 }
+                    grid: { color: "rgba(" + themeVar("--fg-rgb", "255,255,255") + "," + (isLightTheme() ? "0.08" : "0.03") + ")" },
+                    ticks: { color: themeVar("--text-muted", "#9ca3af"), precision: 0 }
                 }
             }
         }
@@ -3456,7 +3492,7 @@ function setupEventListeners() {
     const pairingInput = document.getElementById("pairing-input-url");
     if (pairingInput) {
         pairingInput.addEventListener("focus", () => { pairingInput.style.borderColor = "var(--color-gemini)"; });
-        pairingInput.addEventListener("blur",  () => { pairingInput.style.borderColor = "rgba(255,255,255,0.08)"; });
+        pairingInput.addEventListener("blur",  () => { pairingInput.style.borderColor = "rgba(var(--fg-rgb), 0.08)"; });
     }
 
     // Profile bar: "+ Add profile" button and add-profile panel controls
@@ -4005,9 +4041,9 @@ function showToast(message) {
         position: "fixed",
         bottom: "24px",
         right: "24px",
-        background: "rgba(18, 18, 26, 0.95)",
-        border: "1px solid rgba(255, 255, 255, 0.08)",
-        color: "#ffffff",
+        background: "rgba(var(--surface-rgb, 18, 18, 26), 0.95)",
+        border: "1px solid rgba(var(--fg-rgb), 0.08)",
+        color: "var(--text-strong, #ffffff)",
         padding: "12px 20px",
         borderRadius: "8px",
         boxShadow: "0 8px 30px rgba(0, 0, 0, 0.6)",
@@ -5122,7 +5158,7 @@ function weekDonutHTML(cls, sec) {
         : "";
     return `<div class="week-donut" title="Week: ${Math.round(used)}% used">
         <svg class="progress-ring" width="92" height="92" viewBox="0 0 92 92">
-            <circle cx="46" cy="46" r="${r}" fill="#10142a" stroke="rgba(255,255,255,0.07)" stroke-width="8"/>
+            <circle cx="46" cy="46" r="${r}" style="fill:var(--surface-solid, #10142a);stroke:rgba(var(--fg-rgb), 0.07)" stroke-width="8"/>
             ${timer}
             <circle class="progress-ring__circle ${cls}-stroke week-donut__arc" cx="46" cy="46" r="${r}" stroke-width="8" fill="none"
                 style="stroke-dasharray:${c} ${c}; stroke-dashoffset:${c - (used / 100) * c};"/>
@@ -5212,7 +5248,7 @@ function buildSnapshotCard(provider, profile) {
             <div class="progress-ring-container" style="width:130px;height:130px;">
                 <svg class="progress-ring" width="130" height="130">
                     ${timerHTML}
-                    <circle class="progress-ring__circle-bg" stroke="rgba(255,255,255,0.04)" stroke-width="11" fill="transparent" r="${r}" cx="65" cy="65"/>
+                    <circle class="progress-ring__circle-bg" style="stroke:rgba(var(--fg-rgb), 0.04)" stroke-width="11" fill="transparent" r="${r}" cx="65" cy="65"/>
                     <circle class="progress-ring__circle ${meta.cls}-stroke" stroke-width="11" fill="transparent" r="${r}" cx="65" cy="65"
                         style="stroke-dasharray:${circ} ${circ}; stroke-dashoffset:${offset};"/>
                 </svg>
@@ -6175,7 +6211,7 @@ function renderMultiProfileCards() {
             const labelEl = btn.closest(".provider-meta").querySelector(".card-label-display");
             if (!labelEl || labelEl.querySelector("input")) return; // al actief
             const prev = labelEl.innerHTML;
-            labelEl.innerHTML = `<input class="card-label-input" type="text" value="${escapeHtmlSafe(current)}" placeholder="${escapeHtmlSafe(provName + " · " + (profile.label || ""))}" maxlength="40" style="width:100%;font-size:inherit;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);border-radius:4px;color:inherit;padding:1px 4px;">`;
+            labelEl.innerHTML = `<input class="card-label-input" type="text" value="${escapeHtmlSafe(current)}" placeholder="${escapeHtmlSafe(provName + " · " + (profile.label || ""))}" maxlength="40" style="width:100%;font-size:inherit;background:rgba(var(--fg-rgb), 0.08);border:1px solid rgba(var(--fg-rgb), 0.2);border-radius:4px;color:inherit;padding:1px 4px;">`;
             const input = labelEl.querySelector("input");
             input.focus();
             input.select();
@@ -7426,6 +7462,6 @@ function setQRScannerMsg(text, isError = false) {
     const msg = document.getElementById("qr-scanner-msg");
     if (msg) {
         msg.textContent = text;
-        msg.style.color = isError ? "var(--accent-red)" : "rgba(255,255,255,0.55)";
+        msg.style.color = isError ? "var(--accent-red)" : "rgba(var(--fg-rgb), 0.55)";
     }
 }

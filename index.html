@@ -9,7 +9,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.44.0">
+    <meta name="theme-color" content="#0a0e17">
+    <meta name="color-scheme" content="dark light">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.45.0">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,7 +22,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.44.0">
+    <link rel="stylesheet" href="style.css?v=0.45.0">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -68,7 +70,7 @@
             <div id="auth-message" class="auth-message error" style="display: none;"></div>
 
             <!-- Mobile Pairing Panel (back-up fallback) -->
-            <div id="mobile-pairing-section" class="mobile-pairing-section mt-4" style="border-top: 1px solid rgba(255,255,255,0.06); padding-top: 20px; margin-top: 20px; text-align: center;">
+            <div id="mobile-pairing-section" class="mobile-pairing-section mt-4" style="border-top: 1px solid rgba(var(--fg-rgb), 0.06); padding-top: 20px; margin-top: 20px; text-align: center;">
                 <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">Pair this device as a mobile client:</p>
 
                 <!-- QR Scanner knop (primaire actie) -->
@@ -83,7 +85,7 @@
                         Or enter pairing URL manually
                     </summary>
                     <div class="form-group" style="margin-bottom: 12px;">
-                        <input type="text" id="pairing-input-url" placeholder="Paste the full pairing URL from your PC here" style="font-size: 0.85rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; color: #fff; width: 100%; padding: 10px 12px; box-sizing: border-box; transition: border-color 0.2s;">
+                        <input type="text" id="pairing-input-url" placeholder="Paste the full pairing URL from your PC here" style="font-size: 0.85rem; background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08); border-radius: 6px; color: var(--text-strong, #fff); width: 100%; padding: 10px 12px; box-sizing: border-box; transition: border-color 0.2s;">
                     </div>
                     <button type="button" id="btn-submit-pairing-url" class="btn-secondary w-100" style="padding: 10px 16px; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; gap: 8px;">
                         <i class="fa-solid fa-link"></i> Pair & Activate
@@ -93,10 +95,10 @@
         </div>
 
         <!-- QR SCANNER MODAL -->
-        <div id="qr-scanner-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.96); z-index:99999; flex-direction:column; align-items:center; justify-content:center; padding:20px; box-sizing:border-box;">
+        <div id="qr-scanner-modal" style="display:none; position:fixed; inset:0; background:rgba(var(--sink-rgb, 0,0,0), calc(0.96 * var(--sink-k, 1))); z-index:99999; flex-direction:column; align-items:center; justify-content:center; padding:20px; box-sizing:border-box;">
             <div style="width:100%; max-width:420px; text-align:center;">
-                <h2 style="margin:0 0 6px; font-size:1.1rem; color:#fff;">Scan QR Code</h2>
-                <p id="qr-scanner-msg" style="font-size:0.8rem; color:rgba(255,255,255,0.55); margin:0 0 16px;">Point your camera at the QR code shown on your PC.</p>
+                <h2 style="margin:0 0 6px; font-size:1.1rem; color: var(--text-strong, #fff);">Scan QR Code</h2>
+                <p id="qr-scanner-msg" style="font-size:0.8rem; color:rgba(var(--fg-rgb), 0.55); margin:0 0 16px;">Point your camera at the QR code shown on your PC.</p>
 
                 <!-- Live camera preview -->
                 <div style="position:relative; width:100%; max-width:320px; margin:0 auto 16px;">
@@ -109,14 +111,14 @@
 
                 <!-- iOS fallback: foto uploaden -->
                 <div id="qr-file-fallback" style="display:none; margin-bottom:16px;">
-                    <p style="font-size:0.78rem; color:rgba(255,255,255,0.5); margin-bottom:10px;">Live camera not available on this browser.<br>Take a photo of the QR code instead:</p>
-                    <label style="display:inline-flex; align-items:center; gap:8px; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); color:#fff; padding:10px 20px; border-radius:8px; cursor:pointer; font-size:0.85rem;">
+                    <p style="font-size:0.78rem; color:rgba(var(--fg-rgb), 0.5); margin-bottom:10px;">Live camera not available on this browser.<br>Take a photo of the QR code instead:</p>
+                    <label style="display:inline-flex; align-items:center; gap:8px; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); color: var(--text-strong, #fff); padding:10px 20px; border-radius:8px; cursor:pointer; font-size:0.85rem;">
                         <i class="fa-solid fa-camera"></i> Take Photo
                         <input type="file" id="qr-file-input" accept="image/*" capture="environment" style="display:none;">
                     </label>
                 </div>
 
-                <button type="button" id="btn-close-qr-scanner" style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); color:rgba(255,255,255,0.7); padding:10px 28px; border-radius:8px; font-size:0.85rem; cursor:pointer;">
+                <button type="button" id="btn-close-qr-scanner" style="background:rgba(var(--fg-rgb), 0.08); border:1px solid rgba(var(--fg-rgb), 0.12); color:rgba(var(--fg-rgb), 0.7); padding:10px 28px; border-radius:8px; font-size:0.85rem; cursor:pointer;">
                     <i class="fa-solid fa-xmark"></i> Cancel
                 </button>
             </div>
@@ -156,6 +158,9 @@
                         <button id="btn-sync-all" class="btn-sync-header" title="Refresh usage data from Claude &amp; ChatGPT">
                             <i class="fa-solid fa-arrows-rotate"></i>
                         </button>
+                        <button id="btn-theme-toggle" class="btn-sync-header theme-toggle" title="Light / dark" aria-label="Toggle light or dark">
+                            <i class="fa-solid fa-sun"></i><i class="fa-solid fa-moon"></i>
+                        </button>
                     </div>
 
                     <!-- Persistente refresh-statusbalk (aangevraagd → PC gezien → klaar / fout) -->
@@ -166,7 +171,7 @@
                         <button id="btn-profile-switcher" class="profile-switcher-btn" title="Switch profile">
                             <span class="ps-avatar">
                                 <img src="assets/profile-avatar.svg" alt="">
-                                <span id="ps-status-dot" class="ps-status-dot" style="background:rgba(255,255,255,0.2);"></span>
+                                <span id="ps-status-dot" class="ps-status-dot" style="background:rgba(var(--fg-rgb), 0.2);"></span>
                             </span>
                             <span id="ps-label">Dashboard</span>
                             <i class="fa-solid fa-chevron-down ps-chevron"></i>
@@ -216,10 +221,10 @@
                     <div id="getting-started-banner" style="display:none; background:rgba(99,102,241,0.1); border:1px solid rgba(99,102,241,0.3); border-radius:12px; padding:14px 18px; margin-bottom:18px;">
                         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
                             <div>
-                                <div style="font-size:0.9rem; font-weight:600; color:#fff; margin-bottom:6px;">
+                                <div style="font-size:0.9rem; font-weight:600; color: var(--text-strong, #fff); margin-bottom:6px;">
                                     <i class="fa-solid fa-gauge-high" style="color:var(--color-gemini); margin-right:7px;"></i>Welcome to Usage Dashboard
                                 </div>
-                                <p style="font-size:0.78rem; color:rgba(255,255,255,0.6); margin:0 0 10px; line-height:1.5;">
+                                <p style="font-size:0.78rem; color:rgba(var(--fg-rgb), 0.6); margin:0 0 10px; line-height:1.5;">
                                     Open a page below in Chrome — the extension will automatically read your usage data and show it here.
                                 </p>
                                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -234,17 +239,17 @@
                                     </a>
                                 </div>
                             </div>
-                            <button id="btn-dismiss-banner" style="background:none;border:none;color:rgba(255,255,255,0.4);cursor:pointer;font-size:1rem;padding:0;flex-shrink:0;" title="Dismiss">
+                            <button id="btn-dismiss-banner" style="background:none;border:none;color:rgba(var(--fg-rgb), 0.4);cursor:pointer;font-size:1rem;padding:0;flex-shrink:0;" title="Dismiss">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
                         </div>
                         <!-- Name prompt (shown when still "Dashboard User") -->
-                        <div id="name-prompt" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid rgba(255,255,255,0.07);">
-                            <p style="font-size:0.75rem; color:rgba(255,255,255,0.5); margin:0 0 7px;">
+                        <div id="name-prompt" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid rgba(var(--fg-rgb), 0.07);">
+                            <p style="font-size:0.75rem; color:rgba(var(--fg-rgb), 0.5); margin:0 0 7px;">
                                 <i class="fa-solid fa-id-badge" style="color:var(--color-gemini);"></i> Give this Chrome profile a name so you recognise it in the dashboard:
                             </p>
                             <div style="display:flex; gap:8px;">
-                                <input type="text" id="banner-profile-name" placeholder="e.g. Rob – Personal" style="font-size:0.85rem; background:rgba(0,0,0,0.3); border:1px solid rgba(255,255,255,0.1); border-radius:6px; color:#fff; flex:1; padding:7px 10px; box-sizing:border-box;">
+                                <input type="text" id="banner-profile-name" placeholder="e.g. Rob – Personal" style="font-size:0.85rem; background:rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border:1px solid rgba(var(--fg-rgb), 0.1); border-radius:6px; color: var(--text-strong, #fff); flex:1; padding:7px 10px; box-sizing:border-box;">
                                 <button type="button" id="btn-banner-save-name" class="btn-primary" style="padding:0 16px; font-size:0.82rem;">Save name</button>
                             </div>
                         </div>
@@ -295,7 +300,7 @@
                                 <!-- Profile chips (multi-profile combined view) -->
                                 <div class="profile-chips" id="profile-chips-claude"></div>
                                 <!-- Empty state: shown when not yet synced -->
-                                <div id="empty-state-claude" style="display:none; margin:8px 0 4px; padding:8px 10px; background:rgba(242,140,40,0.07); border:1px solid rgba(242,140,40,0.2); border-radius:8px; font-size:0.75rem; color:rgba(255,255,255,0.6); line-height:1.5;">
+                                <div id="empty-state-claude" style="display:none; margin:8px 0 4px; padding:8px 10px; background:rgba(242,140,40,0.07); border:1px solid rgba(242,140,40,0.2); border-radius:8px; font-size:0.75rem; color:rgba(var(--fg-rgb), 0.6); line-height:1.5;">
                                     <i class="fa-solid fa-circle-info" style="color:var(--color-claude); margin-right:5px;"></i>
                                     Open <a href="https://claude.ai/settings/usage" target="_blank" style="color:var(--color-claude); font-weight:600;">claude.ai/settings/usage</a> to load your data.
                                 </div>
@@ -398,7 +403,7 @@
                                 <!-- Profile chips (multi-profile combined view) -->
                                 <div class="profile-chips" id="profile-chips-chatgpt"></div>
                                 <!-- Empty state: shown when not yet synced -->
-                                <div id="empty-state-chatgpt" style="display:none; margin:8px 0 4px; padding:8px 10px; background:rgba(16,185,129,0.07); border:1px solid rgba(16,185,129,0.2); border-radius:8px; font-size:0.75rem; color:rgba(255,255,255,0.6); line-height:1.5;">
+                                <div id="empty-state-chatgpt" style="display:none; margin:8px 0 4px; padding:8px 10px; background:rgba(16,185,129,0.07); border:1px solid rgba(16,185,129,0.2); border-radius:8px; font-size:0.75rem; color:rgba(var(--fg-rgb), 0.6); line-height:1.5;">
                                     <i class="fa-solid fa-circle-info" style="color:var(--color-chatgpt); margin-right:5px;"></i>
                                     Open <a href="https://chatgpt.com/settings/usage?tab=overview" target="_blank" style="color:var(--color-chatgpt); font-weight:600;">chatgpt.com usage</a> to load your data.
                                 </div>
@@ -813,7 +818,7 @@
                                             </span>
                                         </div>
                                         <div id="sync-devices-list" style="margin-top: 8px; font-size: 0.75rem;">Loading…</div>
-                                        <div id="build-info-slot" style="margin-top: 8px; font-size: 0.7rem; font-family: monospace; color: rgba(255,255,255,0.45); letter-spacing: 0.3px;">Loading build info...</div>
+                                        <div id="build-info-slot" style="margin-top: 8px; font-size: 0.7rem; font-family: monospace; color: rgba(var(--fg-rgb), 0.45); letter-spacing: 0.3px;">Loading build info...</div>
                                     </div>
 
                                     <div class="status-item-box" id="sync-setup-box">
@@ -827,7 +832,7 @@
                                             <div class="form-group" style="margin-bottom: 14px;">
                                                 <label for="sync-profile-label" style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 6px;"><i class="fa-solid fa-id-badge" style="color: var(--color-gemini);"></i> My profile name</label>
                                                 <div style="display: flex; gap: 8px;">
-                                                    <input type="text" id="sync-profile-label" placeholder="e.g. Rob – Personal" style="font-size: 0.85rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; color: #fff; flex: 1; padding: 8px 10px; box-sizing: border-box;">
+                                                    <input type="text" id="sync-profile-label" placeholder="e.g. Rob – Personal" style="font-size: 0.85rem; background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08); border-radius: 6px; color: var(--text-strong, #fff); flex: 1; padding: 8px 10px; box-sizing: border-box;">
                                                     <button type="button" id="btn-save-profile-label" class="btn-secondary" style="padding: 0 12px;" title="Save name">
                                                         <i class="fa-solid fa-floppy-disk"></i>
                                                     </button>
@@ -838,7 +843,7 @@
                                             <p class="desc mb-2" style="font-size: 0.78rem;">Create or join a sync.</p>
                                             <div class="form-group" style="margin-bottom: 12px; text-align: left;">
                                                 <label for="sync-provider-select" style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 6px;"><i class="fa-solid fa-bolt" style="color: var(--color-gemini);"></i> Connection</label>
-                                                <select id="sync-provider-select" style="font-size: 0.82rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; color: #fff; width: 100%; padding: 9px 10px; box-sizing: border-box;">
+                                                <select id="sync-provider-select" style="font-size: 0.82rem; background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08); border-radius: 6px; color: var(--text-strong, #fff); width: 100%; padding: 9px 10px; box-sizing: border-box;">
                                                     <option value="npoint" selected>Default &middot; works everywhere (a bit slower)</option>
                                                     <option value="firebase">Firebase &middot; faster realtime sync</option>
                                                 </select>
@@ -854,9 +859,9 @@
                                             </div>
 
                                             <!-- Join panel (hidden by default) -->
-                                            <div id="join-sync-panel" style="display:none; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 12px; margin-top: 8px;">
+                                            <div id="join-sync-panel" style="display:none; background: rgba(var(--sink-rgb, 0,0,0), calc(0.2 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08); border-radius: 8px; padding: 12px; margin-top: 8px;">
                                                 <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px;">Paste the primary profile’s pairing URL.</p>
-                                                <input type="text" id="join-sync-url-input" placeholder="https://diederencustomsolutions.github.io/usage-dashboard/index.html?key=...&bin=..." style="font-size: 0.78rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; color: #fff; width: 100%; padding: 8px 10px; box-sizing: border-box; margin-bottom: 8px;">
+                                                <input type="text" id="join-sync-url-input" placeholder="https://diederencustomsolutions.github.io/usage-dashboard/index.html?key=...&bin=..." style="font-size: 0.78rem; background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08); border-radius: 6px; color: var(--text-strong, #fff); width: 100%; padding: 8px 10px; box-sizing: border-box; margin-bottom: 8px;">
                                                 <button type="button" id="btn-submit-join-sync" class="btn-primary w-100" style="font-size: 0.82rem; padding: 9px;">
                                                     <i class="fa-solid fa-plug"></i> Connect to this sync
                                                 </button>
@@ -868,7 +873,7 @@
                                             <div class="form-group mb-3" id="active-profile-label-row">
                                                 <label style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 6px;"><i class="fa-solid fa-id-badge" style="color: var(--color-gemini);"></i> My profile name</label>
                                                 <div style="display: flex; gap: 8px;">
-                                                    <input type="text" id="sync-profile-label-active" placeholder="e.g. Rob – Personal" style="font-size: 0.85rem; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; color: #fff; flex: 1; padding: 8px 10px; box-sizing: border-box;">
+                                                    <input type="text" id="sync-profile-label-active" placeholder="e.g. Rob – Personal" style="font-size: 0.85rem; background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08); border-radius: 6px; color: var(--text-strong, #fff); flex: 1; padding: 8px 10px; box-sizing: border-box;">
                                                     <button type="button" id="btn-save-profile-label-active" class="btn-secondary" style="padding: 0 12px;" title="Save name">
                                                         <i class="fa-solid fa-floppy-disk"></i>
                                                     </button>
@@ -886,7 +891,7 @@
                                             <div class="form-group mb-2">
                                                 <label style="font-size: 0.75rem; color: var(--text-muted);">Your Unique Pairing Code (Secret):</label>
                                                 <div style="display: flex; gap: 8px;">
-                                                    <input type="text" id="sync-pairing-key" readonly style="font-family: monospace; font-size: 1.05rem; font-weight: bold; text-align: center; background: rgba(0,0,0,0.4); border: 1px solid var(--color-gemini); color: #fff; flex: 1; letter-spacing: 2px;" value="">
+                                                    <input type="text" id="sync-pairing-key" readonly style="font-family: monospace; font-size: 1.05rem; font-weight: bold; text-align: center; background: rgba(var(--sink-rgb, 0,0,0), calc(0.4 * var(--sink-k, 1))); border: 1px solid var(--color-gemini); color: var(--text-strong, #fff); flex: 1; letter-spacing: 2px;" value="">
                                                     <button type="button" id="btn-copy-pairing-key" class="btn-secondary" style="padding: 0 12px;" title="Copy Code">
                                                         <i class="fa-solid fa-copy"></i>
                                                     </button>
@@ -896,7 +901,7 @@
                                             <div class="form-group mb-2">
                                                 <label style="font-size: 0.75rem; color: var(--text-muted);"><i class="fa-solid fa-server" style="color: var(--color-gemini);"></i> PWA host for your phone</label>
                                                 <div style="display: flex; gap: 8px;">
-                                                    <input type="text" id="sync-pwa-host" style="font-family: monospace; font-size: 0.78rem; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.12); color: #fff; flex: 1; padding: 6px 8px; border-radius: 6px;" placeholder="https://diederencustomsolutions.github.io/usage-dashboard">
+                                                    <input type="text" id="sync-pwa-host" style="font-family: monospace; font-size: 0.78rem; background: rgba(var(--sink-rgb, 0,0,0), calc(0.4 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.12); color: var(--text-strong, #fff); flex: 1; padding: 6px 8px; border-radius: 6px;" placeholder="https://diederencustomsolutions.github.io/usage-dashboard">
                                                     <button type="button" id="btn-save-pwa-host" class="btn-secondary" style="padding: 0 12px;" title="Save host">
                                                         <i class="fa-solid fa-floppy-disk"></i>
                                                     </button>
@@ -911,7 +916,7 @@
                                             </ol>
 
                                             <!-- QR Code / Link container -->
-                                            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 12px; margin-top: 8px; gap: 8px; width: 100%;">
+                                            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(var(--fg-rgb), 0.03); border: 1px solid rgba(var(--fg-rgb), 0.06); border-radius: 8px; padding: 12px; margin-top: 8px; gap: 8px; width: 100%;">
                                                 <div id="sync-qrcode" style="padding: 8px; background: white; border-radius: 4px; display: inline-block;">
                                                     <!-- Dynamic QR Code will render here -->
                                                 </div>
@@ -1062,7 +1067,7 @@
                                                 <strong>Sync Log (Debug):</strong>
                                                 <button id="btn-clear-sync-logs" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem;"><i class="fa-solid fa-eraser"></i> Clear</button>
                                             </div>
-                                            <div id="sync-debug-logs" class="font-mono" style="background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.06); border-radius: 4px; padding: 10px; font-size: 0.75rem; max-height: 180px; overflow-y: auto; color: #a0aec0; margin-top: 5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; user-select: text; -webkit-user-select: text;">
+                                            <div id="sync-debug-logs" class="font-mono" style="background: rgba(var(--sink-rgb, 0,0,0), calc(0.25 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.06); border-radius: 4px; padding: 10px; font-size: 0.75rem; max-height: 180px; overflow-y: auto; color: var(--text-muted2, #a0aec0); margin-top: 5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; user-select: text; -webkit-user-select: text;">
                                                 No sync entries yet.
                                             </div>
                                         </div>
@@ -1107,20 +1112,20 @@
             <!-- Add profile panel -->
             <div id="add-profile-panel" class="sidebar-add-profile-panel" style="display:none;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                    <h4 style="margin:0; font-size:0.9rem; color:#fff;"><i class="fa-solid fa-user-plus" style="color:var(--color-gemini);margin-right:8px;"></i>Add another Chrome profile</h4>
+                    <h4 style="margin:0; font-size:0.9rem; color: var(--text-strong, #fff);"><i class="fa-solid fa-user-plus" style="color:var(--color-gemini);margin-right:8px;"></i>Add another Chrome profile</h4>
                     <button id="btn-close-add-profile" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:1rem;padding:0;"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <div style="margin-bottom:16px;">
                     <label style="font-size:0.75rem;color:var(--text-muted);display:block;margin-bottom:6px;"><i class="fa-solid fa-id-badge" style="color:var(--color-gemini);"></i> Your name for this Chrome profile</label>
                     <div style="display:flex;gap:8px;">
-                        <input type="text" id="dashboard-profile-name" placeholder="e.g. Rob – Personal" style="font-size:0.85rem;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);border-radius:6px;color:#fff;flex:1;padding:8px 10px;box-sizing:border-box;">
+                        <input type="text" id="dashboard-profile-name" placeholder="e.g. Rob – Personal" style="font-size:0.85rem;background:rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1)));border:1px solid rgba(var(--fg-rgb), 0.08);border-radius:6px;color: var(--text-strong, #fff);flex:1;padding:8px 10px;box-sizing:border-box;">
                         <button type="button" id="btn-save-dashboard-profile-name" class="btn-secondary" style="padding:0 14px;">Save</button>
                     </div>
                 </div>
                 <div id="add-profile-share-section">
-                    <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;"><strong style="color:#fff;">To add another Chrome profile:</strong> send this invite link to the other profile.</p>
+                    <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;"><strong style="color: var(--text-strong, #fff);">To add another Chrome profile:</strong> send this invite link to the other profile.</p>
                     <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;">
-                        <div id="add-profile-url" style="font-family:monospace;font-size:0.72rem;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.07);padding:8px 10px;border-radius:6px;word-break:break-all;color:var(--color-gemini);flex:1;line-height:1.4;">No sync configured yet — generate a pairing code first in Settings.</div>
+                        <div id="add-profile-url" style="font-family:monospace;font-size:0.72rem;background:rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1)));border:1px solid rgba(var(--fg-rgb), 0.07);padding:8px 10px;border-radius:6px;word-break:break-all;color:var(--color-gemini);flex:1;line-height:1.4;">No sync configured yet — generate a pairing code first in Settings.</div>
                         <button type="button" id="btn-copy-add-profile-url" class="btn-secondary" style="padding:0 12px;flex-shrink:0;" title="Copy URL"><i class="fa-solid fa-copy"></i></button>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
@@ -1222,6 +1227,6 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="app.js?v=0.44.0"></script>
+    <script src="app.js?v=0.45.0"></script>
 </body>
 </html>
