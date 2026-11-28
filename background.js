@@ -478,7 +478,7 @@ async function handleTabSync(provider, data) {
     // Registreer succesvolle sync zodat de scrape-fout-timer weet dat er data ontvangen is.
     const receivedAt = Date.now();
     chrome.storage.local.set({ [`lt_sync_done_${provider}`]: receivedAt });
-    if (provider === "chatgpt") {
+    if (provider === "chatgpt" && !data.noSubscription) {
         const log = await fetchCodexModelUsage(data.modelUsage?.checkedAt || receivedAt);
         if (log) data = { ...data, modelUsageLog: log };
     }
@@ -495,7 +495,24 @@ async function handleTabSync(provider, data) {
             
             const user = users[currentUser];
             if (!user.syncStatus) user.syncStatus = {};
-            
+
+            // Subscription ended (ChatGPT 402 on every account): drop the figures so the tile
+            // hides, and remember it so a later measurement can bring the tile back.
+            if (data && data.noSubscription) {
+                user.syncStatus.ended = { ...(user.syncStatus.ended || {}), [provider]: receivedAt };
+                user.syncStatus[provider] = null;
+                if (provider === "chatgpt") user.syncStatus.codex = null;
+                chrome.storage.local.set({ lt_users: users }, () => {
+                    broadcastStateUpdate();
+                    pushUserDataToCloud(user).then(resolve).catch(reject);
+                });
+                return;
+            }
+            if (user.syncStatus.ended && user.syncStatus.ended[provider]) {
+                delete user.syncStatus.ended[provider];
+                if (provider === "codex") delete user.syncStatus.ended.chatgpt;
+            }
+
             // Save current timestamp and provider details
             const prevStatus = user.syncStatus[provider] || {};
             // An overlapping ChatGPT measurement may have completed its local fetch first.
@@ -813,6 +830,9 @@ function cs2NewerSyncStatus(oldS, newS) {
     const out = Object.assign({}, newS || {});
     for (const k of Object.keys(oldS || {})) {
         const o = oldS[k], n = out[k];
+        // A newer "subscription ended" mark wins over older figures.
+        const endedAt = (out.ended && out.ended[k]) || (k === "codex" && out.ended && out.ended.chatgpt) || 0;
+        if (!n && endedAt > ((o && o.lastSynced) || 0)) continue;
         if (o && (!n || (o.lastSynced || 0) > (n.lastSynced || 0))) out[k] = o;
     }
     return out;
@@ -934,7 +954,9 @@ function checkForRemoteRefreshRequestBG() {
             const user = (res.lt_users || {})[res.lt_current_user] || {};
             // An empty entry (null) means this profile never got figures for that service (no
             // subscription, e.g. Kevin has no Claude): measuring it only opens heavy pages and logs errors.
-            const known = Object.keys(user.syncStatus || {}).filter(p => ["claude", "chatgpt", "zai"].includes(p) && user.syncStatus[p]);
+            // Ended subscriptions stay on the list: a renewed plan then shows up again by itself.
+            const ended = (user.syncStatus && user.syncStatus.ended) || {};
+            const known = ["claude", "chatgpt", "zai"].filter(p => (user.syncStatus || {})[p] || ended[p]);
             // Providers switched off in Settings (shared dashboardConfig) are never measured.
             const off = (flags && flags.dashboardConfig && flags.dashboardConfig.providersOff) || {};
             const providers = (known.length ? known : ["claude", "chatgpt", "zai"]).filter(p => !off[p]);
@@ -1025,9 +1047,24 @@ function chatgptUsageInPageFetch() {
             if (!s || !s.accessToken) throw new Error("niet ingelogd op chatgpt.com");
             headers = { Authorization: "Bearer " + s.accessToken };
             if (s.account && s.account.id) headers["ChatGPT-Account-Id"] = s.account.id;
-            return getJson("/backend-api/wham/usage", headers);
+            // A cancelled workspace keeps the session; measure an account that still has a subscription.
+            return getJson("/backend-api/accounts/check/v4-2023-04-27", { Authorization: headers.Authorization })
+                .then((chk) => {
+                    const accs = Object.values((chk && chk.accounts) || {});
+                    const isActive = (a) => !!(a && a.entitlement && a.entitlement.has_active_subscription);
+                    const cur = accs.find(a => a && a.account && a.account.account_id === headers["ChatGPT-Account-Id"]);
+                    const alt = accs.find(isActive);
+                    if (alt && !isActive(cur) && alt.account && alt.account.account_id) headers["ChatGPT-Account-Id"] = alt.account.account_id;
+                }, () => {})
+                .then(() => fetch("/backend-api/wham/usage", { credentials: "include", cache: "no-store", headers }))
+                .then((r) => {
+                    // 402 = no paid plan on any account: the subscription has ended.
+                    if (r.status === 402) return { __noSubscription: true };
+                    return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status + " op /backend-api/wham/usage"));
+                });
         })
         .then((u) => {
+            if (u && u.__noSubscription) return { ok: true, noSubscription: true };
             const rl = (u && u.rate_limit) || {};
             const wins = [rl.primary_window, rl.secondary_window].filter(w => w && typeof w.used_percent === "number");
             const secs = (w) => Number(w.limit_window_seconds) || 0;
@@ -1152,10 +1189,11 @@ function refreshViaOpenTabs(provider, tabs, hooks) {
             (results) => {
                 if (chrome.runtime.lastError) { void chrome.runtime.lastError; injectInto(idx + 1); return; }
                 const res = results && results[0] && results[0].result;
-                if (!res || !res.ok || !(res.data || res.monthly)) { injectInto(idx + 1); return; }
+                if (!res || !res.ok || !(res.data || res.monthly || res.noSubscription)) { injectInto(idx + 1); return; }
                 if (finish()) return;
                 // Na elkaar: handleTabSync doet lezen-wijzigen-schrijven op dezelfde opslag.
-                (res.data ? handleTabSync(provider, res.data) : Promise.resolve())
+                (res.noSubscription ? handleTabSync(provider, { noSubscription: true })
+                    : res.data ? handleTabSync(provider, res.data) : Promise.resolve())
                     .then(() => (res.monthly ? handleTabSync("codex", res.monthly) : null))
                     .catch(() => {});
             }

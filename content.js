@@ -670,9 +670,24 @@ function chatgptUsageInPageFetch() {
             if (!s || !s.accessToken) throw new Error("niet ingelogd op chatgpt.com");
             headers = { Authorization: "Bearer " + s.accessToken };
             if (s.account && s.account.id) headers["ChatGPT-Account-Id"] = s.account.id;
-            return getJson("/backend-api/wham/usage", headers);
+            // A cancelled workspace keeps the session; measure an account that still has a subscription.
+            return getJson("/backend-api/accounts/check/v4-2023-04-27", { Authorization: headers.Authorization })
+                .then((chk) => {
+                    const accs = Object.values((chk && chk.accounts) || {});
+                    const isActive = (a) => !!(a && a.entitlement && a.entitlement.has_active_subscription);
+                    const cur = accs.find(a => a && a.account && a.account.account_id === headers["ChatGPT-Account-Id"]);
+                    const alt = accs.find(isActive);
+                    if (alt && !isActive(cur) && alt.account && alt.account.account_id) headers["ChatGPT-Account-Id"] = alt.account.account_id;
+                }, () => {})
+                .then(() => fetch("/backend-api/wham/usage", { credentials: "include", cache: "no-store", headers }))
+                .then((r) => {
+                    // 402 = no paid plan on any account: the subscription has ended.
+                    if (r.status === 402) return { __noSubscription: true };
+                    return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status + " op /backend-api/wham/usage"));
+                });
         })
         .then((u) => {
+            if (u && u.__noSubscription) return { ok: true, noSubscription: true };
             const rl = (u && u.rate_limit) || {};
             const wins = [rl.primary_window, rl.secondary_window].filter(w => w && typeof w.used_percent === "number");
             const secs = (w) => Number(w.limit_window_seconds) || 0;
@@ -777,6 +792,11 @@ function fetchChatGPTUsageViaApi(force = false) {
     _lastChatGPTApiFetch = now;
     return chatgptUsageInPageFetch().then((res) => {
         if (!res.ok) throw new Error(res.error);
+        if (res.noSubscription) {
+            safeSendMessage({ type: "SYNC_FROM_TAB", provider: "chatgpt", data: { noSubscription: true } });
+            logSync("[Scraper] ChatGPT: no active subscription");
+            return true;
+        }
         if (res.data) {
             const account = detectChatGPTAccount();
             safeSendMessage({

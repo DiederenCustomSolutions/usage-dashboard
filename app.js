@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.43.8";
+const APP_VERSION = "0.44.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -1277,6 +1277,8 @@ function isBlockVisible(provider) {
 function hasProviderData(provider, syncStatus, logs) {
     syncStatus = syncStatus || {};
     logs = logs || [];
+    // Subscription ended: hide the tile, also when old logs remain.
+    if (syncStatus.ended && syncStatus.ended[provider] && !syncStatus[provider]) return false;
     if (provider === "claude")  return !!syncStatus.claude  || logs.some(l => l.model === "claude");
     // ChatGPT omvat ook de maandelijkse limiet (intern: syncStatus.codex) voor gratis/personal accounts
     if (provider === "chatgpt") return !!syncStatus.chatgpt || !!syncStatus.codex || logs.some(l => l.model === "chatgpt");
@@ -3716,9 +3718,24 @@ function chatgptUsageInPageFetch() {
             if (!s || !s.accessToken) throw new Error("niet ingelogd op chatgpt.com");
             headers = { Authorization: "Bearer " + s.accessToken };
             if (s.account && s.account.id) headers["ChatGPT-Account-Id"] = s.account.id;
-            return getJson("/backend-api/wham/usage", headers);
+            // A cancelled workspace keeps the session; measure an account that still has a subscription.
+            return getJson("/backend-api/accounts/check/v4-2023-04-27", { Authorization: headers.Authorization })
+                .then((chk) => {
+                    const accs = Object.values((chk && chk.accounts) || {});
+                    const isActive = (a) => !!(a && a.entitlement && a.entitlement.has_active_subscription);
+                    const cur = accs.find(a => a && a.account && a.account.account_id === headers["ChatGPT-Account-Id"]);
+                    const alt = accs.find(isActive);
+                    if (alt && !isActive(cur) && alt.account && alt.account.account_id) headers["ChatGPT-Account-Id"] = alt.account.account_id;
+                }, () => {})
+                .then(() => fetch("/backend-api/wham/usage", { credentials: "include", cache: "no-store", headers }))
+                .then((r) => {
+                    // 402 = no paid plan on any account: the subscription has ended.
+                    if (r.status === 402) return { __noSubscription: true };
+                    return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status + " op /backend-api/wham/usage"));
+                });
         })
         .then((u) => {
+            if (u && u.__noSubscription) return { ok: true, noSubscription: true };
             const rl = (u && u.rate_limit) || {};
             const wins = [rl.primary_window, rl.secondary_window].filter(w => w && typeof w.used_percent === "number");
             const secs = (w) => Number(w.limit_window_seconds) || 0;
@@ -3851,7 +3868,7 @@ function refreshViaOpenTabs(provider, tabs, fallbackUrl, hooks) {
             (results) => {
                 if (chrome.runtime.lastError) { void chrome.runtime.lastError; injectInto(idx + 1); return; }
                 const res = results && results[0] && results[0].result;
-                if (!res || !res.ok || !(res.data || res.monthly)) { injectInto(idx + 1); return; }
+                if (!res || !res.ok || !(res.data || res.monthly || res.noSubscription)) { injectInto(idx + 1); return; }
                 finish(h.onFast);
                 // Na elkaar versturen: de achtergrond doet per bericht lezen-wijzigen-schrijven.
                 const sendMonthly = () => {
@@ -3861,9 +3878,9 @@ function refreshViaOpenTabs(provider, tabs, fallbackUrl, hooks) {
                         () => { void chrome.runtime.lastError; }
                     );
                 };
-                if (!res.data) { sendMonthly(); return; }
+                if (!res.data && !res.noSubscription) { sendMonthly(); return; }
                 chrome.runtime.sendMessage(
-                    { type: "SYNC_FROM_TAB", provider, data: res.data },
+                    { type: "SYNC_FROM_TAB", provider, data: res.noSubscription ? { noSubscription: true } : res.data },
                     () => { void chrome.runtime.lastError; sendMonthly(); }
                 );
             }
@@ -4209,6 +4226,9 @@ function cs2NewerSyncStatus(oldS, newS) {
     const out = Object.assign({}, newS || {});
     for (const k of Object.keys(oldS || {})) {
         const o = oldS[k], n = out[k];
+        // A newer "subscription ended" mark wins over older figures.
+        const endedAt = (out.ended && out.ended[k]) || (k === "codex" && out.ended && out.ended.chatgpt) || 0;
+        if (!n && endedAt > ((o && o.lastSynced) || 0)) continue;
         if (o && (!n || (o.lastSynced || 0) > (n.lastSynced || 0))) out[k] = o;
     }
     return out;
