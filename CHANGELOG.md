@@ -4,6 +4,10 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.44.0] — 2026-11-28
+- Opgezegd ChatGPT-abonnement: de tegel verdwijnt vanzelf (OpenAI geeft 402); een nieuw abonnement brengt hem vanzelf terug.
+- Staat de sessie op een opgezegde werkruimte, dan meet de extensie een ander account met een actief abonnement.
+
 ## [0.43.8] — 2026-11-19
 - Toestelnaam alleen op het toestel zelf: Settings → Sync → Device name, standaard het telefoonmodel of "PC (Windows)".
 - Andere toestellen: geen potlood meer; het kruisje alleen bij een verouderd toestel.
