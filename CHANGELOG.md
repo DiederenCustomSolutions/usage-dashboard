@@ -4,6 +4,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.45.0] — 2026-11-28
+- Licht thema: zon/maan-knop in de kopbalk, keuze per toestel; zonder keuze volgt het de systeeminstelling. Donker blijft ongewijzigd.
+
 ## [0.44.0] — 2026-11-28
 - Opgezegd ChatGPT-abonnement: de tegel verdwijnt vanzelf (OpenAI geeft 402); een nieuw abonnement brengt hem vanzelf terug.
 - Staat de sessie op een opgezegde werkruimte, dan meet de extensie een ander account met een actief abonnement.
