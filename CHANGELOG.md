@@ -4,6 +4,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.45.1] — 2026-11-29
+- Verversen weer snel: de live-verbinding naar de meet-pc's viel ongemerkt stil, waardoor een verzoek pas na tot 30 s aankwam. Een stille verbinding wordt nu vanzelf vernieuwd.
+
 ## [0.45.0] — 2026-11-28
 - Licht thema: zon/maan-knop in de kopbalk, keuze per toestel; zonder keuze volgt het de systeeminstelling. Donker blijft ongewijzigd.
 
