@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
     <meta name="theme-color" content="#0a0e17">
     <meta name="color-scheme" content="dark light">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.47.0">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.47.1">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -22,7 +22,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.47.0">
+    <link rel="stylesheet" href="style.css?v=0.47.1">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -511,6 +511,11 @@
                                 <span class="badge badge-antigravity">Usage API</span>
                             </div>
 
+                            <div class="ag-pool-switch" id="ag-pool-switch-static" style="display:none;">
+                                <button type="button" class="ag-pool-btn active" id="ag-static-tab-gemini" data-ag-pid="static" data-ag-pool="gemini">Gemini <span class="ag-pool-pct" id="ag-static-pct-gemini">100%</span></button>
+                                <button type="button" class="ag-pool-btn" id="ag-static-tab-3p" data-ag-pid="static" data-ag-pool="3p">Claude &amp; GPT <span class="ag-pool-pct" id="ag-static-pct-3p">100%</span></button>
+                            </div>
+
                             <div class="progress-visualization">
                                 <div class="progress-ring-container">
                                     <svg class="progress-ring" width="160" height="160">
@@ -541,9 +546,9 @@
                                     Open <a href="https://antigravity.google.com" target="_blank" style="color:var(--color-antigravity); font-weight:600;">antigravity.google.com</a> to load limits.
                                 </div>
 
-                                <!-- Gemini Models 5 Hour Limit Parallel Bars -->
+                                <!-- 5 Hour Limit Parallel Bars -->
                                 <div class="parallel-pace-section mb-3" id="antigravity-5h-section">
-                                    <div class="section-subtitle-small">Gemini 5 Hour Limit (Pace)</div>
+                                    <div class="section-subtitle-small">5 Hour Limit (Pace)</div>
                                     <div class="parallel-bar-row">
                                         <div class="parallel-bar-label">
                                             <span>Remaining Capacity:</span>
@@ -567,9 +572,9 @@
                                     </div>
                                 </div>
 
-                                <!-- Gemini Models Weekly Limit Parallel Bars -->
+                                <!-- Weekly Limit Parallel Bars -->
                                 <div class="parallel-pace-section" id="antigravity-weekly-section">
-                                    <div class="section-subtitle-small">Gemini Weekly Limit (Pace)</div>
+                                    <div class="section-subtitle-small">Weekly Limit (Pace)</div>
                                     <div class="parallel-bar-row">
                                         <div class="parallel-bar-label">
                                             <span>Remaining Capacity:</span>
@@ -590,29 +595,6 @@
                                     </div>
                                     <div class="parallel-status mt-2" id="weekly-status-box-antigravity">
                                         <i class="fa-solid fa-gauge-high"></i> <span id="weekly-status-text-antigravity">On Track</span>
-                                    </div>
-                                </div>
-
-                                <!-- Claude & GPT Models (3P) summary -->
-                                <div class="parallel-pace-section mt-3" id="antigravity-3p-section" style="display:none;">
-                                    <div class="section-subtitle-small">Claude &amp; GPT Models</div>
-                                    <div class="parallel-bar-row">
-                                        <div class="parallel-bar-label">
-                                            <span>5h Remaining:</span>
-                                            <span class="font-mono pct-val" id="ag-3p-5h-pct">100%</span>
-                                        </div>
-                                        <div class="parallel-bar-track">
-                                            <div class="parallel-bar-fill antigravity-bg" id="ag-3p-5h-bar" style="width: 100%;"></div>
-                                        </div>
-                                    </div>
-                                    <div class="parallel-bar-row mt-2">
-                                        <div class="parallel-bar-label">
-                                            <span>Weekly Remaining:</span>
-                                            <span class="font-mono pct-val" id="ag-3p-wk-pct">100%</span>
-                                        </div>
-                                        <div class="parallel-bar-track">
-                                            <div class="parallel-bar-fill antigravity-bg" id="ag-3p-wk-bar" style="width: 100%;"></div>
-                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1397,6 +1379,6 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="app.js?v=0.47.0"></script>
+    <script src="app.js?v=0.47.1"></script>
 </body>
 </html>
