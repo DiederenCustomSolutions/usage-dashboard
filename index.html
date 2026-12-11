@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
     <meta name="theme-color" content="#0a0e17">
     <meta name="color-scheme" content="dark light">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.45.1">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.46.0">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -22,7 +22,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.45.1">
+    <link rel="stylesheet" href="style.css?v=0.46.0">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -155,7 +155,7 @@
                 <div class="header-right">
                     <!-- Quick Sync Actions -->
                     <div class="header-sync-actions">
-                        <button id="btn-sync-all" class="btn-sync-header" title="Refresh usage data from Claude &amp; ChatGPT">
+                        <button id="btn-sync-all" class="btn-sync-header" title="Refresh usage data">
                             <i class="fa-solid fa-arrows-rotate"></i>
                         </button>
                         <button id="btn-theme-toggle" class="btn-sync-header theme-toggle" title="Light / dark" aria-label="Toggle light or dark">
@@ -196,6 +196,9 @@
                                 </a>
                                 <a href="https://chatgpt.com/settings/usage?tab=overview" target="_blank" rel="noopener" class="psm-manage-btn psm-site-link">
                                     <img src="assets/openai-mark.svg" alt=""> ChatGPT usage
+                                </a>
+                                <a href="https://gemini.google.com/usage" target="_blank" rel="noopener" class="psm-manage-btn psm-site-link">
+                                    <img src="assets/gemini-mark.svg" alt=""> Gemini usage
                                 </a>
                             </div>
                             <div class="psm-divider"></div>
@@ -495,14 +498,14 @@
                             <div class="provider-header">
                                 <div class="provider-title">
                                     <div class="brand-icon-wrapper gemini">
-                                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                        <img src="assets/gemini-mark.svg" class="brand-mark" alt="">
                                     </div>
                                     <div>
-                                        <h3>Gemini Advanced</h3>
-                                        <span class="provider-meta">Google • 24h Rolling Limit</span>
+                                        <h3>Gemini</h3>
+                                        <span class="provider-meta" id="meta-gemini">Google AI</span>
                                     </div>
                                 </div>
-                                <span class="badge badge-gemini">Web Scraped</span>
+                                <span class="badge badge-gemini">Usage API</span>
                             </div>
 
                             <div class="progress-visualization">
@@ -513,32 +516,31 @@
                                         <circle class="progress-ring__circle gemini-stroke" id="ring-gemini" stroke-width="12" fill="transparent" r="68" cx="80" cy="80"/>
                                     </svg>
                                     <div class="progress-value">
-                                        <span class="pct" id="pct-gemini">100%</span>
+                                        <span class="pct" id="pct-gemini">0%</span>
                                         <span class="lbl">Used</span>
                                     </div>
+                                    <div class="week-slot" id="week-slot-gemini"></div>
                                 </div>
                             </div>
 
                             <div class="card-stats">
-                                <div class="sync-status-indicator mb-2">
-                                    <i class="fa-solid fa-circle-question info-tooltip" title="Google does not publish an exact usage page. The default limit is dynamic: ~50 messages per 3 hours for Gemini 1.5 Pro. Adjust this in Settings."></i>
-                                    <span>Manual tracking</span>
+                                <div class="sync-status-indicator mb-2" style="justify-content: space-between; display: flex; align-items: center; width: 100%;">
+                                    <div>
+                                        <i class="fa-solid fa-circle-check text-green"></i>
+                                        <span id="sync-time-gemini">Not synced</span>
+                                    </div>
+                                    <button class="btn-sync-now" data-provider="gemini" title="Sync Gemini usage">
+                                        <i class="fa-solid fa-arrows-rotate"></i>
+                                    </button>
                                 </div>
-                                <div class="stat-row">
-                                    <span>Messages Left:</span>
-                                    <span class="stat-val font-mono" id="msg-limit-gemini">100 / 100</span>
-                                </div>
-                                <div class="stat-row">
-                                    <span>Used in 24 hours:</span>
-                                    <span class="stat-val font-mono" id="msg-used-gemini">0</span>
-                                </div>
-                                <div class="stat-row highlight mb-3">
-                                    <span>Full reset in:</span>
-                                    <span class="stat-val font-mono reset-timer" id="timer-gemini">No limit</span>
+                                <div id="empty-state-gemini" style="display:none; margin:8px 0 4px; padding:8px 10px; background:rgba(99,102,241,0.07); border:1px solid rgba(99,102,241,0.2); border-radius:8px; font-size:0.75rem; color:rgba(var(--fg-rgb), 0.6); line-height:1.5;">
+                                    <i class="fa-solid fa-circle-info" style="color:var(--color-gemini); margin-right:5px;"></i>
+                                    Open <a href="https://gemini.google.com/usage" target="_blank" style="color:var(--color-gemini); font-weight:600;">gemini.google.com/usage</a> to load limits.
                                 </div>
 
-                                <!-- Parallel Progress Bars -->
-                                <div class="parallel-pace-section">
+                                <!-- 5 Hour Limit Parallel Bars -->
+                                <div class="parallel-pace-section mb-3" id="gemini-5h-section">
+                                    <div class="section-subtitle-small">5 Hour Limit (Pace)</div>
                                     <div class="parallel-bar-row">
                                         <div class="parallel-bar-label">
                                             <span>Remaining Capacity:</span>
@@ -550,7 +552,7 @@
                                     </div>
                                     <div class="parallel-bar-row mt-2">
                                         <div class="parallel-bar-label">
-                                            <span>Time until Reset (24h):</span>
+                                            <span>Remaining Time (Resets in <span id="timer-gemini" class="font-mono">Fully Free</span>):</span>
                                             <span class="font-mono pct-val" id="pace-time-pct-gemini">100%</span>
                                         </div>
                                         <div class="parallel-bar-track time-track">
@@ -559,6 +561,32 @@
                                     </div>
                                     <div class="parallel-status mt-2" id="pace-status-box-gemini">
                                         <i class="fa-solid fa-gauge-high"></i> <span id="pace-status-text-gemini">On Track</span>
+                                    </div>
+                                </div>
+
+                                <!-- Weekly Limit Parallel Bars -->
+                                <div class="parallel-pace-section" id="gemini-weekly-section">
+                                    <div class="section-subtitle-small">Weekly Limit (Pace)</div>
+                                    <div class="parallel-bar-row">
+                                        <div class="parallel-bar-label">
+                                            <span>Remaining Capacity:</span>
+                                            <span class="font-mono pct-val" id="weekly-cap-pct-gemini">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track">
+                                            <div class="parallel-bar-fill gemini-bg" id="weekly-cap-bar-gemini" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-bar-row mt-2">
+                                        <div class="parallel-bar-label">
+                                            <span>Remaining Time (Resets in <span id="weekly-timer-gemini" class="font-mono">Fully Free</span>):</span>
+                                            <span class="font-mono pct-val" id="weekly-time-pct-gemini">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track time-track">
+                                            <div class="parallel-bar-fill time-bg" id="weekly-time-bar-gemini" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-status mt-2" id="weekly-status-box-gemini">
+                                        <i class="fa-solid fa-gauge-high"></i> <span id="weekly-status-text-gemini">On Track</span>
                                     </div>
                                 </div>
                             </div>
@@ -1056,6 +1084,14 @@
 
                                         <div class="status-item-box mt-3">
                                             <div class="label-row">
+                                                <strong>Gemini Usage API:</strong>
+                                                <span id="settings-status-gemini" class="badge">Inactive</span>
+                                            </div>
+                                            <p class="desc">Open <a href="https://gemini.google.com/usage" target="_blank">gemini.google.com/usage</a> to read limits.</p>
+                                        </div>
+
+                                        <div class="status-item-box mt-3">
+                                            <div class="label-row">
                                                 <strong>Z.Ai Usage API:</strong>
                                                 <span id="settings-status-zai" class="badge">Inactive</span>
                                             </div>
@@ -1227,6 +1263,6 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="app.js?v=0.45.1"></script>
+    <script src="app.js?v=0.46.0"></script>
 </body>
 </html>

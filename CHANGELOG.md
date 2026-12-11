@@ -4,6 +4,11 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.46.0] — 2026-12-11
+- **Google AI (Gemini)-tegel met echte gebruikslimieten.** De extensie leest het 5-uurs- en weekverbruik plus de exacte resettijden en abonnementsvorm (zoals Google AI Pro) rechtstreeks uit `gemini.google.com/usage` (via de eigen sessie, in ~0,5 s, zonder API-sleutel en zonder polling).
+- Oude handmatige Gemini-berichtenteller (met 200 ms-poll) en tekst-limietdetector weggehaald; de tegel blijft verborgen zolang er geen data is en verdwijnt als een abonnement stopt.
+- `gemini` meegenomen in verversen op afstand, de profielmenu-links, het Analyze-overzicht, `usage-inloglink` en `agent-api/install.sh` (`gemini.google.com/robots.txt`).
+
 ## [0.45.1] — 2026-11-29
 - Verversen weer snel: de live-verbinding naar de meet-pc's viel ongemerkt stil, waardoor een verzoek pas na tot 30 s aankwam. Een stille verbinding wordt nu vanzelf vernieuwd.
 
