@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import os from "node:os";
 import { loadProfielen, byName, startSite } from "./profielen.mjs";
 
-const SITES = { claude: "https://claude.ai/login", chatgpt: "https://chatgpt.com/auth/login", gemini: "https://gemini.google.com/app" };
+const SITES = { claude: "https://claude.ai/login", chatgpt: "https://chatgpt.com/auth/login", gemini: "https://gemini.google.com/app", antigravity: "https://antigravity.google.com" };
 const profiel = process.argv[2];
 const minuten = Number(process.argv[3] || 30);
 const token = process.env.INLOG_TOKEN;
@@ -117,7 +117,7 @@ button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid #555;bac
 #klaar{margin-left:auto;background:#2d6a3e}
 #scherm{display:block;width:100%;max-width:${W}px;margin:0 auto;outline:none;cursor:default;touch-action:none}
 #tijd{opacity:.7}</style></head><body>
-<header><b>${profiel}</b><button data-site="claude">Claude</button><button data-site="chatgpt">ChatGPT</button><button data-site="gemini">Gemini</button>
+<header><b>${profiel}</b><button data-site="claude">Claude</button><button data-site="chatgpt">ChatGPT</button><button data-site="gemini">Gemini</button><button data-site="antigravity">Antigravity</button>
 <span id="tijd"></span><button id="klaar">Done</button></header>
 <img id="scherm" tabindex="0" alt="">
 <script>

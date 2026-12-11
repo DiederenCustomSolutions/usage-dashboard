@@ -105,7 +105,7 @@ PartOf=graphical-session.target
 Type=simple
 EnvironmentFile=%h/.config/usage-api/chrome-env/%i.env
 ExecStartPre=-%h/bin/chrome-usage-prestart.sh %h/.config/chrome-usage-%i
-ExecStart=/opt/google/chrome/chrome --ozone-platform=x11 --password-store=basic --remote-debugging-address=127.0.0.1 --remote-debugging-port=\${DEBUG_PORT} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --user-data-dir=%h/.config/chrome-usage-%i --no-first-run --no-default-browser-check --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension=$REPO https://claude.ai/robots.txt https://chatgpt.com/robots.txt https://gemini.google.com/robots.txt
+ExecStart=/opt/google/chrome/chrome --ozone-platform=x11 --password-store=basic --remote-debugging-address=127.0.0.1 --remote-debugging-port=\${DEBUG_PORT} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --user-data-dir=%h/.config/chrome-usage-%i --no-first-run --no-default-browser-check --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension=$REPO https://claude.ai/robots.txt https://chatgpt.com/robots.txt https://gemini.google.com/robots.txt https://antigravity.google.com/robots.txt
 Restart=on-failure
 RestartSec=15
 

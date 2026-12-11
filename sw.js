@@ -1,5 +1,5 @@
-const CACHE_NAME = 'usagedashboard-cache-v0.46.0';
-const APP_BUILD = '0.46.0';
+const CACHE_NAME = 'usagedashboard-cache-v0.47.0';
+const APP_BUILD = '0.47.0';
 
 // Beantwoord versievragen vanuit de page (voor de Build info-strip)
 self.addEventListener('message', (event) => {
@@ -13,8 +13,8 @@ self.addEventListener('message', (event) => {
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=0.46.0',
-  './app.js?v=0.46.0',
+  './style.css?v=0.47.0',
+  './app.js?v=0.47.0',
   './lib/chart.min.js',
   './lib/qrcode.min.js',
   './assets/usage-dashboard-logo.svg',
@@ -26,6 +26,7 @@ const ASSETS = [
   './assets/claude-mark.svg',
   './assets/openai-mark.svg',
   './assets/gemini-mark.svg',
+  './assets/antigravity-mark.svg',
   './assets/profile-avatar.svg'
 ];
 

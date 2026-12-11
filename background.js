@@ -956,10 +956,10 @@ function checkForRemoteRefreshRequestBG() {
             // subscription, e.g. Kevin has no Claude): measuring it only opens heavy pages and logs errors.
             // Ended subscriptions stay on the list: a renewed plan then shows up again by itself.
             const ended = (user.syncStatus && user.syncStatus.ended) || {};
-            const known = ["claude", "chatgpt", "zai", "gemini"].filter(p => (user.syncStatus || {})[p] || ended[p]);
+            const known = ["claude", "chatgpt", "zai", "gemini", "antigravity"].filter(p => (user.syncStatus || {})[p] || ended[p]);
             // Providers switched off in Settings (shared dashboardConfig) are never measured.
             const off = (flags && flags.dashboardConfig && flags.dashboardConfig.providersOff) || {};
-            const providers = (known.length ? known : ["claude", "chatgpt", "zai", "gemini"]).filter(p => !off[p]);
+            const providers = (known.length ? known : ["claude", "chatgpt", "zai", "gemini", "antigravity"]).filter(p => !off[p]);
             if (!providers.length) return;
             logSync(`[Cloud Remote BG] Phone requested a refresh ${Math.round((Date.now() - reqTime) / 1000)}s ago — measuring: ${providers.join(", ")}.`);
             providers.forEach((p, i) => setTimeout(() => triggerScrapeFromBackground(p, config, profileId, profileLabel), i * 1500));
@@ -1248,6 +1248,117 @@ function geminiUsageInPageFetch() {
         .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
 }
 
+/* Draait IN een antigravity.google.com-tabblad. executeScript serialiseert alléén deze
+   functie, dus hij mag niets buiten zichzelf gebruiken (bewust gelijk in content.js,
+   background.js en app.js). Gebruikt SAPISIDHASH uit de eigen sessiecookies en haalt
+   de publieke webclient-sleutel dynamisch uit de pagina (niets opgeslagen of gelogd). */
+function antigravityUsageInPageFetch() {
+    const two = (n) => String(n).padStart(2, "0");
+    const clock = (ts) => { const d = new Date(ts); return two(d.getHours()) + ":" + two(d.getMinutes()); };
+    const day = (ts) => { const d = new Date(ts); return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }) + " " + d.getFullYear() + " " + clock(ts); };
+    const getCookie = (name) => {
+        const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
+        return m ? m[1] : "";
+    };
+    const sapisid = getCookie("__Secure-3PAPISID") || getCookie("SAPISID");
+    if (!sapisid) return Promise.resolve({ ok: false, error: "niet ingelogd op antigravity.google.com" });
+
+    const ts = Math.floor(Date.now() / 1000);
+    const enc = new TextEncoder().encode(ts + " " + sapisid + " " + location.origin);
+    const authPromise = crypto.subtle.digest("SHA-1", enc).then((buf) => {
+        const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+        return "SAPISIDHASH " + ts + "_" + hex;
+    });
+
+    const keyPromise = window.__udAgKey
+        ? Promise.resolve(window.__udAgKey)
+        : fetch("/", { credentials: "include", cache: "no-store" })
+            .then((r) => (r.ok ? r.text() : Promise.reject(new Error("HTTP " + r.status + " op /"))))
+            .then(async (html) => {
+                const direct = html.match(/AIza[0-9A-Za-z_-]{35}/);
+                if (direct) { window.__udAgKey = direct[0]; return direct[0]; }
+                const urls = [...new Set(html.match(/https:\/\/www\.gstatic\.com\/_\/mss\/boq-jetski\/[^"'\s<>]+/g) || [])].reverse();
+                for (const u of urls) {
+                    try {
+                        const js = await fetch(u, { cache: "force-cache" }).then(r => (r.ok ? r.text() : ""));
+                        const m = js.match(/AIza[0-9A-Za-z_-]{35}/);
+                        if (m) { window.__udAgKey = m[0]; return m[0]; }
+                    } catch (e) {}
+                }
+                throw new Error("geen client-sleutel gevonden op antigravity.google.com");
+            });
+
+    return Promise.all([authPromise, keyPromise]).then(([auth, apiKey]) => {
+        const headers = {
+            "Content-Type": "application/json+protobuf",
+            "X-User-Agent": "grpc-web-javascript/0.1",
+            "X-Goog-AuthUser": "0",
+            "X-Goog-Api-Key": apiKey,
+            "Authorization": auth
+        };
+        const rpc = (method) => fetch("https://aicode.clients6.google.com/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/" + method, {
+            method: "POST", credentials: "include", cache: "no-store", headers, body: "[]"
+        }).then(r => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status + " op " + method))));
+
+        return Promise.all([
+            rpc("GetUserQuotaSummary"),
+            rpc("GetUserProfile").catch(() => null)
+        ]).then(([quota, prof]) => {
+            const root = quota && quota[0] && quota[0][0];
+            const groups = root && Array.isArray(root[1]) ? root[1] : [];
+            if (!groups.length) throw new Error("geen limietgroepen in Antigravity-respons");
+
+            const allEntries = [];
+            for (const g of groups) {
+                if (Array.isArray(g) && Array.isArray(g[0])) {
+                    for (const item of g[0]) {
+                        if (Array.isArray(item) && typeof item[0] === "string") allEntries.push(item);
+                    }
+                }
+            }
+            const pick = (id) => allEntries.find(e => e[0] === id) || null;
+            const pctOf = (e) => (e && typeof e[3] === "number" ? Math.max(0, Math.min(100, Math.round(e[3] * 100))) : null);
+            const resetOf = (e) => {
+                const raw = e && Array.isArray(e[5]) ? Number(e[5][0]) : NaN;
+                return Number.isFinite(raw) && raw > 0 ? raw * 1000 : NaN;
+            };
+
+            const g5 = pick("gemini-5h"), gw = pick("gemini-weekly");
+            const t5 = pick("3p-5h"), tw = pick("3p-weekly");
+            const pct5h = pctOf(g5), pctWeekly = pctOf(gw);
+            const ts5h = resetOf(g5), tsWeek = resetOf(gw);
+            if (pct5h === null && pctWeekly === null) throw new Error("geen Gemini-limieten in Antigravity-respons");
+
+            const tp5 = pctOf(t5), tpw = pctOf(tw);
+            const tpTs5 = resetOf(t5), tpTsW = resetOf(tw);
+            const thirdParty = (tp5 !== null || tpw !== null) ? {
+                pctRemaining5h: tp5,
+                pctRemainingWeekly: tpw,
+                reset5hAbsoluteTs: Number.isFinite(tpTs5) ? tpTs5 : undefined,
+                resetWeeklyAbsoluteTs: Number.isFinite(tpTsW) ? tpTsW : undefined
+            } : undefined;
+
+            const plan = (prof && Array.isArray(prof[1]) && typeof prof[1][1] === "string" && prof[1][1]) || undefined;
+            return {
+                ok: true,
+                data: {
+                    pctRemaining5h: pct5h,
+                    pctRemainingWeekly: pctWeekly,
+                    reset5hAbsoluteTs: Number.isFinite(ts5h) ? ts5h : undefined,
+                    resetWeeklyAbsoluteTs: Number.isFinite(tsWeek) ? tsWeek : undefined,
+                    reset5h: Number.isFinite(ts5h) ? "Reset " + clock(ts5h) : "",
+                    resetWeekly: Number.isFinite(tsWeek) ? "Reset " + day(tsWeek) : "",
+                    pctRemaining: pct5h !== null ? pct5h : pctWeekly,
+                    thirdParty,
+                    plan,
+                    source: "api",
+                    summary: `Via API: Gemini 5u=${pct5h}% over, week=${pctWeekly}% over` + (thirdParty ? `; 3P 5u=${tp5}%, week=${tpw}%` : "") + "."
+                }
+            };
+        });
+    }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+}
+
 function refreshViaOpenTabs(provider, tabs, hooks) {
     const h = hooks || {};
     const isUsageUrl = (url) => !!url && (url.includes("settings/usage") || /gemini\.google\.com\/(?:u\/\d+\/)?usage(?:\b|[/?#])/i.test(url));
@@ -1276,6 +1387,7 @@ function refreshViaOpenTabs(provider, tabs, hooks) {
 
     const inPageFn = provider === "chatgpt" ? chatgptUsageInPageFetch
         : provider === "gemini" ? geminiUsageInPageFetch
+        : provider === "antigravity" ? antigravityUsageInPageFetch
         : claudeUsageInPageFetch;
 
     let injecting = false;
@@ -1317,6 +1429,7 @@ function triggerScrapeFromBackground(provider, config, profileId, profileLabel) 
         claude: { queryPattern: "*://*.claude.ai/*", fallbackUrl: "https://claude.ai/settings/usage", matchPart: "settings/usage", name: "Claude.ai" },
         chatgpt: { queryPattern: "*://*.chatgpt.com/*", fallbackUrl: "https://chatgpt.com/settings/usage?tab=overview", matchPart: "settings/usage", name: "ChatGPT" },
         gemini: { queryPattern: "*://gemini.google.com/*", fallbackUrl: "https://gemini.google.com/usage", matchPart: "/usage", name: "Gemini" },
+        antigravity: { queryPattern: "*://antigravity.google.com/*", fallbackUrl: "https://antigravity.google.com/robots.txt", matchPart: "antigravity.google.com", name: "Antigravity" },
         zai: { queryPattern: "*://z.ai/*", fallbackUrl: "https://z.ai/manage-apikey/coding-plan/personal/usage", matchPart: "coding-plan/personal/usage", name: "Z.Ai" }
     };
     const target = providerTargets[provider] || providerTargets.chatgpt;
@@ -1360,7 +1473,7 @@ function triggerScrapeFromBackground(provider, config, profileId, profileLabel) 
         // messaging, dan injectie, dan herladen. Pas als er geen claude.ai-tab is,
         // openen we een tijdelijk achtergrondtabblad. Zie refreshViaOpenTabs.
         // ChatGPT gaat sinds 0.27.12 dezelfde weg (eigen usage-API).
-        if ((provider === "claude" || provider === "chatgpt" || provider === "gemini") && tabs && tabs.length) {
+        if ((provider === "claude" || provider === "chatgpt" || provider === "gemini" || provider === "antigravity") && tabs && tabs.length) {
             refreshViaOpenTabs(provider, tabs, { onNewTab: openScrapeTab });
             return;
         }

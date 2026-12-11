@@ -4,6 +4,11 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.47.0] — 2026-12-11
+- **Antigravity-tegel met eigen gebruikslimieten.** De extensie leest het 5-uurs- en weekverbruik van *Gemini Models* én de aparte *Claude & GPT*-pool plus exacte resettijden rechtstreeks via `antigravity.google.com` (`GetUserQuotaSummary`, in ~0,3 s via de eigen Google-sessie, zonder opgeslagen sleutels en zonder polling).
+- Nieuwe tegel met eigen icoon (`assets/antigravity-mark.svg`), 5-uursring, week-donut, pace-balken, Analyze-rij en instellingen-toggle; blijft verborgen zolang er geen data is.
+- `antigravity.google.com/robots.txt` toegevoegd aan `agent-api/install.sh` en Antigravity-knop aan `agent-api/usage-inloglink.mjs`.
+
 ## [0.46.0] — 2026-12-11
 - **Google AI (Gemini)-tegel met echte gebruikslimieten.** De extensie leest het 5-uurs- en weekverbruik plus de exacte resettijden en abonnementsvorm (zoals Google AI Pro) rechtstreeks uit `gemini.google.com/usage` (via de eigen sessie, in ~0,5 s, zonder API-sleutel en zonder polling).
 - Oude handmatige Gemini-berichtenteller (met 200 ms-poll) en tekst-limietdetector weggehaald; de tegel blijft verborgen zolang er geen data is en verdwijnt als een abonnement stopt.

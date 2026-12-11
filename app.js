@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.46.0";
+const APP_VERSION = "0.47.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -290,7 +290,7 @@ let state = {
         zai: { limitMessages: 100, windowHours: 24 },
         // Globale zichtbaarheid per blok (geldt voor het hele dashboard).
         // Per-profiel overrides worden apart opgeslagen in de cloud-doc.
-        visibleBlocks: { claude: true, chatgpt: true, codex: true, gemini: true, zai: true }
+        visibleBlocks: { claude: true, chatgpt: true, codex: true, antigravity: true, gemini: true, zai: true }
     },
     syncStatus: {
         claude: null,
@@ -1296,6 +1296,7 @@ function normalizeUserSettings(s) {
         claude:  vb.claude  !== false,
         chatgpt: vb.chatgpt !== false,
         codex:   vb.codex   !== false,
+        antigravity: vb.antigravity !== false,
         gemini:  vb.gemini  !== false,
         zai:     vb.zai     !== false
     };
@@ -1318,6 +1319,7 @@ function hasProviderData(provider, syncStatus, logs) {
     if (provider === "claude")  return !!syncStatus.claude  || logs.some(l => l.model === "claude");
     // ChatGPT omvat ook de maandelijkse limiet (intern: syncStatus.codex) voor gratis/personal accounts
     if (provider === "chatgpt") return !!syncStatus.chatgpt || !!syncStatus.codex || logs.some(l => l.model === "chatgpt");
+    if (provider === "antigravity") return !!syncStatus.antigravity;
     if (provider === "gemini")  return !!syncStatus.gemini;
     if (provider === "zai")     return !!syncStatus.zai     || logs.some(l => l.model === "zai");
     return false;
@@ -1337,7 +1339,7 @@ function getCurrentProfileContext() {
 //  - respecteert de globale Settings-toggle én de per-profiel handmatige verberging
 function applyBlockVisibility() {
     const ctx = getCurrentProfileContext();
-    const map = { claude: "card-claude", chatgpt: "card-chatgpt", gemini: "card-gemini", zai: "card-zai" };
+    const map = { claude: "card-claude", chatgpt: "card-chatgpt", antigravity: "card-antigravity", gemini: "card-gemini", zai: "card-zai" };
     const hiddenWithData = [];
     Object.keys(map).forEach(provider => {
         const el = document.getElementById(map[provider]);
@@ -1358,7 +1360,7 @@ function applyBlockVisibility() {
 
 // Voegt één keer een verberg-knop (oogje) toe aan elke statische card.
 function addStaticHideButtons() {
-    const map = { claude: "card-claude", chatgpt: "card-chatgpt", gemini: "card-gemini", zai: "card-zai" };
+    const map = { claude: "card-claude", chatgpt: "card-chatgpt", antigravity: "card-antigravity", gemini: "card-gemini", zai: "card-zai" };
     Object.keys(map).forEach(provider => {
         const card = document.getElementById(map[provider]);
         if (!card) return;
@@ -1389,6 +1391,7 @@ function addStaticHideButtons() {
 function getProviderLoginUrl(provider) {
     if (provider === "claude")  return "https://claude.ai/settings/usage";
     if (provider === "chatgpt") return CHATGPT_USAGE_URL;
+    if (provider === "antigravity") return "https://antigravity.google.com";
     if (provider === "gemini")  return "https://gemini.google.com/usage";
     if (provider === "zai")     return "https://z.ai/manage-apikey/coding-plan/personal/usage";
     return null;
@@ -1901,7 +1904,7 @@ async function buildAccountInviteFromOnboarding() {
 
 // Houdt de checkboxes in Settings in sync met de GEDEELDE config (providersOff).
 function renderVisibleBlockToggles() {
-    ["claude", "chatgpt", "gemini", "zai"].forEach(provider => {
+    ["claude", "chatgpt", "antigravity", "gemini", "zai"].forEach(provider => {
         const cb = document.getElementById(`vb-${provider}`);
         if (cb) cb.checked = !isProviderOff(provider);
     });
@@ -2401,6 +2404,74 @@ function renderDashboardProgress() {
     }
     updateParallelPace("chatgpt", "weekly", weeklyPctVal, weeklyTimePct);
 
+    // --- C0. ANTIGRAVITY (GOOGLE AI SUBSCRIPTION) CALCULATIONS ---
+    const agSync = state.syncStatus.antigravity;
+    const agHas5h = !!(agSync && agSync.pctRemaining5h !== undefined && agSync.pctRemaining5h !== null);
+    const agHasWeekly = !!(agSync && agSync.pctRemainingWeekly !== undefined && agSync.pctRemainingWeekly !== null);
+    const ag5hSec = document.getElementById("antigravity-5h-section");
+    const agWkSec = document.getElementById("antigravity-weekly-section");
+    const ag3pSec = document.getElementById("antigravity-3p-section");
+    const agEmpty = document.getElementById("empty-state-antigravity");
+    const agMeta = document.getElementById("meta-antigravity");
+    const agSyncEl = document.getElementById("sync-time-antigravity");
+    if (agMeta) agMeta.innerText = (agSync && agSync.plan) || "Google AI";
+    if (agSyncEl) agSyncEl.innerText = agSync && agSync.lastSynced ? "Tab sync: " + formatTimeAgo(agSync.lastSynced) : "Not synced";
+    if (agEmpty) agEmpty.style.display = agSync ? "none" : "block";
+    if (ag5hSec) ag5hSec.style.display = agHas5h ? "" : "none";
+    if (agWkSec) agWkSec.style.display = agHasWeekly ? "" : "none";
+
+    const ag5hPct = agHas5h ? Math.max(0, Math.min(100, agSync.pctRemaining5h)) : 100;
+    const agWkPct = agHasWeekly ? Math.max(0, Math.min(100, agSync.pctRemainingWeekly)) : 100;
+    const agPrimaryPct = agHas5h ? ag5hPct : agWkPct;
+
+    const agPctEl = document.getElementById("pct-antigravity");
+    if (agPctEl) agPctEl.innerText = agSync ? `${Math.round(100 - agPrimaryPct)}%` : "—";
+    setProgressRing("ring-antigravity", agSync ? (100 - agPrimaryPct) : 0);
+
+    let ag5hTimePct = 0, ag5hTimerText = "Fully Free";
+    if (agHas5h && (agSync.reset5hAbsoluteTs || agSync.reset5h)) {
+        const five = chatgpt5hTime(agSync, now);
+        ag5hTimePct = five.timePct;
+        ag5hTimerText = five.timerText;
+    }
+    const agTimerEl = document.getElementById("timer-antigravity");
+    if (agTimerEl) agTimerEl.innerText = ag5hTimerText;
+    updateParallelPace("antigravity", "pace", ag5hPct, ag5hTimePct);
+
+    let agWkTimePct = 0, agWkTimerText = "Fully Free";
+    if (agHasWeekly && (agSync.resetWeeklyAbsoluteTs || agSync.resetWeekly)) {
+        const wk = chatgptWeeklyTime(agSync, now);
+        agWkTimePct = wk.timePct;
+        agWkTimerText = wk.timerText;
+    }
+    const agWkTimerEl = document.getElementById("weekly-timer-antigravity");
+    if (agWkTimerEl) agWkTimerEl.innerText = agWkTimerText;
+    if (agHasWeekly) {
+        updateParallelPace("antigravity", "weekly", agWkPct, agWkTimePct);
+        if (!agHas5h) {
+            setTimerRing("ring-time-antigravity", agWkTimePct);
+            const slot = document.getElementById("week-slot-antigravity");
+            if (slot) slot.innerHTML = "";
+        }
+    } else {
+        const slot = document.getElementById("week-slot-antigravity");
+        if (slot) slot.innerHTML = "";
+    }
+    const tp = agSync && agSync.thirdParty;
+    if (ag3pSec && tp && (tp.pctRemaining5h != null || tp.pctRemainingWeekly != null)) {
+        ag3pSec.style.display = "";
+        const tp5 = clampPct(tp.pctRemaining5h ?? 100);
+        const tpw = clampPct(tp.pctRemainingWeekly ?? 100);
+        const el5 = document.getElementById("ag-3p-5h-pct"), bar5 = document.getElementById("ag-3p-5h-bar");
+        const elw = document.getElementById("ag-3p-wk-pct"), barw = document.getElementById("ag-3p-wk-bar");
+        if (el5) el5.innerText = `${tp5}%`;
+        if (bar5) bar5.style.width = `${tp5}%`;
+        if (elw) elw.innerText = `${tpw}%`;
+        if (barw) barw.style.width = `${tpw}%`;
+    } else if (ag3pSec) {
+        ag3pSec.style.display = "none";
+    }
+
     // --- C. GEMINI (GOOGLE AI SUBSCRIPTION) CALCULATIONS ---
     const geminiSync = state.syncStatus.gemini;
     const gemHas5h = !!(geminiSync && geminiSync.pctRemaining5h !== undefined && geminiSync.pctRemaining5h !== null);
@@ -2571,6 +2642,18 @@ function updateScraperStatusLabels() {
         } else {
             geminiStatus.className = "badge";
             geminiStatus.innerText = "Inactive";
+        }
+    }
+
+    const agStatus = document.getElementById("settings-status-antigravity");
+    if (agStatus) {
+        const agSync = state.syncStatus.antigravity;
+        if (agSync && agSync.lastSynced) {
+            agStatus.className = getStatusClass(agSync.lastSynced);
+            agStatus.innerText = "Connected (" + formatTimeAgo(agSync.lastSynced) + ")";
+        } else {
+            agStatus.className = "badge";
+            agStatus.innerText = "Inactive";
         }
     }
 
@@ -3385,7 +3468,7 @@ function setupEventListeners() {
                 chatgpt: { limitMessages: 120, windowHours: 3 },
                 gemini: { limitMessages: 100, windowHours: 24 },
                 zai: { limitMessages: 100, windowHours: 24 },
-                visibleBlocks: { claude: true, chatgpt: true, codex: true, gemini: true, zai: true }
+                visibleBlocks: { claude: true, chatgpt: true, codex: true, antigravity: true, gemini: true, zai: true }
             };
             saveUserData(() => {
                 updateUI();
@@ -3971,6 +4054,117 @@ function geminiUsageInPageFetch() {
         .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
 }
 
+/* Draait IN een antigravity.google.com-tabblad. executeScript serialiseert alléén deze
+   functie, dus hij mag niets buiten zichzelf gebruiken (bewust gelijk in content.js,
+   background.js en app.js). Gebruikt SAPISIDHASH uit de eigen sessiecookies en haalt
+   de publieke webclient-sleutel dynamisch uit de pagina (niets opgeslagen of gelogd). */
+function antigravityUsageInPageFetch() {
+    const two = (n) => String(n).padStart(2, "0");
+    const clock = (ts) => { const d = new Date(ts); return two(d.getHours()) + ":" + two(d.getMinutes()); };
+    const day = (ts) => { const d = new Date(ts); return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }) + " " + d.getFullYear() + " " + clock(ts); };
+    const getCookie = (name) => {
+        const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
+        return m ? m[1] : "";
+    };
+    const sapisid = getCookie("__Secure-3PAPISID") || getCookie("SAPISID");
+    if (!sapisid) return Promise.resolve({ ok: false, error: "niet ingelogd op antigravity.google.com" });
+
+    const ts = Math.floor(Date.now() / 1000);
+    const enc = new TextEncoder().encode(ts + " " + sapisid + " " + location.origin);
+    const authPromise = crypto.subtle.digest("SHA-1", enc).then((buf) => {
+        const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+        return "SAPISIDHASH " + ts + "_" + hex;
+    });
+
+    const keyPromise = window.__udAgKey
+        ? Promise.resolve(window.__udAgKey)
+        : fetch("/", { credentials: "include", cache: "no-store" })
+            .then((r) => (r.ok ? r.text() : Promise.reject(new Error("HTTP " + r.status + " op /"))))
+            .then(async (html) => {
+                const direct = html.match(/AIza[0-9A-Za-z_-]{35}/);
+                if (direct) { window.__udAgKey = direct[0]; return direct[0]; }
+                const urls = [...new Set(html.match(/https:\/\/www\.gstatic\.com\/_\/mss\/boq-jetski\/[^"'\s<>]+/g) || [])].reverse();
+                for (const u of urls) {
+                    try {
+                        const js = await fetch(u, { cache: "force-cache" }).then(r => (r.ok ? r.text() : ""));
+                        const m = js.match(/AIza[0-9A-Za-z_-]{35}/);
+                        if (m) { window.__udAgKey = m[0]; return m[0]; }
+                    } catch (e) {}
+                }
+                throw new Error("geen client-sleutel gevonden op antigravity.google.com");
+            });
+
+    return Promise.all([authPromise, keyPromise]).then(([auth, apiKey]) => {
+        const headers = {
+            "Content-Type": "application/json+protobuf",
+            "X-User-Agent": "grpc-web-javascript/0.1",
+            "X-Goog-AuthUser": "0",
+            "X-Goog-Api-Key": apiKey,
+            "Authorization": auth
+        };
+        const rpc = (method) => fetch("https://aicode.clients6.google.com/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/" + method, {
+            method: "POST", credentials: "include", cache: "no-store", headers, body: "[]"
+        }).then(r => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status + " op " + method))));
+
+        return Promise.all([
+            rpc("GetUserQuotaSummary"),
+            rpc("GetUserProfile").catch(() => null)
+        ]).then(([quota, prof]) => {
+            const root = quota && quota[0] && quota[0][0];
+            const groups = root && Array.isArray(root[1]) ? root[1] : [];
+            if (!groups.length) throw new Error("geen limietgroepen in Antigravity-respons");
+
+            const allEntries = [];
+            for (const g of groups) {
+                if (Array.isArray(g) && Array.isArray(g[0])) {
+                    for (const item of g[0]) {
+                        if (Array.isArray(item) && typeof item[0] === "string") allEntries.push(item);
+                    }
+                }
+            }
+            const pick = (id) => allEntries.find(e => e[0] === id) || null;
+            const pctOf = (e) => (e && typeof e[3] === "number" ? Math.max(0, Math.min(100, Math.round(e[3] * 100))) : null);
+            const resetOf = (e) => {
+                const raw = e && Array.isArray(e[5]) ? Number(e[5][0]) : NaN;
+                return Number.isFinite(raw) && raw > 0 ? raw * 1000 : NaN;
+            };
+
+            const g5 = pick("gemini-5h"), gw = pick("gemini-weekly");
+            const t5 = pick("3p-5h"), tw = pick("3p-weekly");
+            const pct5h = pctOf(g5), pctWeekly = pctOf(gw);
+            const ts5h = resetOf(g5), tsWeek = resetOf(gw);
+            if (pct5h === null && pctWeekly === null) throw new Error("geen Gemini-limieten in Antigravity-respons");
+
+            const tp5 = pctOf(t5), tpw = pctOf(tw);
+            const tpTs5 = resetOf(t5), tpTsW = resetOf(tw);
+            const thirdParty = (tp5 !== null || tpw !== null) ? {
+                pctRemaining5h: tp5,
+                pctRemainingWeekly: tpw,
+                reset5hAbsoluteTs: Number.isFinite(tpTs5) ? tpTs5 : undefined,
+                resetWeeklyAbsoluteTs: Number.isFinite(tpTsW) ? tpTsW : undefined
+            } : undefined;
+
+            const plan = (prof && Array.isArray(prof[1]) && typeof prof[1][1] === "string" && prof[1][1]) || undefined;
+            return {
+                ok: true,
+                data: {
+                    pctRemaining5h: pct5h,
+                    pctRemainingWeekly: pctWeekly,
+                    reset5hAbsoluteTs: Number.isFinite(ts5h) ? ts5h : undefined,
+                    resetWeeklyAbsoluteTs: Number.isFinite(tsWeek) ? tsWeek : undefined,
+                    reset5h: Number.isFinite(ts5h) ? "Reset " + clock(ts5h) : "",
+                    resetWeekly: Number.isFinite(tsWeek) ? "Reset " + day(tsWeek) : "",
+                    pctRemaining: pct5h !== null ? pct5h : pctWeekly,
+                    thirdParty,
+                    plan,
+                    source: "api",
+                    summary: `Via API: Gemini 5u=${pct5h}% over, week=${pctWeekly}% over` + (thirdParty ? `; 3P 5u=${tp5}%, week=${tpw}%` : "") + "."
+                }
+            };
+        });
+    }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+}
+
 function isProviderUsageUrl(url) {
     return !!url && (url.includes("settings/usage") || /gemini\.google\.com\/(?:u\/\d+\/)?usage(?:\b|[/?#])/i.test(url));
 }
@@ -4009,6 +4203,7 @@ function refreshViaOpenTabs(provider, tabs, fallbackUrl, hooks) {
 
     const inPageFn = provider === "chatgpt" ? chatgptUsageInPageFetch
         : provider === "gemini" ? geminiUsageInPageFetch
+        : provider === "antigravity" ? antigravityUsageInPageFetch
         : claudeUsageInPageFetch;
 
     // --- Stap 2: injecteren. Onafhankelijk van het content script in het tabblad.
@@ -4093,6 +4288,9 @@ function refreshAll(fromButton) {
         if ((hasProviderData("gemini", state.syncStatus, []) || (state.syncStatus && state.syncStatus.ended && state.syncStatus.ended.gemini)) && isBlockVisible("gemini")) {
             setTimeout(() => triggerSyncNow("gemini"), 2000);
         }
+        if ((hasProviderData("antigravity", state.syncStatus, []) || (state.syncStatus && state.syncStatus.ended && state.syncStatus.ended.antigravity)) && isBlockVisible("antigravity")) {
+            setTimeout(() => triggerSyncNow("antigravity"), 2500);
+        }
         requestRefreshFromOtherPcs();
     }
 }
@@ -4111,22 +4309,26 @@ function triggerSyncNow(provider) {
         ? "https://claude.ai/settings/usage"
         : provider === "gemini"
         ? "https://gemini.google.com/usage"
+        : provider === "antigravity"
+        ? "https://antigravity.google.com/robots.txt"
         : CHATGPT_USAGE_URL;
 
     if (typeof chrome !== "undefined" && chrome.tabs) {
-        // Query utilizing subdomains (*.claude.ai, *.chatgpt.com, gemini.google.com) to find open tabs
+        // Query utilizing subdomains (*.claude.ai, *.chatgpt.com, gemini.google.com, antigravity.google.com) to find open tabs
         const queryPattern = provider === "claude"
             ? "*://*.claude.ai/*"
             : provider === "gemini"
             ? "*://gemini.google.com/*"
+            : provider === "antigravity"
+            ? "*://antigravity.google.com/*"
             : "*://*.chatgpt.com/*";
 
         chrome.tabs.query({ url: queryPattern }, (tabs) => {
             // Zwijg netjes als Chrome de tabs nu niet wil bewerken (bv. tijdens tab-drag)
             if (chrome.runtime.lastError || !tabs) { void chrome.runtime.lastError; return; }
 
-            // Claude, ChatGPT en Gemini gebruiken altijd een open tabblad via de snelle API-weg.
-            if ((provider === "claude" || provider === "chatgpt" || provider === "gemini") && tabs.length) {
+            // Claude, ChatGPT, Gemini en Antigravity gebruiken altijd een open tabblad via de snelle API-weg.
+            if ((provider === "claude" || provider === "chatgpt" || provider === "gemini" || provider === "antigravity") && tabs.length) {
                 const provName = (PROVIDER_META[provider] && PROVIDER_META[provider].name) || provider;
                 refreshViaOpenTabs(provider, tabs, url, {
                     onFast: () => showToast(`<i class="fa-solid fa-bolt" style="color: var(--accent-green);"></i> ${provName} updated via API.`),
@@ -4578,6 +4780,7 @@ function aggregateProfileSyncStatus(profiles) {
     let bestClaude = null;   // laagste pctRemaining (meest kritiek)
     let bestChatgpt = null;  // laagste pctRemaining5h
     let bestGemini = null;   // laagste pctRemaining5h / pctRemaining
+    let bestAntigravity = null;
     let bestZai = null;      // laagste pctRemaining5h
 
     const staleThresholdMs = 6 * 60 * 60 * 1000; // 6 uur = stale
@@ -4615,6 +4818,15 @@ function aggregateProfileSyncStatus(profiles) {
                 bestGemini = { ...gm };
             }
         }
+        // Antigravity
+        if (profile.syncStatus && profile.syncStatus.antigravity) {
+            const ag = profile.syncStatus.antigravity;
+            const agPct = ag.pctRemaining5h ?? ag.pctRemaining ?? 100;
+            const curPct = bestAntigravity ? (bestAntigravity.pctRemaining5h ?? bestAntigravity.pctRemaining ?? 100) : 100;
+            if (!bestAntigravity || agPct < curPct || (agPct === curPct && (ag.lastSynced || 0) > (bestAntigravity.lastSynced || 0))) {
+                bestAntigravity = { ...ag };
+            }
+        }
         // Z.Ai
         if (profile.syncStatus && profile.syncStatus.zai) {
             const z = profile.syncStatus.zai;
@@ -4629,8 +4841,9 @@ function aggregateProfileSyncStatus(profiles) {
     return {
         claude:  bestClaude  || null,
         chatgpt: bestChatgpt || null,
-        gemini:  bestGemini  || null,
-        zai:     bestZai     || null
+        gemini:      bestGemini      || null,
+        antigravity: bestAntigravity || null,
+        zai:         bestZai         || null
     };
 }
 
@@ -4692,14 +4905,17 @@ function renderGettingStartedBanner() {
     const claudeSynced  = !!(state.syncStatus && state.syncStatus.claude);
     const chatgptSynced = !!(state.syncStatus && state.syncStatus.chatgpt);
     const geminiSynced  = !!(state.syncStatus && state.syncStatus.gemini);
+    const agSynced      = !!(state.syncStatus && state.syncStatus.antigravity);
 
     // Lege-staat helpers op de kaarten tonen/verbergen
     const emClaude  = document.getElementById("empty-state-claude");
     const emChatgpt = document.getElementById("empty-state-chatgpt");
     const emGemini  = document.getElementById("empty-state-gemini");
+    const emAg      = document.getElementById("empty-state-antigravity");
     if (emClaude)  emClaude.style.display  = claudeSynced  ? "none" : "block";
     if (emChatgpt) emChatgpt.style.display = chatgptSynced ? "none" : "block";
     if (emGemini)  emGemini.style.display  = geminiSynced  ? "none" : "block";
+    if (emAg)      emAg.style.display      = agSynced      ? "none" : "block";
 
     // Banner: tonen zolang er nog niets gesynchroniseerd is
     // (of tonen totdat de gebruiker hem wegklikt)
@@ -4877,10 +5093,11 @@ function renderProfileBar() {
 const PROVIDER_META = {
     claude:  { name: "Claude Pro",      meta: "Anthropic",  icon: "fa-compass-drafting",    cls: "claude", img: "assets/claude-mark.svg" },
     chatgpt: { name: "ChatGPT",         meta: "OpenAI",     icon: "fa-robot",               cls: "chatgpt", img: "assets/openai-mark.svg" },
+    antigravity: { name: "Antigravity", meta: "Google AI",  icon: "fa-rocket",              cls: "antigravity", img: "assets/antigravity-mark.svg" },
     gemini:  { name: "Gemini",          meta: "Google AI",  icon: "fa-wand-magic-sparkles", cls: "gemini", img: "assets/gemini-mark.svg" },
     zai:     { name: "Z.Ai",            meta: "GLM",        icon: "fa-brain",               cls: "zai" }
 };
-const PROVIDER_ORDER = ["claude", "chatgpt", "gemini", "zai"];
+const PROVIDER_ORDER = ["claude", "chatgpt", "antigravity", "gemini", "zai"];
 
 /* --------------------------------------------------------------------------
    GEDEELDE DASHBOARD-CONFIG (gesynct via de cloud-bin)
@@ -5277,6 +5494,15 @@ function computeProviderPace(provider, sync, now, monthlySync) {
             const mo = chatgptMonthlyTime(monthlySync, now);
             addWindow("month", "Monthly Limit (Pace)", monthlySync.pctRemainingMonthly, mo);
         }
+    } else if (provider === "antigravity") {
+        if (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) {
+            const five = chatgpt5hTime(sync, now);
+            addWindow("session", "Gemini 5h Limit (Pace)", sync.pctRemaining5h, five);
+        }
+        if (sync.pctRemainingWeekly !== undefined && sync.pctRemainingWeekly !== null) {
+            const wk = chatgptWeeklyTime(sync, now);
+            addWindow("week", "Gemini Weekly Limit (Pace)", sync.pctRemainingWeekly, wk);
+        }
     } else if (provider === "gemini") {
         if (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) {
             const five = chatgpt5hTime(sync, now);
@@ -5340,6 +5566,7 @@ function buildSnapshotCard(provider, profile) {
     let pct;
     if (provider === "claude")  pct = sync.pctRemaining;
     else if (provider === "chatgpt") pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : (monthlySync ? monthlySync.pctRemainingMonthly : sync.pctRemaining);
+    else if (provider === "antigravity") pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : sync.pctRemaining;
     else if (provider === "gemini")  pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : (sync.pctRemaining !== undefined && sync.pctRemaining !== null ? sync.pctRemaining : (sync.limitReached ? 0 : null));
     else if (provider === "zai")     pct = sync.pctRemaining5h ?? sync.pctRemaining;
 
@@ -5370,7 +5597,23 @@ function buildSnapshotCard(provider, profile) {
 
     const sectionsHTML = paceSections
         .map(s => paceSectionHTML(s.title, meta.cls, s.capPct, s.timePct, s.resetLabel))
-        .join("");
+        .join("") + (provider === "antigravity" && sync.thirdParty && (sync.thirdParty.pctRemaining5h != null || sync.thirdParty.pctRemainingWeekly != null)
+            ? (() => {
+                const tp = sync.thirdParty;
+                const rows = [];
+                if (tp.pctRemaining5h != null) {
+                    const p = clampPct(tp.pctRemaining5h);
+                    const t = tp.reset5hAbsoluteTs ? ` · Resets in ${escapeHtmlSafe(chatgpt5hTime({ reset5hAbsoluteTs: tp.reset5hAbsoluteTs }, now).timerText)}` : "";
+                    rows.push(`<div class="parallel-bar-row"><div class="parallel-bar-label"><span>5h Remaining${t}:</span><span class="font-mono pct-val">${p}%</span></div><div class="parallel-bar-track"><div class="parallel-bar-fill ${meta.cls}-bg" style="width:${p}%;"></div></div></div>`);
+                }
+                if (tp.pctRemainingWeekly != null) {
+                    const p = clampPct(tp.pctRemainingWeekly);
+                    const t = tp.resetWeeklyAbsoluteTs ? ` · Resets in ${escapeHtmlSafe(chatgptWeeklyTime({ resetWeeklyAbsoluteTs: tp.resetWeeklyAbsoluteTs }, now).timerText)}` : "";
+                    rows.push(`<div class="parallel-bar-row mt-2"><div class="parallel-bar-label"><span>Weekly Remaining${t}:</span><span class="font-mono pct-val">${p}%</span></div><div class="parallel-bar-track"><div class="parallel-bar-fill ${meta.cls}-bg" style="width:${p}%;"></div></div></div>`);
+                }
+                return `<div class="parallel-pace-section mb-3"><div class="section-subtitle-small">Claude &amp; GPT Models</div>${rows.join("")}</div>`;
+            })()
+            : "");
     // Timer ring = time left in the window the ring shows.
     const ringSec = weekOnly ? weekSec : (paceSections.find(s => s.capPct === pct) || paceSections[0]);
     const timeNum = ringSec ? Math.max(0, Math.min(100, Number(ringSec.timePct) || 0)) : 0;

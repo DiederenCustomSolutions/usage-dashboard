@@ -16,6 +16,8 @@
     --color-chatgpt-rgb: 16, 185, 129;
     --color-gemini: hsl(245, 90%, 65%);
     --color-gemini-rgb: 99, 102, 241;
+    --color-antigravity: hsl(204, 92%, 58%);
+    --color-antigravity-rgb: 56, 189, 248;
     --color-zai: hsl(190, 84%, 56%);
     --color-zai-rgb: 34, 211, 238;
     --color-codex: hsl(258, 90%, 76%);
@@ -47,6 +49,7 @@
     --color-claude: hsl(26, 78%, 44%);
     --color-chatgpt: hsl(160, 84%, 29%);
     --color-gemini: hsl(245, 66%, 54%);
+    --color-antigravity: hsl(208, 84%, 44%);
     --color-zai: hsl(192, 82%, 33%);
     --color-codex: hsl(258, 62%, 54%);
     --text-main: #111827;
@@ -991,6 +994,7 @@ body.auth-view .app-container {
 .claude-card::before { background: var(--color-claude); }
 .chatgpt-card::before { background: var(--color-chatgpt); }
 .gemini-card::before { background: var(--color-gemini); }
+.antigravity-card::before { background: var(--color-antigravity); }
 .zai-card::before { background: var(--color-zai); }
 
 .provider-header {
@@ -1038,6 +1042,12 @@ body.auth-view .app-container {
     background: rgba(var(--color-gemini-rgb), 0.12);
     color: var(--color-gemini);
     border: 1px solid rgba(var(--color-gemini-rgb), 0.2);
+}
+
+.brand-icon-wrapper.antigravity {
+    background: rgba(var(--color-antigravity-rgb), 0.12);
+    color: var(--color-antigravity);
+    border: 1px solid rgba(var(--color-antigravity-rgb), 0.22);
 }
 
 .brand-icon-wrapper.zai {
@@ -1111,6 +1121,11 @@ body.auth-view .app-container {
 .gemini-stroke {
     stroke: var(--color-gemini);
     filter: drop-shadow(0 0 6px rgba(var(--color-gemini-rgb), 0.4));
+}
+
+.antigravity-stroke {
+    stroke: var(--color-antigravity);
+    filter: drop-shadow(0 0 6px rgba(var(--color-antigravity-rgb), 0.4));
 }
 
 .zai-stroke {
@@ -2148,6 +2163,7 @@ body.auth-view .app-container {
 .badge-claude { background: rgba(var(--color-claude-rgb), 0.15); color: var(--color-claude); border: 1px solid rgba(var(--color-claude-rgb), 0.2); }
 .badge-chatgpt { background: rgba(var(--color-chatgpt-rgb), 0.15); color: var(--color-chatgpt); border: 1px solid rgba(var(--color-chatgpt-rgb), 0.2); }
 .badge-gemini { background: rgba(var(--color-gemini-rgb), 0.15); color: var(--color-gemini); border: 1px solid rgba(var(--color-gemini-rgb), 0.2); }
+.badge-antigravity { background: rgba(var(--color-antigravity-rgb), 0.15); color: var(--color-antigravity); border: 1px solid rgba(var(--color-antigravity-rgb), 0.22); }
 .badge-zai { background: rgba(var(--color-zai-rgb), 0.15); color: var(--color-zai); border: 1px solid rgba(var(--color-zai-rgb), 0.2); }
 .badge-codex { background: rgba(var(--color-codex-rgb), 0.15); color: var(--color-codex); border: 1px solid rgba(var(--color-codex-rgb), 0.2); }
 
@@ -2392,6 +2408,10 @@ body.auth-view .app-container {
 .gemini-bg {
     background-color: var(--color-gemini) !important;
     color: var(--color-gemini);
+}
+.antigravity-bg {
+    background-color: var(--color-antigravity) !important;
+    color: var(--color-antigravity);
 }
 .gemini-bg-trans {
     background-color: rgba(var(--color-gemini-rgb), 0.15) !important;
