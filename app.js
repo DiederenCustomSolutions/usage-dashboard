@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.47.0";
+const APP_VERSION = "0.47.1";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -2406,11 +2406,26 @@ function renderDashboardProgress() {
 
     // --- C0. ANTIGRAVITY (GOOGLE AI SUBSCRIPTION) CALCULATIONS ---
     const agSync = state.syncStatus.antigravity;
-    const agHas5h = !!(agSync && agSync.pctRemaining5h !== undefined && agSync.pctRemaining5h !== null);
-    const agHasWeekly = !!(agSync && agSync.pctRemainingWeekly !== undefined && agSync.pctRemainingWeekly !== null);
+    const tp = agSync && agSync.thirdParty;
+    const has3p = !!(tp && (tp.pctRemaining5h != null || tp.pctRemainingWeekly != null));
+    const agStaticSwitch = document.getElementById("ag-pool-switch-static");
+    const agPool = (has3p && _agSelectedPool.static === "3p") ? "3p" : "gemini";
+    if (agStaticSwitch) {
+        agStaticSwitch.style.display = has3p ? "" : "none";
+        const gTab = document.getElementById("ag-static-tab-gemini");
+        const pTab = document.getElementById("ag-static-tab-3p");
+        const gPct = document.getElementById("ag-static-pct-gemini");
+        const pPct = document.getElementById("ag-static-pct-3p");
+        if (gTab) gTab.classList.toggle("active", agPool === "gemini");
+        if (pTab) pTab.classList.toggle("active", agPool === "3p");
+        if (gPct) gPct.innerText = `${clampPct(agSync ? (agSync.pctRemaining5h ?? agSync.pctRemaining ?? 100) : 100)}%`;
+        if (pPct) pPct.innerText = `${clampPct(tp ? (tp.pctRemaining5h ?? tp.pctRemainingWeekly ?? 100) : 100)}%`;
+    }
+    const agActive = agPool === "3p" ? (tp || {}) : (agSync || {});
+    const agHas5h = !!(agSync && agActive.pctRemaining5h !== undefined && agActive.pctRemaining5h !== null);
+    const agHasWeekly = !!(agSync && agActive.pctRemainingWeekly !== undefined && agActive.pctRemainingWeekly !== null);
     const ag5hSec = document.getElementById("antigravity-5h-section");
     const agWkSec = document.getElementById("antigravity-weekly-section");
-    const ag3pSec = document.getElementById("antigravity-3p-section");
     const agEmpty = document.getElementById("empty-state-antigravity");
     const agMeta = document.getElementById("meta-antigravity");
     const agSyncEl = document.getElementById("sync-time-antigravity");
@@ -2420,8 +2435,8 @@ function renderDashboardProgress() {
     if (ag5hSec) ag5hSec.style.display = agHas5h ? "" : "none";
     if (agWkSec) agWkSec.style.display = agHasWeekly ? "" : "none";
 
-    const ag5hPct = agHas5h ? Math.max(0, Math.min(100, agSync.pctRemaining5h)) : 100;
-    const agWkPct = agHasWeekly ? Math.max(0, Math.min(100, agSync.pctRemainingWeekly)) : 100;
+    const ag5hPct = agHas5h ? Math.max(0, Math.min(100, agActive.pctRemaining5h)) : 100;
+    const agWkPct = agHasWeekly ? Math.max(0, Math.min(100, agActive.pctRemainingWeekly)) : 100;
     const agPrimaryPct = agHas5h ? ag5hPct : agWkPct;
 
     const agPctEl = document.getElementById("pct-antigravity");
@@ -2429,8 +2444,8 @@ function renderDashboardProgress() {
     setProgressRing("ring-antigravity", agSync ? (100 - agPrimaryPct) : 0);
 
     let ag5hTimePct = 0, ag5hTimerText = "Fully Free";
-    if (agHas5h && (agSync.reset5hAbsoluteTs || agSync.reset5h)) {
-        const five = chatgpt5hTime(agSync, now);
+    if (agHas5h && (agActive.reset5hAbsoluteTs || agActive.reset5h)) {
+        const five = chatgpt5hTime(agActive, now);
         ag5hTimePct = five.timePct;
         ag5hTimerText = five.timerText;
     }
@@ -2439,8 +2454,8 @@ function renderDashboardProgress() {
     updateParallelPace("antigravity", "pace", ag5hPct, ag5hTimePct);
 
     let agWkTimePct = 0, agWkTimerText = "Fully Free";
-    if (agHasWeekly && (agSync.resetWeeklyAbsoluteTs || agSync.resetWeekly)) {
-        const wk = chatgptWeeklyTime(agSync, now);
+    if (agHasWeekly && (agActive.resetWeeklyAbsoluteTs || agActive.resetWeekly)) {
+        const wk = chatgptWeeklyTime(agActive, now);
         agWkTimePct = wk.timePct;
         agWkTimerText = wk.timerText;
     }
@@ -2456,20 +2471,6 @@ function renderDashboardProgress() {
     } else {
         const slot = document.getElementById("week-slot-antigravity");
         if (slot) slot.innerHTML = "";
-    }
-    const tp = agSync && agSync.thirdParty;
-    if (ag3pSec && tp && (tp.pctRemaining5h != null || tp.pctRemainingWeekly != null)) {
-        ag3pSec.style.display = "";
-        const tp5 = clampPct(tp.pctRemaining5h ?? 100);
-        const tpw = clampPct(tp.pctRemainingWeekly ?? 100);
-        const el5 = document.getElementById("ag-3p-5h-pct"), bar5 = document.getElementById("ag-3p-5h-bar");
-        const elw = document.getElementById("ag-3p-wk-pct"), barw = document.getElementById("ag-3p-wk-bar");
-        if (el5) el5.innerText = `${tp5}%`;
-        if (bar5) bar5.style.width = `${tp5}%`;
-        if (elw) elw.innerText = `${tpw}%`;
-        if (barw) barw.style.width = `${tpw}%`;
-    } else if (ag3pSec) {
-        ag3pSec.style.display = "none";
     }
 
     // --- C. GEMINI (GOOGLE AI SUBSCRIPTION) CALCULATIONS ---
@@ -5461,9 +5462,22 @@ function parseDateResetTime(resetStr, now, windowMs) {
     return { timePct, timerText, remainingMs };
 }
 
+// Active pool toggle per Antigravity tile ("gemini" | "3p"), kept in memory across re-renders.
+const _agSelectedPool = Object.create(null);
+document.addEventListener("click", (e) => {
+    const btn = e.target.closest && e.target.closest("[data-ag-pool]");
+    if (!btn) return;
+    const pid = btn.getAttribute("data-ag-pid");
+    const pool = btn.getAttribute("data-ag-pool");
+    if (!pid || (pool !== "gemini" && pool !== "3p")) return;
+    _agSelectedPool[pid] = pool;
+    renderMultiProfileCards();
+    renderDashboardProgress();
+});
+
 // Berekent alle pace-secties voor een (provider × snapshot).
 // monthlySync = de losse maandelijkse limiet (intern syncStatus.codex), alleen voor chatgpt.
-function computeProviderPace(provider, sync, now, monthlySync) {
+function computeProviderPace(provider, sync, now, monthlySync, agPool = "gemini") {
     const sections = [];
     function addWindow(period, title, capPct, clock) {
         const timer = `<span class="font-mono">${escapeHtmlSafe(clock.timerText)}</span>`;
@@ -5495,13 +5509,18 @@ function computeProviderPace(provider, sync, now, monthlySync) {
             addWindow("month", "Monthly Limit (Pace)", monthlySync.pctRemainingMonthly, mo);
         }
     } else if (provider === "antigravity") {
-        if (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) {
-            const five = chatgpt5hTime(sync, now);
-            addWindow("session", "Gemini 5h Limit (Pace)", sync.pctRemaining5h, five);
+        const src = (agPool === "3p" && sync.thirdParty) ? sync.thirdParty : sync;
+        if (src.pctRemaining5h !== undefined && src.pctRemaining5h !== null) {
+            const five = (src.reset5hAbsoluteTs || src.reset5h)
+                ? chatgpt5hTime(src, now)
+                : { timePct: 0, timerText: "Fully Free", remainingMs: null };
+            addWindow("session", "5 Hour Limit (Pace)", src.pctRemaining5h, five);
         }
-        if (sync.pctRemainingWeekly !== undefined && sync.pctRemainingWeekly !== null) {
-            const wk = chatgptWeeklyTime(sync, now);
-            addWindow("week", "Gemini Weekly Limit (Pace)", sync.pctRemainingWeekly, wk);
+        if (src.pctRemainingWeekly !== undefined && src.pctRemainingWeekly !== null) {
+            const wk = (src.resetWeeklyAbsoluteTs || src.resetWeekly)
+                ? chatgptWeeklyTime(src, now)
+                : { timePct: 0, timerText: "Fully Free", remainingMs: null };
+            addWindow("week", "Weekly Limit (Pace)", src.pctRemainingWeekly, wk);
         }
     } else if (provider === "gemini") {
         if (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) {
@@ -5562,16 +5581,21 @@ function buildSnapshotCard(provider, profile) {
     const now = Date.now();
     const fmtPct = v => (v === undefined || v === null) ? "—" : `${Math.round(v)}%`;
 
+    // Antigravity: optional segmented toggle between Gemini Models and Claude & GPT Models.
+    const agHas3p = provider === "antigravity" && !!(sync.thirdParty && (sync.thirdParty.pctRemaining5h != null || sync.thirdParty.pctRemainingWeekly != null));
+    const agPool = (agHas3p && _agSelectedPool[profile.id] === "3p") ? "3p" : "gemini";
+    const agSrc = agPool === "3p" ? sync.thirdParty : sync;
+
     // Primair percentage (ring) per provider
     let pct;
     if (provider === "claude")  pct = sync.pctRemaining;
     else if (provider === "chatgpt") pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : (monthlySync ? monthlySync.pctRemainingMonthly : sync.pctRemaining);
-    else if (provider === "antigravity") pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : sync.pctRemaining;
+    else if (provider === "antigravity") pct = (agSrc.pctRemaining5h !== undefined && agSrc.pctRemaining5h !== null) ? agSrc.pctRemaining5h : agSrc.pctRemaining;
     else if (provider === "gemini")  pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : (sync.pctRemaining !== undefined && sync.pctRemaining !== null ? sync.pctRemaining : (sync.limitReached ? 0 : null));
     else if (provider === "zai")     pct = sync.pctRemaining5h ?? sync.pctRemaining;
 
     // Only a week limit (no 5h, no month): the big ring shows the week, no extra donut.
-    const paceSections = computeProviderPace(provider, sync, now, monthlySync);
+    const paceSections = computeProviderPace(provider, sync, now, monthlySync, agPool);
     const hasVal = s => !!s && s.capPct !== undefined && s.capPct !== null;
     const fiveSec = paceSections.find(s => s.period === "session" && hasVal(s));
     const weekSec = paceSections.find(s => s.period === "week" && hasVal(s));
@@ -5597,23 +5621,11 @@ function buildSnapshotCard(provider, profile) {
 
     const sectionsHTML = paceSections
         .map(s => paceSectionHTML(s.title, meta.cls, s.capPct, s.timePct, s.resetLabel))
-        .join("") + (provider === "antigravity" && sync.thirdParty && (sync.thirdParty.pctRemaining5h != null || sync.thirdParty.pctRemainingWeekly != null)
-            ? (() => {
-                const tp = sync.thirdParty;
-                const rows = [];
-                if (tp.pctRemaining5h != null) {
-                    const p = clampPct(tp.pctRemaining5h);
-                    const t = tp.reset5hAbsoluteTs ? ` · Resets in ${escapeHtmlSafe(chatgpt5hTime({ reset5hAbsoluteTs: tp.reset5hAbsoluteTs }, now).timerText)}` : "";
-                    rows.push(`<div class="parallel-bar-row"><div class="parallel-bar-label"><span>5h Remaining${t}:</span><span class="font-mono pct-val">${p}%</span></div><div class="parallel-bar-track"><div class="parallel-bar-fill ${meta.cls}-bg" style="width:${p}%;"></div></div></div>`);
-                }
-                if (tp.pctRemainingWeekly != null) {
-                    const p = clampPct(tp.pctRemainingWeekly);
-                    const t = tp.resetWeeklyAbsoluteTs ? ` · Resets in ${escapeHtmlSafe(chatgptWeeklyTime({ resetWeeklyAbsoluteTs: tp.resetWeeklyAbsoluteTs }, now).timerText)}` : "";
-                    rows.push(`<div class="parallel-bar-row mt-2"><div class="parallel-bar-label"><span>Weekly Remaining${t}:</span><span class="font-mono pct-val">${p}%</span></div><div class="parallel-bar-track"><div class="parallel-bar-fill ${meta.cls}-bg" style="width:${p}%;"></div></div></div>`);
-                }
-                return `<div class="parallel-pace-section mb-3"><div class="section-subtitle-small">Claude &amp; GPT Models</div>${rows.join("")}</div>`;
-            })()
-            : "");
+        .join("");
+    const agSwitchHTML = agHas3p ? `<div class="ag-pool-switch">
+            <button type="button" class="ag-pool-btn${agPool === "gemini" ? " active" : ""}" data-ag-pid="${escapeHtmlSafe(profile.id)}" data-ag-pool="gemini">Gemini <span class="ag-pool-pct">${clampPct(sync.pctRemaining5h ?? sync.pctRemaining ?? 100)}%</span></button>
+            <button type="button" class="ag-pool-btn${agPool === "3p" ? " active" : ""}" data-ag-pid="${escapeHtmlSafe(profile.id)}" data-ag-pool="3p">Claude &amp; GPT <span class="ag-pool-pct">${clampPct(sync.thirdParty.pctRemaining5h ?? sync.thirdParty.pctRemainingWeekly ?? 100)}%</span></button>
+        </div>` : "";
     // Timer ring = time left in the window the ring shows.
     const ringSec = weekOnly ? weekSec : (paceSections.find(s => s.capPct === pct) || paceSections[0]);
     const timeNum = ringSec ? Math.max(0, Math.min(100, Number(ringSec.timePct) || 0)) : 0;
@@ -5643,6 +5655,7 @@ function buildSnapshotCard(provider, profile) {
             </div>
             <span class="badge badge-${meta.cls}">Scraped</span>
         </div>
+        ${agSwitchHTML}
         <div class="progress-visualization">
             <div class="progress-ring-container" style="width:130px;height:130px;">
                 <svg class="progress-ring" width="130" height="130">

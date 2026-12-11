@@ -995,6 +995,55 @@ body.auth-view .app-container {
 .chatgpt-card::before { background: var(--color-chatgpt); }
 .gemini-card::before { background: var(--color-gemini); }
 .antigravity-card::before { background: var(--color-antigravity); }
+
+.ag-pool-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    margin: 2px 0 10px;
+    border-radius: 10px;
+    background: rgba(var(--sink-rgb, 0, 0, 0), calc(0.22 * var(--sink-k, 1)));
+    border: 1px solid rgba(var(--fg-rgb), 0.08);
+}
+
+.ag-pool-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.ag-pool-btn:hover {
+    color: var(--text-main);
+}
+
+.ag-pool-btn.active {
+    background: var(--surface-solid, rgba(255, 255, 255, 0.09));
+    color: var(--text-strong, var(--text-main));
+    border-color: rgba(var(--fg-rgb), 0.08);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.ag-pool-pct {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.72rem;
+    opacity: 0.85;
+}
+
+.ag-pool-btn.active .ag-pool-pct {
+    color: var(--color-antigravity);
+    opacity: 1;
+}
 .zai-card::before { background: var(--color-zai); }
 
 .provider-header {

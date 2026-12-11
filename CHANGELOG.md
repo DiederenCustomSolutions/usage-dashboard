@@ -4,6 +4,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.47.1] — 2026-12-11
+- **Compactere Antigravity-tegel (gelijke hoogte met Claude & ChatGPT).** Het losse *Claude & GPT*-blok onderaan is vervangen door een schakelaar boven de ring (*Gemini* | *Claude & GPT*) met op beide knoppen direct het resterende percentage; één klik wisselt ring, week-donut en beide pace-balken.
+
 ## [0.47.0] — 2026-12-11
 - **Antigravity-tegel met eigen gebruikslimieten.** De extensie leest het 5-uurs- en weekverbruik van *Gemini Models* én de aparte *Claude & GPT*-pool plus exacte resettijden rechtstreeks via `antigravity.google.com` (`GetUserQuotaSummary`, in ~0,3 s via de eigen Google-sessie, zonder opgeslagen sleutels en zonder polling).
 - Nieuwe tegel met eigen icoon (`assets/antigravity-mark.svg`), 5-uursring, week-donut, pace-balken, Analyze-rij en instellingen-toggle; blijft verborgen zolang er geen data is.
