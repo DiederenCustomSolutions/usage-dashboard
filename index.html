@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
     <meta name="theme-color" content="#0a0e17">
     <meta name="color-scheme" content="dark light">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.46.0">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.47.0">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -22,7 +22,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.46.0">
+    <link rel="stylesheet" href="style.css?v=0.47.0">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -199,6 +199,9 @@
                                 </a>
                                 <a href="https://gemini.google.com/usage" target="_blank" rel="noopener" class="psm-manage-btn psm-site-link">
                                     <img src="assets/gemini-mark.svg" alt=""> Gemini usage
+                                </a>
+                                <a href="https://antigravity.google.com" target="_blank" rel="noopener" class="psm-manage-btn psm-site-link">
+                                    <img src="assets/antigravity-mark.svg" alt=""> Antigravity
                                 </a>
                             </div>
                             <div class="psm-divider"></div>
@@ -491,6 +494,128 @@
                             </div>
 
 
+                        </div>
+
+                        <!-- ANTIGRAVITY CARD -->
+                        <div class="glass-panel provider-card antigravity-card" id="card-antigravity">
+                            <div class="provider-header">
+                                <div class="provider-title">
+                                    <div class="brand-icon-wrapper antigravity">
+                                        <img src="assets/antigravity-mark.svg" class="brand-mark" alt="">
+                                    </div>
+                                    <div>
+                                        <h3>Antigravity</h3>
+                                        <span class="provider-meta" id="meta-antigravity">Google AI</span>
+                                    </div>
+                                </div>
+                                <span class="badge badge-antigravity">Usage API</span>
+                            </div>
+
+                            <div class="progress-visualization">
+                                <div class="progress-ring-container">
+                                    <svg class="progress-ring" width="160" height="160">
+                                        <circle class="progress-ring__circle-bg" stroke="rgba(255,255,255,0.04)" stroke-width="12" fill="transparent" r="68" cx="80" cy="80"/>
+                                        <circle class="progress-ring__timer" id="ring-time-antigravity" r="57" cx="80" cy="80" style="display:none"/>
+                                        <circle class="progress-ring__circle antigravity-stroke" id="ring-antigravity" stroke-width="12" fill="transparent" r="68" cx="80" cy="80"/>
+                                    </svg>
+                                    <div class="progress-value">
+                                        <span class="pct" id="pct-antigravity">0%</span>
+                                        <span class="lbl">Used</span>
+                                    </div>
+                                    <div class="week-slot" id="week-slot-antigravity"></div>
+                                </div>
+                            </div>
+
+                            <div class="card-stats">
+                                <div class="sync-status-indicator mb-2" style="justify-content: space-between; display: flex; align-items: center; width: 100%;">
+                                    <div>
+                                        <i class="fa-solid fa-circle-check text-green"></i>
+                                        <span id="sync-time-antigravity">Not synced</span>
+                                    </div>
+                                    <button class="btn-sync-now" data-provider="antigravity" title="Sync Antigravity usage">
+                                        <i class="fa-solid fa-arrows-rotate"></i>
+                                    </button>
+                                </div>
+                                <div id="empty-state-antigravity" style="display:none; margin:8px 0 4px; padding:8px 10px; background:rgba(56,189,248,0.07); border:1px solid rgba(56,189,248,0.2); border-radius:8px; font-size:0.75rem; color:rgba(var(--fg-rgb), 0.6); line-height:1.5;">
+                                    <i class="fa-solid fa-circle-info" style="color:var(--color-antigravity); margin-right:5px;"></i>
+                                    Open <a href="https://antigravity.google.com" target="_blank" style="color:var(--color-antigravity); font-weight:600;">antigravity.google.com</a> to load limits.
+                                </div>
+
+                                <!-- Gemini Models 5 Hour Limit Parallel Bars -->
+                                <div class="parallel-pace-section mb-3" id="antigravity-5h-section">
+                                    <div class="section-subtitle-small">Gemini 5 Hour Limit (Pace)</div>
+                                    <div class="parallel-bar-row">
+                                        <div class="parallel-bar-label">
+                                            <span>Remaining Capacity:</span>
+                                            <span class="font-mono pct-val" id="pace-cap-pct-antigravity">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track">
+                                            <div class="parallel-bar-fill antigravity-bg" id="pace-cap-bar-antigravity" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-bar-row mt-2">
+                                        <div class="parallel-bar-label">
+                                            <span>Remaining Time (Resets in <span id="timer-antigravity" class="font-mono">Fully Free</span>):</span>
+                                            <span class="font-mono pct-val" id="pace-time-pct-antigravity">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track time-track">
+                                            <div class="parallel-bar-fill time-bg" id="pace-time-bar-antigravity" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-status mt-2" id="pace-status-box-antigravity">
+                                        <i class="fa-solid fa-gauge-high"></i> <span id="pace-status-text-antigravity">On Track</span>
+                                    </div>
+                                </div>
+
+                                <!-- Gemini Models Weekly Limit Parallel Bars -->
+                                <div class="parallel-pace-section" id="antigravity-weekly-section">
+                                    <div class="section-subtitle-small">Gemini Weekly Limit (Pace)</div>
+                                    <div class="parallel-bar-row">
+                                        <div class="parallel-bar-label">
+                                            <span>Remaining Capacity:</span>
+                                            <span class="font-mono pct-val" id="weekly-cap-pct-antigravity">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track">
+                                            <div class="parallel-bar-fill antigravity-bg" id="weekly-cap-bar-antigravity" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-bar-row mt-2">
+                                        <div class="parallel-bar-label">
+                                            <span>Remaining Time (Resets in <span id="weekly-timer-antigravity" class="font-mono">Fully Free</span>):</span>
+                                            <span class="font-mono pct-val" id="weekly-time-pct-antigravity">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track time-track">
+                                            <div class="parallel-bar-fill time-bg" id="weekly-time-bar-antigravity" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-status mt-2" id="weekly-status-box-antigravity">
+                                        <i class="fa-solid fa-gauge-high"></i> <span id="weekly-status-text-antigravity">On Track</span>
+                                    </div>
+                                </div>
+
+                                <!-- Claude & GPT Models (3P) summary -->
+                                <div class="parallel-pace-section mt-3" id="antigravity-3p-section" style="display:none;">
+                                    <div class="section-subtitle-small">Claude &amp; GPT Models</div>
+                                    <div class="parallel-bar-row">
+                                        <div class="parallel-bar-label">
+                                            <span>5h Remaining:</span>
+                                            <span class="font-mono pct-val" id="ag-3p-5h-pct">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track">
+                                            <div class="parallel-bar-fill antigravity-bg" id="ag-3p-5h-bar" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                    <div class="parallel-bar-row mt-2">
+                                        <div class="parallel-bar-label">
+                                            <span>Weekly Remaining:</span>
+                                            <span class="font-mono pct-val" id="ag-3p-wk-pct">100%</span>
+                                        </div>
+                                        <div class="parallel-bar-track">
+                                            <div class="parallel-bar-fill antigravity-bg" id="ag-3p-wk-bar" style="width: 100%;"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- GEMINI CARD -->
@@ -822,7 +947,8 @@
                             <div id="visible-blocks-list" class="visible-blocks-list mt-3">
                                 <label class="block-toggle"><input type="checkbox" id="vb-claude" data-block="claude" checked> <span class="block-toggle-dot" style="background:var(--color-claude);"></span> Claude Pro</label>
                                 <label class="block-toggle"><input type="checkbox" id="vb-chatgpt" data-block="chatgpt" checked> <span class="block-toggle-dot" style="background:var(--color-chatgpt);"></span> ChatGPT (incl. monthly)</label>
-                                <label class="block-toggle"><input type="checkbox" id="vb-gemini" data-block="gemini" checked> <span class="block-toggle-dot" style="background:var(--color-gemini);"></span> Gemini Advanced</label>
+                                <label class="block-toggle"><input type="checkbox" id="vb-antigravity" data-block="antigravity" checked> <span class="block-toggle-dot" style="background:var(--color-antigravity);"></span> Antigravity</label>
+                                <label class="block-toggle"><input type="checkbox" id="vb-gemini" data-block="gemini" checked> <span class="block-toggle-dot" style="background:var(--color-gemini);"></span> Gemini</label>
                                 <label class="block-toggle"><input type="checkbox" id="vb-zai" data-block="zai" checked> <span class="block-toggle-dot" style="background:var(--color-zai);"></span> Z.Ai</label>
                             </div>
                         </div>
@@ -1092,6 +1218,14 @@
 
                                         <div class="status-item-box mt-3">
                                             <div class="label-row">
+                                                <strong>Antigravity Usage API:</strong>
+                                                <span id="settings-status-antigravity" class="badge">Inactive</span>
+                                            </div>
+                                            <p class="desc">Open <a href="https://antigravity.google.com" target="_blank">antigravity.google.com</a> to read limits.</p>
+                                        </div>
+
+                                        <div class="status-item-box mt-3">
+                                            <div class="label-row">
                                                 <strong>Z.Ai Usage API:</strong>
                                                 <span id="settings-status-zai" class="badge">Inactive</span>
                                             </div>
@@ -1263,6 +1397,6 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="app.js?v=0.46.0"></script>
+    <script src="app.js?v=0.47.0"></script>
 </body>
 </html>
