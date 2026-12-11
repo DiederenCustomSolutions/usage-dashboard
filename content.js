@@ -64,8 +64,6 @@ function setupChatListeners() {
             bindChatGPT();
         } else if (host.includes("claude.ai")) {
             bindClaude();
-        } else if (host.includes("gemini.google.com")) {
-            bindGemini();
         } else if (host === "chat.z.ai" || host.endsWith(".z.ai")) {
             bindZai();
         }
@@ -124,76 +122,6 @@ function bindClaude() {
         });
     }
 }
-
-// Bind to Gemini's prompt area using Event Delegation for reliability
-let geminiBound = false;
-let lastGeminiText = "";
-let lastGeminiLogTime = 0;
-
-function bindGemini() {
-    if (geminiBound) return;
-    geminiBound = true;
-    console.log("USAGE DASHBOARD bound to Gemini via event delegation.");
-
-    const INPUT_SELECTORS = [
-        'rich-textarea .ql-editor',
-        'rich-textarea [contenteditable="true"]',
-        '[contenteditable="true"][role="textbox"]',
-        'div[data-placeholder][contenteditable="true"]',
-        '.text-input-field_textarea [contenteditable="true"]'
-    ];
-
-    function captureGeminiText() {
-        for (const sel of INPUT_SELECTORS) {
-            const el = document.querySelector(sel);
-            if (el) {
-                const t = (el.innerText || el.textContent || "").trim();
-                if (t) return t;
-            }
-        }
-        return "";
-    }
-
-    // Poll every 200ms to keep lastGeminiText fresh — avoids race where
-    // Gemini clears the input before our click/keydown handler runs
-    trackedInterval(() => {
-        const t = captureGeminiText();
-        if (t) lastGeminiText = t;
-    }, 200);
-
-    function tryLogGemini(source) {
-        const text = lastGeminiText || captureGeminiText();
-        if (!text) return;
-        const now = Date.now();
-        if (now - lastGeminiLogTime < 2000) return; // debounce: prevent Enter + button double-log
-        lastGeminiLogTime = now;
-        lastGeminiText = "";
-        console.log(`[USAGE DASHBOARD] Gemini send detected via ${source}`);
-        handleMessageSent("gemini", text);
-    }
-
-    // Use capture phase (true) so our handler fires before Gemini's own handlers
-    // which may clear the input before bubbling phase reaches us
-    document.body.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey && e.target && e.target.isContentEditable) {
-            tryLogGemini("keydown-Enter");
-        }
-    }, true);
-
-    // Use mousedown (fires before click) in capture phase so we read the text
-    // before Gemini's click handler processes the submit and wipes the input
-    document.body.addEventListener("mousedown", (e) => {
-        const btn = e.target.closest(
-            'button[aria-label*="end"], button[aria-label*="stuur"], button[aria-label*="erz"], ' +
-            '[data-test-id="send-button"], button.send-button, button[class*="send-button"], ' +
-            'button[jsname][aria-label]'
-        );
-        if (btn) {
-            tryLogGemini("mousedown-send");
-        }
-    }, true);
-}
-
 
 // Bind to Z.Ai chat prompt area using generic chat controls.
 let zaiBound = false;
@@ -322,47 +250,6 @@ function setupSettingsScraper() {
             window.addEventListener("load", triggerScrape);
         }
     }, 3000);
-
-    // Gemini limit detection: watch for "usage limit reached" messages in the chat DOM
-    if (window.location.host.includes("gemini.google.com")) {
-        setupGeminiLimitDetector();
-    }
-}
-
-function setupGeminiLimitDetector() {
-    const LIMIT_PHRASES = [
-        "usage limit", "limiet bereikt", "limit reached", "you've reached",
-        "je hebt je limiet", "quota", "try again later", "probeer het later",
-        "daily limit", "dagelijkse limiet", "temporarily unavailable"
-    ];
-
-    let limitReportedAt = 0;
-
-    function scanForLimitMessage() {
-        const bodyText = document.body.innerText.toLowerCase();
-        const hit = LIMIT_PHRASES.some(p => bodyText.includes(p));
-        if (hit) {
-            const now = Date.now();
-            if (now - limitReportedAt < 60000) return; // max once per minute
-            limitReportedAt = now;
-            logSync("[Gemini] Limietmelding gedetecteerd in pagina.");
-            safeSendMessage({
-                type: "SYNC_FROM_TAB",
-                provider: "gemini",
-                data: {
-                    limitReached: true,
-                    pctRemaining: 0,
-                    lastSynced: now,
-                    summary: "Gemini limiet bereikt (gedetecteerd via paginatekst)."
-                }
-            });
-        }
-    }
-
-    // Check once on load and then watch for DOM changes (Gemini streams responses)
-    setTimeout(scanForLimitMessage, 4000);
-    const obs = new MutationObserver(scanForLimitMessage);
-    obs.observe(document.body, { childList: true, subtree: true });
 }
 
 function autoSelectPersonalTab() {
@@ -441,6 +328,14 @@ function triggerScrape() {
             // Codex maandelijkse gebruikslimiet staat op dezelfde pagina (apart blok).
             observeAndScrape(scrapeCodexMonthly, false);
         });
+    } else if (url.includes("gemini.google.com")) {
+        const onUsagePage = /gemini\.google\.com\/(?:u\/\d+\/)?usage(?:\b|[/?#])/i.test(url);
+        fetchGeminiUsageViaApi(onUsagePage).catch(err => {
+            logSync(`[Scraper] Gemini API-pad mislukt (${err.message || err}) — terugvallen op de pagina uitlezen.`);
+            if (onUsagePage) {
+                observeAndScrapeStable(scrapeGeminiUsage, { settleMs: 900, maxMs: 9000 });
+            }
+        });
     } else if (url.includes("z.ai/manage-apikey/coding-plan/personal/usage")) {
         logSync("[Scraper] Z.Ai coding-plan usage page gedetecteerd. Start API sync...");
         scrapeZaiUsage();
@@ -507,6 +402,19 @@ try {
             fetchChatGPTUsageViaApi(true)
                 .then(() => sendResponse({ ok: true, via: "api" }))
                 .catch(err => sendResponse({ ok: false, error: String(err && err.message || err) }));
+            return true; // async antwoord
+        }
+        if (msg.provider === "gemini" && window.location.href.includes("gemini.google.com")) {
+            fetchGeminiUsageViaApi(true)
+                .then(() => sendResponse({ ok: true, via: "api" }))
+                .catch(err => {
+                    if (/gemini\.google\.com\/(?:u\/\d+\/)?usage(?:\b|[/?#])/i.test(window.location.href)) {
+                        observeAndScrapeStable(scrapeGeminiUsage, { settleMs: 900, maxMs: 9000 });
+                        sendResponse({ ok: true, via: "dom" });
+                    } else {
+                        sendResponse({ ok: false, error: String(err && err.message || err) });
+                    }
+                });
             return true; // async antwoord
         }
     });
@@ -812,6 +720,181 @@ function fetchChatGPTUsageViaApi(force = false) {
         }
         return true;
     });
+}
+
+/* Draait IN een gemini.google.com-tabblad. executeScript serialiseert alléén deze
+   functie, dus hij mag niets buiten zichzelf gebruiken (bewust gelijk in content.js,
+   background.js en app.js). Leest Google's eigen /usage SSR-data (getUsageInfo)
+   met de sessiecookies van de pagina; gebruikt geen DOMParser i.v.m. Trusted Types. */
+function geminiUsageInPageFetch() {
+    const two = (n) => String(n).padStart(2, "0");
+    const clock = (ts) => { const d = new Date(ts); return two(d.getHours()) + ":" + two(d.getMinutes()); };
+    const day = (ts) => { const d = new Date(ts); return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }) + " " + d.getFullYear() + " " + clock(ts); };
+    const TIERS = { TIER1: "Google AI Pro", TIER2: "Google AI Ultra" };
+    const parseUsageHtml = (html) => {
+        const re = /<script\b[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/gi;
+        let m, viewer = null, usageInfo = null;
+        while ((m = re.exec(html)) !== null) {
+            const txt = m[1];
+            if (!txt.includes("getUsageInfo") && !txt.includes("canSeeUsageLimits")) continue;
+            let outer;
+            try { outer = JSON.parse(txt); } catch (e) { continue; }
+            const events = Array.isArray(outer && outer.events) ? outer.events : [];
+            for (const ev of events) {
+                if (!ev || typeof ev.chunk !== "string") continue;
+                let c = ev.chunk.trim();
+                if (c.startsWith(",")) c = c.slice(1);
+                if (c.startsWith("[") && !c.endsWith("]")) c += "]";
+                let parsed;
+                try { parsed = JSON.parse(c); } catch (e) { continue; }
+                const items = Array.isArray(parsed) ? parsed : [parsed];
+                for (const it of items) {
+                    const v = it && it.data && it.data.viewer;
+                    if (v && v.status) viewer = v;
+                    const ui = v && v.if_can_see_usage_limits && v.if_can_see_usage_limits.rpcs && v.if_can_see_usage_limits.rpcs.getUsageInfo;
+                    if (ui && Array.isArray(ui.pools)) usageInfo = ui;
+                }
+            }
+        }
+        return { viewer, usageInfo };
+    };
+    return fetch("/usage", { credentials: "include", cache: "no-store" })
+        .then((r) => {
+            if (!r.ok) throw new Error("HTTP " + r.status + " op /usage");
+            if (r.url && (!r.url.includes("gemini.google.com/") || !r.url.includes("/usage"))) {
+                throw new Error("niet ingelogd op gemini.google.com");
+            }
+            return r.text();
+        })
+        .then((html) => {
+            const { viewer, usageInfo } = parseUsageHtml(html);
+            if (!viewer) throw new Error("niet ingelogd op gemini.google.com");
+            const gates = (viewer.status && viewer.status.featureGates) || {};
+            const attrs = (viewer.status && viewer.status.accountAttributes) || {};
+            const hasPaidAttr = !!(attrs.isTier1ConsumerAccount || attrs.isTier2ConsumerAccount || attrs.isTierNeonConsumerAccount || attrs.isDasherAccount);
+            if (!usageInfo || !Array.isArray(usageInfo.pools) || !usageInfo.pools.length) {
+                if (gates.canSeeUsageLimits === false && !hasPaidAttr) return { ok: true, noSubscription: true };
+                throw new Error("geen gebruikslimieten in Gemini-respons");
+            }
+            const pools = usageInfo.pools;
+            const five = pools.find(p => p && p.poolType === "GXU_FIVE_HOURLY" && typeof p.percentageUsed === "number");
+            const week = pools.find(p => p && p.poolType === "GXU_WEEKLY" && typeof p.percentageUsed === "number");
+            if (!five && !week) {
+                if (gates.canSeeUsageLimits === false && !hasPaidAttr) return { ok: true, noSubscription: true };
+                throw new Error("geen bekende Gemini-limietvensters");
+            }
+            const left = (p) => Math.max(0, Math.min(100, 100 - Math.round(p.percentageUsed * 100)));
+            const resetTs = (p) => {
+                const iso = p && p.gxu && p.gxu.windowRefreshesAt;
+                const ts = iso ? Date.parse(iso) : NaN;
+                return Number.isFinite(ts) ? ts : NaN;
+            };
+            const pct5h = five ? left(five) : null;
+            const pctWeekly = week ? left(week) : null;
+            const ts5h = five ? resetTs(five) : NaN;
+            const tsWeek = week ? resetTs(week) : NaN;
+            const tier = usageInfo.subscriptionTier || "";
+            const plan = TIERS[tier] || (tier ? tier : undefined);
+            const limitReached = (pct5h === 0) || (pctWeekly === 0);
+            return {
+                ok: true,
+                data: {
+                    pctRemaining5h: pct5h,
+                    pctRemainingWeekly: pctWeekly,
+                    reset5hAbsoluteTs: Number.isFinite(ts5h) ? ts5h : undefined,
+                    resetWeeklyAbsoluteTs: Number.isFinite(tsWeek) ? tsWeek : undefined,
+                    reset5h: Number.isFinite(ts5h) ? "Reset " + clock(ts5h) : "",
+                    resetWeekly: Number.isFinite(tsWeek) ? "Reset " + day(tsWeek) : "",
+                    pctRemaining: pct5h !== null ? pct5h : pctWeekly,
+                    limitReached,
+                    plan,
+                    source: "api",
+                    summary: `Via API: 5u=${pct5h}% over, week=${pctWeekly}% over.`
+                }
+            };
+        })
+        .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+}
+
+const GEMINI_API_MIN_INTERVAL_MS = 60 * 1000;
+let _lastGeminiApiFetch = 0;
+
+function fetchGeminiUsageViaApi(force = false) {
+    const now = Date.now();
+    if (!force && now - _lastGeminiApiFetch < GEMINI_API_MIN_INTERVAL_MS) {
+        return Promise.resolve(false);
+    }
+    _lastGeminiApiFetch = now;
+    return geminiUsageInPageFetch().then((res) => {
+        if (!res.ok) throw new Error(res.error);
+        if (res.noSubscription) {
+            safeSendMessage({ type: "SYNC_FROM_TAB", provider: "gemini", data: { noSubscription: true } });
+            logSync("[Scraper] Gemini: no active subscription");
+            return true;
+        }
+        if (res.data) {
+            safeSendMessage({ type: "SYNC_FROM_TAB", provider: "gemini", data: res.data });
+            logSync(`[Scraper] Gemini usage via API: 5u=${res.data.pctRemaining5h}% over, week=${res.data.pctRemainingWeekly}% over`);
+        }
+        return true;
+    });
+}
+
+// Vangnet-scraper voor gemini.google.com/usage als het SSR JSON-pad onverhoopt verandert.
+let _geminiStablePayload = null;
+function scrapeGeminiUsage(commit = true) {
+    const items = Array.from(document.querySelectorAll("li, section, div")).filter(el => {
+        const txt = (el.innerText || "").trim();
+        return txt.length > 8 && txt.length < 280 && /\d+\s*%/.test(txt);
+    }).sort((a, b) => (a.innerText || "").length - (b.innerText || "").length);
+
+    let pct5h = null, pctWeekly = null, reset5h = "", resetWeekly = "";
+    const parseUsedToLeft = (txt) => {
+        const m = extractUsagePercentMatch(txt);
+        if (!m) return null;
+        const val = parseInt(m[1], 10);
+        const lower = txt.toLowerCase();
+        const isRem = lower.includes("remaining") || lower.includes("left") || lower.includes("resterend") || lower.includes("over");
+        return isRem ? Math.max(0, Math.min(100, val)) : Math.max(0, Math.min(100, 100 - val));
+    };
+    const extractReset = (txt) => {
+        const m = txt.match(/(?:wordt\s+gereset|resets?|herstelt)\b[^\n\r]*/i);
+        return m ? m[0].trim() : "";
+    };
+
+    for (const el of items) {
+        const txt = el.innerText.trim();
+        const lower = txt.toLowerCase();
+        if (pct5h === null && (lower.includes("huidig gebruik") || lower.includes("current usage") || lower.includes("5-hour") || lower.includes("5 hour"))) {
+            const left = parseUsedToLeft(txt);
+            if (left !== null) { pct5h = left; reset5h = extractReset(txt); }
+        } else if (pctWeekly === null && (lower.includes("wekelijkse limiet") || lower.includes("weekly limit"))) {
+            const left = parseUsedToLeft(txt);
+            if (left !== null) { pctWeekly = left; resetWeekly = extractReset(txt); }
+        }
+    }
+
+    if (pct5h !== null || pctWeekly !== null) {
+        _geminiStablePayload = {
+            pctRemaining5h: pct5h,
+            pctRemainingWeekly: pctWeekly,
+            reset5h,
+            resetWeekly,
+            pctRemaining: pct5h !== null ? pct5h : pctWeekly,
+            limitReached: (pct5h === 0) || (pctWeekly === 0),
+            source: "dom",
+            summary: `Gesynchroniseerd: 5u=${pct5h}% over, week=${pctWeekly}% over.`
+        };
+    }
+
+    if (commit && _geminiStablePayload) {
+        const payload = _geminiStablePayload;
+        _geminiStablePayload = null;
+        safeSendMessage({ type: "SYNC_FROM_TAB", provider: "gemini", data: payload });
+        logSync(`[Scraper] Gemini usage uit pagina: 5u=${payload.pctRemaining5h}% over, week=${payload.pctRemainingWeekly}% over`);
+        return true;
+    }
+    return !!_geminiStablePayload;
 }
 
 // Vangnet-scraper: "Resets in 2d 1h" / "Resets in 2h 45m" → absoluut tijdstip (ms), anders NaN.

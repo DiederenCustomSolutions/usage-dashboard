@@ -536,6 +536,10 @@ async function handleTabSync(provider, data) {
             if (!user.syncStatus[provider].resetCredits && prevStatus.resetCredits) {
                 user.syncStatus[provider].resetCredits = prevStatus.resetCredits;
             }
+            // Idem voor het abonnementstype (bv. Google AI Pro) als een fallback-scrape het niet kent.
+            if (!user.syncStatus[provider].plan && prevStatus.plan) {
+                user.syncStatus[provider].plan = prevStatus.plan;
+            }
             // Same for the usage split (v0.30.0): a fallback scrape or a failed report keeps the last one.
             for (const field of ["modelUsage", "modelUsageLog", "usageBreakdown", "scopedWeekly"]) {
                 if (!user.syncStatus[provider][field] && prevStatus[field]) user.syncStatus[provider][field] = prevStatus[field];
@@ -546,10 +550,6 @@ async function handleTabSync(provider, data) {
                 alignRollingLogs(user, "claude", data.tokensUsed);
             } else if (provider === "chatgpt" && data.messagesUsed !== undefined) {
                 alignRollingLogs(user, "chatgpt", data.messagesUsed);
-            }
-            // Gemini limit-reached detection: store in syncStatus so the dashboard can read it
-            if (provider === "gemini" && data.limitReached) {
-                user.syncStatus.gemini = { lastSynced: Date.now(), limitReached: true };
             }
 
             chrome.storage.local.set({ lt_users: users }, () => {
@@ -598,7 +598,7 @@ function handleAutoLog(provider, logData) {
             }
 
             user.logs.push(logData);
-            if (provider === "zai" || provider === "gemini") {
+            if (provider === "zai") {
                 if (!user.syncStatus) user.syncStatus = {};
                 user.syncStatus[provider] = {
                     ...(user.syncStatus[provider] || {}),
@@ -956,10 +956,10 @@ function checkForRemoteRefreshRequestBG() {
             // subscription, e.g. Kevin has no Claude): measuring it only opens heavy pages and logs errors.
             // Ended subscriptions stay on the list: a renewed plan then shows up again by itself.
             const ended = (user.syncStatus && user.syncStatus.ended) || {};
-            const known = ["claude", "chatgpt", "zai"].filter(p => (user.syncStatus || {})[p] || ended[p]);
+            const known = ["claude", "chatgpt", "zai", "gemini"].filter(p => (user.syncStatus || {})[p] || ended[p]);
             // Providers switched off in Settings (shared dashboardConfig) are never measured.
             const off = (flags && flags.dashboardConfig && flags.dashboardConfig.providersOff) || {};
-            const providers = (known.length ? known : ["claude", "chatgpt", "zai"]).filter(p => !off[p]);
+            const providers = (known.length ? known : ["claude", "chatgpt", "zai", "gemini"]).filter(p => !off[p]);
             if (!providers.length) return;
             logSync(`[Cloud Remote BG] Phone requested a refresh ${Math.round((Date.now() - reqTime) / 1000)}s ago — measuring: ${providers.join(", ")}.`);
             providers.forEach((p, i) => setTimeout(() => triggerScrapeFromBackground(p, config, profileId, profileLabel), i * 1500));
@@ -1154,11 +1154,106 @@ function chatgptUsageInPageFetch() {
         .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
 }
 
+/* Draait IN een gemini.google.com-tabblad. executeScript serialiseert alléén deze
+   functie, dus hij mag niets buiten zichzelf gebruiken (bewust gelijk in content.js,
+   background.js en app.js). Leest Google's eigen /usage SSR-data (getUsageInfo)
+   met de sessiecookies van de pagina; gebruikt geen DOMParser i.v.m. Trusted Types. */
+function geminiUsageInPageFetch() {
+    const two = (n) => String(n).padStart(2, "0");
+    const clock = (ts) => { const d = new Date(ts); return two(d.getHours()) + ":" + two(d.getMinutes()); };
+    const day = (ts) => { const d = new Date(ts); return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }) + " " + d.getFullYear() + " " + clock(ts); };
+    const TIERS = { TIER1: "Google AI Pro", TIER2: "Google AI Ultra" };
+    const parseUsageHtml = (html) => {
+        const re = /<script\b[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/gi;
+        let m, viewer = null, usageInfo = null;
+        while ((m = re.exec(html)) !== null) {
+            const txt = m[1];
+            if (!txt.includes("getUsageInfo") && !txt.includes("canSeeUsageLimits")) continue;
+            let outer;
+            try { outer = JSON.parse(txt); } catch (e) { continue; }
+            const events = Array.isArray(outer && outer.events) ? outer.events : [];
+            for (const ev of events) {
+                if (!ev || typeof ev.chunk !== "string") continue;
+                let c = ev.chunk.trim();
+                if (c.startsWith(",")) c = c.slice(1);
+                if (c.startsWith("[") && !c.endsWith("]")) c += "]";
+                let parsed;
+                try { parsed = JSON.parse(c); } catch (e) { continue; }
+                const items = Array.isArray(parsed) ? parsed : [parsed];
+                for (const it of items) {
+                    const v = it && it.data && it.data.viewer;
+                    if (v && v.status) viewer = v;
+                    const ui = v && v.if_can_see_usage_limits && v.if_can_see_usage_limits.rpcs && v.if_can_see_usage_limits.rpcs.getUsageInfo;
+                    if (ui && Array.isArray(ui.pools)) usageInfo = ui;
+                }
+            }
+        }
+        return { viewer, usageInfo };
+    };
+    return fetch("/usage", { credentials: "include", cache: "no-store" })
+        .then((r) => {
+            if (!r.ok) throw new Error("HTTP " + r.status + " op /usage");
+            if (r.url && (!r.url.includes("gemini.google.com/") || !r.url.includes("/usage"))) {
+                throw new Error("niet ingelogd op gemini.google.com");
+            }
+            return r.text();
+        })
+        .then((html) => {
+            const { viewer, usageInfo } = parseUsageHtml(html);
+            if (!viewer) throw new Error("niet ingelogd op gemini.google.com");
+            const gates = (viewer.status && viewer.status.featureGates) || {};
+            const attrs = (viewer.status && viewer.status.accountAttributes) || {};
+            const hasPaidAttr = !!(attrs.isTier1ConsumerAccount || attrs.isTier2ConsumerAccount || attrs.isTierNeonConsumerAccount || attrs.isDasherAccount);
+            if (!usageInfo || !Array.isArray(usageInfo.pools) || !usageInfo.pools.length) {
+                if (gates.canSeeUsageLimits === false && !hasPaidAttr) return { ok: true, noSubscription: true };
+                throw new Error("geen gebruikslimieten in Gemini-respons");
+            }
+            const pools = usageInfo.pools;
+            const five = pools.find(p => p && p.poolType === "GXU_FIVE_HOURLY" && typeof p.percentageUsed === "number");
+            const week = pools.find(p => p && p.poolType === "GXU_WEEKLY" && typeof p.percentageUsed === "number");
+            if (!five && !week) {
+                if (gates.canSeeUsageLimits === false && !hasPaidAttr) return { ok: true, noSubscription: true };
+                throw new Error("geen bekende Gemini-limietvensters");
+            }
+            const left = (p) => Math.max(0, Math.min(100, 100 - Math.round(p.percentageUsed * 100)));
+            const resetTs = (p) => {
+                const iso = p && p.gxu && p.gxu.windowRefreshesAt;
+                const ts = iso ? Date.parse(iso) : NaN;
+                return Number.isFinite(ts) ? ts : NaN;
+            };
+            const pct5h = five ? left(five) : null;
+            const pctWeekly = week ? left(week) : null;
+            const ts5h = five ? resetTs(five) : NaN;
+            const tsWeek = week ? resetTs(week) : NaN;
+            const tier = usageInfo.subscriptionTier || "";
+            const plan = TIERS[tier] || (tier ? tier : undefined);
+            const limitReached = (pct5h === 0) || (pctWeekly === 0);
+            return {
+                ok: true,
+                data: {
+                    pctRemaining5h: pct5h,
+                    pctRemainingWeekly: pctWeekly,
+                    reset5hAbsoluteTs: Number.isFinite(ts5h) ? ts5h : undefined,
+                    resetWeeklyAbsoluteTs: Number.isFinite(tsWeek) ? tsWeek : undefined,
+                    reset5h: Number.isFinite(ts5h) ? "Reset " + clock(ts5h) : "",
+                    resetWeekly: Number.isFinite(tsWeek) ? "Reset " + day(tsWeek) : "",
+                    pctRemaining: pct5h !== null ? pct5h : pctWeekly,
+                    limitReached,
+                    plan,
+                    source: "api",
+                    summary: `Via API: 5u=${pct5h}% over, week=${pctWeekly}% over.`
+                }
+            };
+        })
+        .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+}
+
 function refreshViaOpenTabs(provider, tabs, hooks) {
     const h = hooks || {};
+    const isUsageUrl = (url) => !!url && (url.includes("settings/usage") || /gemini\.google\.com\/(?:u\/\d+\/)?usage(?:\b|[/?#])/i.test(url));
     // Eerst de usage-pagina (mag desnoods herladen), dan het actieve tabblad, dan de rest.
     const ordered = (tabs || []).slice().sort((a, b) => {
-        const score = (t) => (t.url && t.url.includes("settings/usage") ? 2 : 0) + (t.active ? 1 : 0);
+        const score = (t) => (isUsageUrl(t.url) ? 2 : 0) + (t.active ? 1 : 0);
         return score(b) - score(a);
     });
     if (!ordered.length) { if (h.onNewTab) h.onNewTab(); return; }
@@ -1168,7 +1263,7 @@ function refreshViaOpenTabs(provider, tabs, hooks) {
 
     const lastResort = () => {
         if (settled) return;
-        const usageTab = ordered.find(t => t.url && t.url.includes("settings/usage"));
+        const usageTab = ordered.find(t => isUsageUrl(t.url));
         if (usageTab) {
             settled = true;
             // Herladen laat het tabblad staan waar het staat (incl. tabgroep).
@@ -1179,13 +1274,17 @@ function refreshViaOpenTabs(provider, tabs, hooks) {
         }
     };
 
+    const inPageFn = provider === "chatgpt" ? chatgptUsageInPageFetch
+        : provider === "gemini" ? geminiUsageInPageFetch
+        : claudeUsageInPageFetch;
+
     let injecting = false;
     const injectInto = (idx) => {
         if (settled) return;
         if (idx === 0) { if (injecting) return; injecting = true; }
         if (idx >= ordered.length || !chrome.scripting) { lastResort(); return; }
         chrome.scripting.executeScript(
-            { target: { tabId: ordered[idx].id }, func: provider === "chatgpt" ? chatgptUsageInPageFetch : claudeUsageInPageFetch },
+            { target: { tabId: ordered[idx].id }, func: inPageFn },
             (results) => {
                 if (chrome.runtime.lastError) { void chrome.runtime.lastError; injectInto(idx + 1); return; }
                 const res = results && results[0] && results[0].result;
@@ -1217,6 +1316,7 @@ function triggerScrapeFromBackground(provider, config, profileId, profileLabel) 
     const providerTargets = {
         claude: { queryPattern: "*://*.claude.ai/*", fallbackUrl: "https://claude.ai/settings/usage", matchPart: "settings/usage", name: "Claude.ai" },
         chatgpt: { queryPattern: "*://*.chatgpt.com/*", fallbackUrl: "https://chatgpt.com/settings/usage?tab=overview", matchPart: "settings/usage", name: "ChatGPT" },
+        gemini: { queryPattern: "*://gemini.google.com/*", fallbackUrl: "https://gemini.google.com/usage", matchPart: "/usage", name: "Gemini" },
         zai: { queryPattern: "*://z.ai/*", fallbackUrl: "https://z.ai/manage-apikey/coding-plan/personal/usage", matchPart: "coding-plan/personal/usage", name: "Z.Ai" }
     };
     const target = providerTargets[provider] || providerTargets.chatgpt;
@@ -1260,7 +1360,7 @@ function triggerScrapeFromBackground(provider, config, profileId, profileLabel) 
         // messaging, dan injectie, dan herladen. Pas als er geen claude.ai-tab is,
         // openen we een tijdelijk achtergrondtabblad. Zie refreshViaOpenTabs.
         // ChatGPT gaat sinds 0.27.12 dezelfde weg (eigen usage-API).
-        if ((provider === "claude" || provider === "chatgpt") && tabs && tabs.length) {
+        if ((provider === "claude" || provider === "chatgpt" || provider === "gemini") && tabs && tabs.length) {
             refreshViaOpenTabs(provider, tabs, { onNewTab: openScrapeTab });
             return;
         }

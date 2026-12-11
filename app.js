@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.45.1";
+const APP_VERSION = "0.46.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -1318,7 +1318,7 @@ function hasProviderData(provider, syncStatus, logs) {
     if (provider === "claude")  return !!syncStatus.claude  || logs.some(l => l.model === "claude");
     // ChatGPT omvat ook de maandelijkse limiet (intern: syncStatus.codex) voor gratis/personal accounts
     if (provider === "chatgpt") return !!syncStatus.chatgpt || !!syncStatus.codex || logs.some(l => l.model === "chatgpt");
-    if (provider === "gemini")  return !!syncStatus.gemini  || logs.some(l => l.model === "gemini");
+    if (provider === "gemini")  return !!syncStatus.gemini;
     if (provider === "zai")     return !!syncStatus.zai     || logs.some(l => l.model === "zai");
     return false;
 }
@@ -1389,7 +1389,7 @@ function addStaticHideButtons() {
 function getProviderLoginUrl(provider) {
     if (provider === "claude")  return "https://claude.ai/settings/usage";
     if (provider === "chatgpt") return CHATGPT_USAGE_URL;
-    if (provider === "gemini")  return "https://gemini.google.com/app";
+    if (provider === "gemini")  return "https://gemini.google.com/usage";
     if (provider === "zai")     return "https://z.ai/manage-apikey/coding-plan/personal/usage";
     return null;
 }
@@ -2401,41 +2401,60 @@ function renderDashboardProgress() {
     }
     updateParallelPace("chatgpt", "weekly", weeklyPctVal, weeklyTimePct);
 
-    // --- C. GEMINI ADVANCED CALCULATIONS ---
-    const geminiSettings = state.userSettings.gemini;
-    const geminiWindowMs = geminiSettings.windowHours * 60 * 60 * 1000;
-
-    const recentGemini = state.userLogs.filter(l => l.model === "gemini" && (now - l.timestamp) < geminiWindowMs);
-    const geminiUsed = recentGemini.length;
-
-    // If the content script detected a "limit reached" message, override to 0%
+    // --- C. GEMINI (GOOGLE AI SUBSCRIPTION) CALCULATIONS ---
     const geminiSync = state.syncStatus.gemini;
-    let geminiPct;
-    if (geminiSync && geminiSync.limitReached) {
-        geminiPct = 0;
-    } else {
-        geminiPct = Math.max(0, 100 - Math.round((geminiUsed / geminiSettings.limitMessages) * 100));
-    }
+    const gemHas5h = !!(geminiSync && geminiSync.pctRemaining5h !== undefined && geminiSync.pctRemaining5h !== null);
+    const gemHasWeekly = !!(geminiSync && geminiSync.pctRemainingWeekly !== undefined && geminiSync.pctRemainingWeekly !== null);
+    const gem5hSec = document.getElementById("gemini-5h-section");
+    const gemWkSec = document.getElementById("gemini-weekly-section");
+    const gemEmpty = document.getElementById("empty-state-gemini");
+    const gemMeta = document.getElementById("meta-gemini");
+    const gemSyncEl = document.getElementById("sync-time-gemini");
+    if (gemMeta) gemMeta.innerText = (geminiSync && geminiSync.plan) || "Google AI";
+    if (gemSyncEl) gemSyncEl.innerText = geminiSync && geminiSync.lastSynced ? "Tab sync: " + formatTimeAgo(geminiSync.lastSynced) : "Not synced";
+    if (gemEmpty) gemEmpty.style.display = geminiSync ? "none" : "block";
+    if (gem5hSec) gem5hSec.style.display = (gemHas5h || (!gemHasWeekly && geminiSync && geminiSync.limitReached)) ? "" : "none";
+    if (gemWkSec) gemWkSec.style.display = gemHasWeekly ? "" : "none";
 
-    document.getElementById("pct-gemini").innerText = `${Math.round(100 - geminiPct)}%`;
-    document.getElementById("msg-limit-gemini").innerText = `${geminiSettings.limitMessages - geminiUsed} / ${geminiSettings.limitMessages}`;
-    document.getElementById("msg-used-gemini").innerText = geminiUsed;
-    setProgressRing("ring-gemini", 100 - geminiPct);
+    const gem5hPct = gemHas5h ? Math.max(0, Math.min(100, geminiSync.pctRemaining5h))
+        : (geminiSync && geminiSync.limitReached ? 0 : 100);
+    const gemWkPct = gemHasWeekly ? Math.max(0, Math.min(100, geminiSync.pctRemainingWeekly)) : 100;
+    const gemPrimaryPct = gemHas5h ? gem5hPct : (gemHasWeekly ? gemWkPct : gem5hPct);
 
-    let geminiTimePct = 0;
-    if (geminiSync && geminiSync.limitReached) {
-        document.getElementById("timer-gemini").innerText = "Limit reached";
-        geminiTimePct = 0;
-    } else if (recentGemini.length > 0 && geminiPct < 99) {
-        const oldestLog = recentGemini[0];
-        const timeLeftMs = geminiWindowMs - (now - oldestLog.timestamp);
-        document.getElementById("timer-gemini").innerText = formatTimeMs(timeLeftMs);
-        geminiTimePct = (timeLeftMs / geminiWindowMs) * 100;
-    } else {
-        document.getElementById("timer-gemini").innerText = "Fully Free";
-        geminiTimePct = 0;
+    document.getElementById("pct-gemini").innerText = geminiSync ? `${Math.round(100 - gemPrimaryPct)}%` : "—";
+    setProgressRing("ring-gemini", geminiSync ? (100 - gemPrimaryPct) : 0);
+
+    let gem5hTimePct = 0, gem5hTimerText = "Fully Free";
+    if (gemHas5h && (geminiSync.reset5hAbsoluteTs || geminiSync.reset5h)) {
+        const five = chatgpt5hTime(geminiSync, now);
+        gem5hTimePct = five.timePct;
+        gem5hTimerText = five.timerText;
+    } else if (geminiSync && geminiSync.limitReached) {
+        gem5hTimerText = "Limit reached";
     }
-    updateParallelPace("gemini", "pace", geminiPct, geminiTimePct);
+    const gemTimerEl = document.getElementById("timer-gemini");
+    if (gemTimerEl) gemTimerEl.innerText = gem5hTimerText;
+    updateParallelPace("gemini", "pace", gem5hPct, gem5hTimePct);
+
+    let gemWkTimePct = 0, gemWkTimerText = "Fully Free";
+    if (gemHasWeekly && (geminiSync.resetWeeklyAbsoluteTs || geminiSync.resetWeekly)) {
+        const wk = chatgptWeeklyTime(geminiSync, now);
+        gemWkTimePct = wk.timePct;
+        gemWkTimerText = wk.timerText;
+    }
+    const gemWkTimerEl = document.getElementById("weekly-timer-gemini");
+    if (gemWkTimerEl) gemWkTimerEl.innerText = gemWkTimerText;
+    if (gemHasWeekly) {
+        updateParallelPace("gemini", "weekly", gemWkPct, gemWkTimePct);
+        if (!gemHas5h) {
+            setTimerRing("ring-time-gemini", gemWkTimePct);
+            const slot = document.getElementById("week-slot-gemini");
+            if (slot) slot.innerHTML = "";
+        }
+    } else {
+        const slot = document.getElementById("week-slot-gemini");
+        if (slot) slot.innerHTML = "";
+    }
     // --- E. Z.AI CALCULATIONS ---
     const zaiSettings = state.userSettings.zai;
     const zaiWindowMs = zaiSettings.windowHours * 60 * 60 * 1000;
@@ -2546,15 +2565,12 @@ function updateScraperStatusLabels() {
     const geminiStatus = document.getElementById("settings-status-gemini");
     if (geminiStatus) {
         const geminiSync = state.syncStatus.gemini;
-        if (geminiSync && geminiSync.limitReached) {
-            geminiStatus.className = "badge badge-danger";
-            geminiStatus.innerText = "Limit reached (" + formatTimeAgo(geminiSync.lastSynced) + ")";
-        } else if (geminiSync && geminiSync.lastSynced) {
-            geminiStatus.className = getStatusClass(geminiSync.lastSynced);
-            geminiStatus.innerText = "Active (" + formatTimeAgo(geminiSync.lastSynced) + ")";
+        if (geminiSync && geminiSync.lastSynced) {
+            geminiStatus.className = geminiSync.limitReached ? "badge badge-danger" : getStatusClass(geminiSync.lastSynced);
+            geminiStatus.innerText = (geminiSync.limitReached ? "Limit reached (" : "Connected (") + formatTimeAgo(geminiSync.lastSynced) + ")";
         } else {
             geminiStatus.className = "badge";
-            geminiStatus.innerText = "Counter mode";
+            geminiStatus.innerText = "Inactive";
         }
     }
 
@@ -3861,11 +3877,109 @@ function chatgptUsageInPageFetch() {
         .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
 }
 
-/* Zet de open claude.ai-tabs op volgorde van geschiktheid: eerst de usage-pagina (die
+/* Draait IN een gemini.google.com-tabblad. executeScript serialiseert alléén deze
+   functie, dus hij mag niets buiten zichzelf gebruiken (bewust gelijk in content.js,
+   background.js en app.js). Leest Google's eigen /usage SSR-data (getUsageInfo)
+   met de sessiecookies van de pagina; gebruikt geen DOMParser i.v.m. Trusted Types. */
+function geminiUsageInPageFetch() {
+    const two = (n) => String(n).padStart(2, "0");
+    const clock = (ts) => { const d = new Date(ts); return two(d.getHours()) + ":" + two(d.getMinutes()); };
+    const day = (ts) => { const d = new Date(ts); return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }) + " " + d.getFullYear() + " " + clock(ts); };
+    const TIERS = { TIER1: "Google AI Pro", TIER2: "Google AI Ultra" };
+    const parseUsageHtml = (html) => {
+        const re = /<script\b[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/gi;
+        let m, viewer = null, usageInfo = null;
+        while ((m = re.exec(html)) !== null) {
+            const txt = m[1];
+            if (!txt.includes("getUsageInfo") && !txt.includes("canSeeUsageLimits")) continue;
+            let outer;
+            try { outer = JSON.parse(txt); } catch (e) { continue; }
+            const events = Array.isArray(outer && outer.events) ? outer.events : [];
+            for (const ev of events) {
+                if (!ev || typeof ev.chunk !== "string") continue;
+                let c = ev.chunk.trim();
+                if (c.startsWith(",")) c = c.slice(1);
+                if (c.startsWith("[") && !c.endsWith("]")) c += "]";
+                let parsed;
+                try { parsed = JSON.parse(c); } catch (e) { continue; }
+                const items = Array.isArray(parsed) ? parsed : [parsed];
+                for (const it of items) {
+                    const v = it && it.data && it.data.viewer;
+                    if (v && v.status) viewer = v;
+                    const ui = v && v.if_can_see_usage_limits && v.if_can_see_usage_limits.rpcs && v.if_can_see_usage_limits.rpcs.getUsageInfo;
+                    if (ui && Array.isArray(ui.pools)) usageInfo = ui;
+                }
+            }
+        }
+        return { viewer, usageInfo };
+    };
+    return fetch("/usage", { credentials: "include", cache: "no-store" })
+        .then((r) => {
+            if (!r.ok) throw new Error("HTTP " + r.status + " op /usage");
+            if (r.url && (!r.url.includes("gemini.google.com/") || !r.url.includes("/usage"))) {
+                throw new Error("niet ingelogd op gemini.google.com");
+            }
+            return r.text();
+        })
+        .then((html) => {
+            const { viewer, usageInfo } = parseUsageHtml(html);
+            if (!viewer) throw new Error("niet ingelogd op gemini.google.com");
+            const gates = (viewer.status && viewer.status.featureGates) || {};
+            const attrs = (viewer.status && viewer.status.accountAttributes) || {};
+            const hasPaidAttr = !!(attrs.isTier1ConsumerAccount || attrs.isTier2ConsumerAccount || attrs.isTierNeonConsumerAccount || attrs.isDasherAccount);
+            if (!usageInfo || !Array.isArray(usageInfo.pools) || !usageInfo.pools.length) {
+                if (gates.canSeeUsageLimits === false && !hasPaidAttr) return { ok: true, noSubscription: true };
+                throw new Error("geen gebruikslimieten in Gemini-respons");
+            }
+            const pools = usageInfo.pools;
+            const five = pools.find(p => p && p.poolType === "GXU_FIVE_HOURLY" && typeof p.percentageUsed === "number");
+            const week = pools.find(p => p && p.poolType === "GXU_WEEKLY" && typeof p.percentageUsed === "number");
+            if (!five && !week) {
+                if (gates.canSeeUsageLimits === false && !hasPaidAttr) return { ok: true, noSubscription: true };
+                throw new Error("geen bekende Gemini-limietvensters");
+            }
+            const left = (p) => Math.max(0, Math.min(100, 100 - Math.round(p.percentageUsed * 100)));
+            const resetTs = (p) => {
+                const iso = p && p.gxu && p.gxu.windowRefreshesAt;
+                const ts = iso ? Date.parse(iso) : NaN;
+                return Number.isFinite(ts) ? ts : NaN;
+            };
+            const pct5h = five ? left(five) : null;
+            const pctWeekly = week ? left(week) : null;
+            const ts5h = five ? resetTs(five) : NaN;
+            const tsWeek = week ? resetTs(week) : NaN;
+            const tier = usageInfo.subscriptionTier || "";
+            const plan = TIERS[tier] || (tier ? tier : undefined);
+            const limitReached = (pct5h === 0) || (pctWeekly === 0);
+            return {
+                ok: true,
+                data: {
+                    pctRemaining5h: pct5h,
+                    pctRemainingWeekly: pctWeekly,
+                    reset5hAbsoluteTs: Number.isFinite(ts5h) ? ts5h : undefined,
+                    resetWeeklyAbsoluteTs: Number.isFinite(tsWeek) ? tsWeek : undefined,
+                    reset5h: Number.isFinite(ts5h) ? "Reset " + clock(ts5h) : "",
+                    resetWeekly: Number.isFinite(tsWeek) ? "Reset " + day(tsWeek) : "",
+                    pctRemaining: pct5h !== null ? pct5h : pctWeekly,
+                    limitReached,
+                    plan,
+                    source: "api",
+                    summary: `Via API: 5u=${pct5h}% over, week=${pctWeekly}% over.`
+                }
+            };
+        })
+        .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+}
+
+function isProviderUsageUrl(url) {
+    return !!url && (url.includes("settings/usage") || /gemini\.google\.com\/(?:u\/\d+\/)?usage(?:\b|[/?#])/i.test(url));
+}
+
+/* Zet de open provider-tabs op volgorde van geschiktheid: eerst de usage-pagina (die
    mag desnoods herladen worden), dan het actieve tabblad, dan de rest. */
 function sortClaudeTabsByPreference(tabs) {
     return (tabs || []).slice().sort((a, b) => {
-        const score = (t) => (t.url && t.url.includes("settings/usage") ? 2 : 0) + (t.active ? 1 : 0);
+        const score = (t) => (isProviderUsageUrl(t.url) ? 2 : 0) + (t.active ? 1 : 0);
         return score(b) - score(a);
     });
 }
@@ -3883,7 +3997,7 @@ function refreshViaOpenTabs(provider, tabs, fallbackUrl, hooks) {
 
     // --- Stap 3/4: laatste redmiddel, pas gebruiken als 1 en 2 niets opleveren.
     const lastResort = () => {
-        const usageTab = ordered.find(t => t.url && t.url.includes("settings/usage"));
+        const usageTab = ordered.find(t => isProviderUsageUrl(t.url));
         if (usageTab) {
             // Herladen laat het tabblad staan waar het staat (incl. tabgroep).
             finish(h.onReload);
@@ -3893,6 +4007,10 @@ function refreshViaOpenTabs(provider, tabs, fallbackUrl, hooks) {
         }
     };
 
+    const inPageFn = provider === "chatgpt" ? chatgptUsageInPageFetch
+        : provider === "gemini" ? geminiUsageInPageFetch
+        : claudeUsageInPageFetch;
+
     // --- Stap 2: injecteren. Onafhankelijk van het content script in het tabblad.
     let injecting = false;
     const injectInto = (idx) => {
@@ -3900,7 +4018,7 @@ function refreshViaOpenTabs(provider, tabs, fallbackUrl, hooks) {
         if (idx === 0) { if (injecting) return; injecting = true; }
         if (idx >= ordered.length || !chrome.scripting) { lastResort(); return; }
         chrome.scripting.executeScript(
-            { target: { tabId: ordered[idx].id }, func: provider === "chatgpt" ? chatgptUsageInPageFetch : claudeUsageInPageFetch },
+            { target: { tabId: ordered[idx].id }, func: inPageFn },
             (results) => {
                 if (chrome.runtime.lastError) { void chrome.runtime.lastError; injectInto(idx + 1); return; }
                 const res = results && results[0] && results[0].result;
@@ -3972,6 +4090,9 @@ function refreshAll(fromButton) {
     } else {
         triggerSyncNow("claude");
         setTimeout(() => triggerSyncNow("chatgpt"), 1000); // Stagger to prevent browser throttling
+        if ((hasProviderData("gemini", state.syncStatus, []) || (state.syncStatus && state.syncStatus.ended && state.syncStatus.ended.gemini)) && isBlockVisible("gemini")) {
+            setTimeout(() => triggerSyncNow("gemini"), 2000);
+        }
         requestRefreshFromOtherPcs();
     }
 }
@@ -3988,29 +4109,39 @@ function refreshOnOpen() {
 function triggerSyncNow(provider) {
     const url = provider === "claude"
         ? "https://claude.ai/settings/usage"
+        : provider === "gemini"
+        ? "https://gemini.google.com/usage"
         : CHATGPT_USAGE_URL;
 
     if (typeof chrome !== "undefined" && chrome.tabs) {
-        // Query utilizing subdomains (*.claude.ai and *.chatgpt.com) to find open tabs
-        const queryPattern = provider === "claude" ? "*://*.claude.ai/*" : "*://*.chatgpt.com/*";
+        // Query utilizing subdomains (*.claude.ai, *.chatgpt.com, gemini.google.com) to find open tabs
+        const queryPattern = provider === "claude"
+            ? "*://*.claude.ai/*"
+            : provider === "gemini"
+            ? "*://gemini.google.com/*"
+            : "*://*.chatgpt.com/*";
 
         chrome.tabs.query({ url: queryPattern }, (tabs) => {
             // Zwijg netjes als Chrome de tabs nu niet wil bewerken (bv. tijdens tab-drag)
             if (chrome.runtime.lastError || !tabs) { void chrome.runtime.lastError; return; }
 
-            // Claude: gebruik altijd een tabblad dat de gebruiker al open heeft staan.
-            // ChatGPT gaat sinds 0.27.12 dezelfde snelle weg (eigen usage-API).
-            if ((provider === "claude" || provider === "chatgpt") && tabs.length) {
+            // Claude, ChatGPT en Gemini gebruiken altijd een open tabblad via de snelle API-weg.
+            if ((provider === "claude" || provider === "chatgpt" || provider === "gemini") && tabs.length) {
+                const provName = (PROVIDER_META[provider] && PROVIDER_META[provider].name) || provider;
                 refreshViaOpenTabs(provider, tabs, url, {
-                    onFast: () => showToast(`<i class="fa-solid fa-bolt" style="color: var(--accent-green);"></i> ${provider === "claude" ? "Claude" : "ChatGPT"} bijgewerkt via API.`),
-                    onReload: () => showToast(`<i class="fa-solid fa-arrows-rotate fa-spin"></i> Tab found! Reloading the page in the background...`),
+                    onFast: () => showToast(`<i class="fa-solid fa-bolt" style="color: var(--accent-green);"></i> ${provName} updated via API.`),
+                    onReload: () => showToast(`<i class="fa-solid fa-arrows-rotate fa-spin"></i> Tab found! Reloading in background...`),
                     onNewTab: () => openBackgroundScrapeTab(url)
                 });
                 return;
             }
 
-            // Find an existing tab on the settings/analytics page
-            const existingTab = tabs.find(t => t.url && (provider === "claude" ? t.url.includes("settings/usage") : isChatGPTUsageUrl(t.url)));
+            // Find an existing tab on the settings/usage page
+            const existingTab = tabs.find(t => t.url && (
+                provider === "claude" ? t.url.includes("settings/usage")
+                : provider === "gemini" ? isProviderUsageUrl(t.url)
+                : isChatGPTUsageUrl(t.url)
+            ));
 
             if (existingTab) {
                 showToast(`<i class="fa-solid fa-arrows-rotate fa-spin"></i> Tab found! Reloading the page in the background...`);
@@ -4446,6 +4577,7 @@ function newestProfileSync(profiles) {
 function aggregateProfileSyncStatus(profiles) {
     let bestClaude = null;   // laagste pctRemaining (meest kritiek)
     let bestChatgpt = null;  // laagste pctRemaining5h
+    let bestGemini = null;   // laagste pctRemaining5h / pctRemaining
     let bestZai = null;      // laagste pctRemaining5h
 
     const staleThresholdMs = 6 * 60 * 60 * 1000; // 6 uur = stale
@@ -4474,6 +4606,15 @@ function aggregateProfileSyncStatus(profiles) {
                 bestChatgpt = { ...g };
             }
         }
+        // Gemini
+        if (profile.syncStatus && profile.syncStatus.gemini) {
+            const gm = profile.syncStatus.gemini;
+            const gmPct = gm.pctRemaining5h ?? gm.pctRemaining ?? (gm.limitReached ? 0 : 100);
+            const curPct = bestGemini ? (bestGemini.pctRemaining5h ?? bestGemini.pctRemaining ?? (bestGemini.limitReached ? 0 : 100)) : 100;
+            if (!bestGemini || gmPct < curPct || (gmPct === curPct && (gm.lastSynced || 0) > (bestGemini.lastSynced || 0))) {
+                bestGemini = { ...gm };
+            }
+        }
         // Z.Ai
         if (profile.syncStatus && profile.syncStatus.zai) {
             const z = profile.syncStatus.zai;
@@ -4488,6 +4629,7 @@ function aggregateProfileSyncStatus(profiles) {
     return {
         claude:  bestClaude  || null,
         chatgpt: bestChatgpt || null,
+        gemini:  bestGemini  || null,
         zai:     bestZai     || null
     };
 }
@@ -4549,12 +4691,15 @@ function renderGettingStartedBanner() {
 
     const claudeSynced  = !!(state.syncStatus && state.syncStatus.claude);
     const chatgptSynced = !!(state.syncStatus && state.syncStatus.chatgpt);
+    const geminiSynced  = !!(state.syncStatus && state.syncStatus.gemini);
 
     // Lege-staat helpers op de kaarten tonen/verbergen
     const emClaude  = document.getElementById("empty-state-claude");
     const emChatgpt = document.getElementById("empty-state-chatgpt");
+    const emGemini  = document.getElementById("empty-state-gemini");
     if (emClaude)  emClaude.style.display  = claudeSynced  ? "none" : "block";
     if (emChatgpt) emChatgpt.style.display = chatgptSynced ? "none" : "block";
+    if (emGemini)  emGemini.style.display  = geminiSynced  ? "none" : "block";
 
     // Banner: tonen zolang er nog niets gesynchroniseerd is
     // (of tonen totdat de gebruiker hem wegklikt)
@@ -4732,7 +4877,7 @@ function renderProfileBar() {
 const PROVIDER_META = {
     claude:  { name: "Claude Pro",      meta: "Anthropic",  icon: "fa-compass-drafting",    cls: "claude", img: "assets/claude-mark.svg" },
     chatgpt: { name: "ChatGPT",         meta: "OpenAI",     icon: "fa-robot",               cls: "chatgpt", img: "assets/openai-mark.svg" },
-    gemini:  { name: "Gemini Advanced", meta: "Google",     icon: "fa-wand-magic-sparkles", cls: "gemini" },
+    gemini:  { name: "Gemini",          meta: "Google AI",  icon: "fa-wand-magic-sparkles", cls: "gemini", img: "assets/gemini-mark.svg" },
     zai:     { name: "Z.Ai",            meta: "GLM",        icon: "fa-brain",               cls: "zai" }
 };
 const PROVIDER_ORDER = ["claude", "chatgpt", "gemini", "zai"];
@@ -5133,7 +5278,17 @@ function computeProviderPace(provider, sync, now, monthlySync) {
             addWindow("month", "Monthly Limit (Pace)", monthlySync.pctRemainingMonthly, mo);
         }
     } else if (provider === "gemini") {
-        sections.push({ period: "usage", title: "Usage (Pace)", capPct: sync.limitReached ? 0 : 100, timePct: 0, resetLabel: sync.limitReached ? "limit reached" : "-" });
+        if (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) {
+            const five = chatgpt5hTime(sync, now);
+            addWindow("session", "5 Hour Limit (Pace)", sync.pctRemaining5h, five);
+        }
+        if (sync.pctRemainingWeekly !== undefined && sync.pctRemainingWeekly !== null) {
+            const wk = chatgptWeeklyTime(sync, now);
+            addWindow("week", "Weekly Limit (Pace)", sync.pctRemainingWeekly, wk);
+        }
+        if (!sections.length && sync.limitReached) {
+            sections.push({ period: "usage", title: "Usage (Pace)", capPct: 0, timePct: 0, resetLabel: "limit reached" });
+        }
     } else if (provider === "zai") {
         const timeLeftMs = sync.reset5hAt ? Math.max(0, sync.reset5hAt - now) : 0;
         sections.push({
@@ -5185,7 +5340,7 @@ function buildSnapshotCard(provider, profile) {
     let pct;
     if (provider === "claude")  pct = sync.pctRemaining;
     else if (provider === "chatgpt") pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : (monthlySync ? monthlySync.pctRemainingMonthly : sync.pctRemaining);
-    else if (provider === "gemini")  pct = sync.limitReached ? 0 : 100;
+    else if (provider === "gemini")  pct = (sync.pctRemaining5h !== undefined && sync.pctRemaining5h !== null) ? sync.pctRemaining5h : (sync.pctRemaining !== undefined && sync.pctRemaining !== null ? sync.pctRemaining : (sync.limitReached ? 0 : null));
     else if (provider === "zai")     pct = sync.pctRemaining5h ?? sync.pctRemaining;
 
     // Only a week limit (no 5h, no month): the big ring shows the week, no extra donut.
@@ -5205,8 +5360,9 @@ function buildSnapshotCard(provider, profile) {
     const lastSynced  = sync.lastSynced ? formatTimeAgo(sync.lastSynced) : "—";
     const customLabel = getBlockLabel(profile.id, provider);
     const displayLabel = customLabel || profile.label || "";
-    const accountLine = sync.account
-        ? `<span class="card-account-sub">${escapeHtmlSafe(sync.account)}</span>`
+    const subLineText = sync.account || sync.plan || "";
+    const accountLine = subLineText
+        ? `<span class="card-account-sub">${escapeHtmlSafe(subLineText)}</span>`
         : "";
     const errorInfo = profile.lastError && profile.lastError.provider === provider
         ? `<div class="sync-status-indicator mb-2" style="color:var(--accent-red);"><i class="fa-solid fa-triangle-exclamation"></i> <span>${escapeHtmlSafe(profile.lastError.message)}</span>${loginButtonsHTML(profile)}</div>`
