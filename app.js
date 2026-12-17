@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.47.1";
+const APP_VERSION = "0.47.2";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -4618,9 +4618,12 @@ function mergeNewerProfiles(current, incoming) {
     return out;
 }
 
+// A mutator may return CS2_SKIP: nothing to change, so no write.
+const CS2_SKIP = Symbol("cs2-skip");
 function cs2UpdateEnc(config, sub, mutator, attempts = 5, read = cs2ReadEnc(config, sub)) {
     return read.then(({ obj, etag }) => {
         const next = mutator(Object.assign({}, obj)) || obj;
+        if (next === CS2_SKIP) return { ok: true, skipped: true };
         return cs2WriteEnc(config, sub, next, etag).then(res => {
             if (res && res.conflict && attempts > 1) return cs2UpdateEnc(config, sub, mutator, attempts - 1);
             return res;
