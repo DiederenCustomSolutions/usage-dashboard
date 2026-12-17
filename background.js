@@ -474,6 +474,10 @@ function chatgptLimitRises(previous, current, measuredAt) {
 }
 
 // Handle data scraped from settings/analytics tabs
+// Services are measured at the same time (v0.47.2), so results arrive together. Saving is a
+// read-modify-write on lt_users: run those one after another, or a result can be lost.
+let _tabSyncChain = Promise.resolve();
+
 async function handleTabSync(provider, data) {
     // Registreer succesvolle sync zodat de scrape-fout-timer weet dat er data ontvangen is.
     const receivedAt = Date.now();
@@ -482,7 +486,12 @@ async function handleTabSync(provider, data) {
         const log = await fetchCodexModelUsage(data.modelUsage?.checkedAt || receivedAt);
         if (log) data = { ...data, modelUsageLog: log };
     }
+    const run = _tabSyncChain.then(() => saveTabSync(provider, data, receivedAt));
+    _tabSyncChain = run.catch(() => {});
+    return run;
+}
 
+function saveTabSync(provider, data, receivedAt) {
     return new Promise((resolve, reject) => {
         chrome.storage.local.get(["lt_users", "lt_current_user"], (res) => {
             const currentUser = res.lt_current_user;
@@ -504,7 +513,8 @@ async function handleTabSync(provider, data) {
                 if (provider === "chatgpt") user.syncStatus.codex = null;
                 chrome.storage.local.set({ lt_users: users }, () => {
                     broadcastStateUpdate();
-                    pushUserDataToCloud(user).then(resolve).catch(reject);
+                    pushUserDataToCloud(user);
+                    resolve();
                 });
                 return;
             }
@@ -552,13 +562,15 @@ async function handleTabSync(provider, data) {
                 alignRollingLogs(user, "chatgpt", data.messagesUsed);
             }
 
+            // Same limit as the cloud archive (v0.47.2): unpruned, a measuring Chrome kept 10,000+
+            // correction entries (1.6 MB), read and written in full for every measured service.
+            user.logs = cs2PruneLogs(user.logs || []);
             chrome.storage.local.set({ lt_users: users }, () => {
                 // Broadcast the state update to the dashboard tab
                 broadcastStateUpdate();
-                // Automatically push data to the cloud in real-time
-                pushUserDataToCloud(user)
-                    .then(resolve)
-                    .catch(reject);
+                // Upload is batched: several services finishing together give one upload.
+                pushUserDataToCloud(user);
+                resolve();
             });
         });
     });
@@ -838,9 +850,12 @@ function cs2NewerSyncStatus(oldS, newS) {
     return out;
 }
 
+// A mutator may return CS2_SKIP: nothing to change, so no write.
+const CS2_SKIP = Symbol("cs2-skip");
 function cs2UpdateEnc(config, sub, mutator, attempts = 5, read = cs2ReadEnc(config, sub)) {
     return read.then(({ obj, etag }) => {
         const next = mutator(Object.assign({}, obj)) || obj;
+        if (next === CS2_SKIP) return { ok: true, skipped: true };
         return cs2WriteEnc(config, sub, next, etag).then(res => {
             if (res && res.conflict && attempts > 1) return cs2UpdateEnc(config, sub, mutator, attempts - 1);
             return res;
@@ -897,6 +912,8 @@ function logSync(message) {
 // Throttle wordt opgeslagen in chrome.storage.local zodat het
 // SW-restarts overleeft — voorkomt dubbele scrape-triggers.
 // =================================================================
+let _lastHandledReqMem = 0;
+
 function checkForRemoteRefreshRequestBG() {
     chrome.storage.local.get(["lt_sync_config", "lt_last_bg_scrape", "lt_last_handled_refresh_at", "lt_profile_id", "lt_profile_label", "lt_users", "lt_current_user"], (res) => {
         const config = res.lt_sync_config;
@@ -928,13 +945,16 @@ function checkForRemoteRefreshRequestBG() {
             // refreshRequested but keeps refreshRequestedAt, so every other profile still
             // answers the same request once (v0.28.0: previously only one PC refreshed).
             const reqTime = (flags && flags.refreshRequestedAt) || 0;
-            if (!reqTime || reqTime <= lastHandled) return;
+            if (!reqTime || reqTime <= lastHandled || reqTime <= _lastHandledReqMem) return;
             // Ignore requests older than 2 minutes (old loops)
             if (Date.now() - reqTime >= 120000) {
                 if (flags.refreshRequested === true) resetRemoteRefreshRequestFlagBG(config);
                 return;
             }
 
+            // Two change events often arrive together; both read storage before either wrote it,
+            // so every request was measured twice. This in-memory check runs synchronously.
+            _lastHandledReqMem = reqTime;
             // Remember trigger time and the answered request (survives SW suspend/restart)
             chrome.storage.local.set({ lt_last_bg_scrape: Date.now(), lt_last_handled_refresh_at: reqTime });
 
@@ -962,7 +982,8 @@ function checkForRemoteRefreshRequestBG() {
             const providers = (known.length ? known : ["claude", "chatgpt", "zai", "gemini", "antigravity"]).filter(p => !off[p]);
             if (!providers.length) return;
             logSync(`[Cloud Remote BG] Phone requested a refresh ${Math.round((Date.now() - reqTime) / 1000)}s ago — measuring: ${providers.join(", ")}.`);
-            providers.forEach((p, i) => setTimeout(() => triggerScrapeFromBackground(p, config, profileId, profileLabel), i * 1500));
+            // All at once (v0.47.2); saving is queued in handleTabSync.
+            providers.forEach((p) => triggerScrapeFromBackground(p, config, profileId, profileLabel));
         })
         .catch(() => { /* stil */ });
     });
@@ -1621,7 +1642,25 @@ function extensionVersion() {
     try { return chrome.runtime.getManifest().version; } catch (e) { return "?"; }
 }
 
+/* One upload per burst (v0.47.2): every result used to upload status, the 400 KB archive,
+   meta and the legacy blob again, 4x per refresh per PC. Results that arrive within
+   300 ms now share one upload with the newest data. */
+let _pushTimer = null, _pushUser = null, _pushWaiters = [], _pushChain = Promise.resolve(), _lastArchiveJson = null;
 function pushUserDataToCloud(user) {
+    _pushUser = user;
+    return new Promise((resolve) => {
+        _pushWaiters.push(resolve);
+        clearTimeout(_pushTimer);
+        _pushTimer = setTimeout(() => {
+            const u = _pushUser, waiters = _pushWaiters;
+            _pushTimer = null; _pushUser = null; _pushWaiters = [];
+            // One upload at a time: overlapping uploads fought over the same nodes.
+            _pushChain = _pushChain.then(() => pushUserDataToCloudNow(u)).then(() => waiters.forEach(w => w()));
+        }, 300);
+    });
+}
+
+function pushUserDataToCloudNow(user) {
     return new Promise((resolve) => {
         chrome.storage.local.get(["lt_sync_config", "lt_profile_id", "lt_profile_label"], (res) => {
             const config = res.lt_sync_config;
@@ -1645,15 +1684,20 @@ function pushUserDataToCloud(user) {
                         s.pcOnline = true; s.appVersion = extensionVersion();
                         delete s.lastError; return s;
                     }),
-                    cs2PutEnc(config, `archive/${profileId}`, {
-                        logs: cs2PruneLogs(user.logs || []), threads: user.threads || []
-                    }),
                     // Scrape = vervulling van een eventueel refresh-verzoek → vlag wissen.
                     cs2UpdateEnc(config, "meta", (m) => {
+                        // Already cleared (by this or another PC): skip the write (v0.47.2).
+                        if (m.refreshRequested !== true && m.schema === CS2_SCHEMA) return CS2_SKIP;
                         // refreshRequestedAt stays: other profiles use it to answer the same request.
                         m.schema = CS2_SCHEMA; m.refreshRequested = false; return m;
                     })
                 ];
+                // The archive (logs, ~400 KB) rarely changes during a refresh: send it only when it did.
+                const archive = { logs: cs2PruneLogs(user.logs || []), threads: user.threads || [] };
+                const archiveJson = JSON.stringify(archive);
+                if (archiveJson !== _lastArchiveJson) {
+                    writes.push(cs2PutEnc(config, `archive/${profileId}`, archive).then(() => { _lastArchiveJson = archiveJson; }));
+                }
                 if (CS2_WRITE_LEGACY) {
                     writes.push(cs2UpdateEnc(config, "data", cs2LegacyBlobMutator(profileId, profileLabel, syncStatus)));
                 }

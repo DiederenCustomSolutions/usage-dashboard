@@ -4,6 +4,10 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.47.2] — 2026-12-17
+- Verversen ruim twee keer zo snel (Rob: 8,5 s → 4 s). Alle diensten worden tegelijk gemeten, een verzoek wordt nog maar één keer uitgevoerd en de resultaten gaan in één upload naar de cloud.
+- De meet-Chromes bewaren lokaal nog maar 2.000 logregels, net als de cloud. Rob had er 10.500 (1,6 MB), die bij elke dienst helemaal gelezen en geschreven werden.
+
 ## [0.47.1] — 2026-12-11
 - **Compactere Antigravity-tegel (gelijke hoogte met Claude & ChatGPT).** Het losse *Claude & GPT*-blok onderaan is vervangen door een schakelaar boven de ring (*Gemini* | *Claude & GPT*) met op beide knoppen direct het resterende percentage; één klik wisselt ring, week-donut en beide pace-balken.
 

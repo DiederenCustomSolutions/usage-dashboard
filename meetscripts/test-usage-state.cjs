@@ -216,7 +216,7 @@ async function checkCodexLogSync() {
     let mode = 'ok', pushed, now = checkedAt;
     const sandbox = vm.createContext({
         Date: class extends Date { static now() { return now; } },
-        chrome: {storage: {local}}, broadcastStateUpdate() {},
+        chrome: {storage: {local}}, broadcastStateUpdate() {}, cs2PruneLogs: logs => logs,
         pushUserDataToCloud: async user => { pushed = JSON.parse(JSON.stringify(user)); },
         AbortSignal: {timeout(ms) {
             timeouts.push(ms);
@@ -490,7 +490,7 @@ function checkCodexLogDashboard() {
 }
 
 async function checkSharedMetaConflict() {
-    const start = source.indexOf('function cs2UpdateEnc(');
+    const start = source.indexOf('const CS2_SKIP');
     const update = source.slice(start, source.indexOf('\n}', start) + 2);
     let reads = 0;
     const writes = [];
