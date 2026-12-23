@@ -187,7 +187,7 @@ async function main() {
         await cdp.evaluate(`
             state.cloudProfiles = {
                 one: { label: 'Rob', syncStatus: {
-                    chatgpt: { lastSynced: Date.now(), pctRemaining5h: 50, modelUsage: {
+                    chatgpt: { lastSynced: Date.parse('2026-10-22T12:00:00Z'), pctRemaining5h: 50, modelUsage: {
                         units: 'percent', checkedAt: Date.parse('2026-10-22'), days: [
                             { date: '2026-10-20', models: { 'gpt-6-sol': 3 } },
                             { date: '2026-10-21', models: { 'gpt-6-luna': 1 } },
@@ -209,7 +209,7 @@ async function main() {
             return rows.length === 2 && rows[0].querySelector('.um-who').textContent === 'GPT Robaccount1' && rows[1].querySelector('.um-who').textContent === 'Claude Rob' &&
                 rows[0].textContent.includes('Sol 6 75%') && rows[1].textContent.includes('Claude Code 75%') &&
                 !tile.querySelector('.um-foot').hidden &&
-                tile.querySelector('.um-source').textContent === 'Share of usage per person';
+                tile.querySelector('.um-source').textContent === 'Share within each source';
         })()`);
         await check('Model percentages total 100',"[...document.querySelectorAll('.um-stack')].every(stack => Math.abs([...stack.children].reduce((n,s)=>n+parseFloat(s.style.width),0)-100)<0.001)");
         await screenshot('tegel.png');
@@ -264,31 +264,46 @@ async function main() {
             return button.getAttribute('aria-expanded') === 'true' && !panel.hidden &&
                 panel.querySelectorAll('.um-day-bar').length === 7 &&
                 panel.querySelectorAll('.um-day-bar:empty').length === 5 &&
-                panel.querySelectorAll('button.um-day-bar')[6].getAttribute('aria-pressed') === 'true' &&
+                panel.querySelectorAll('button.um-day-bar')[5].getAttribute('aria-pressed') === 'true' &&
                 panel.querySelector('.um-hour-detail').textContent === 'No hourly data' &&
-                !button.textContent.includes('No hourly data') &&
-                panel.textContent.includes('22 Oct shareNo usage') &&
-                button.querySelector('.um-tot').textContent === '21 Oct';
+                panel.textContent.includes('21 Oct UTC · OpenAI report only') &&
+                button.querySelector('.um-tot').textContent === '21 Oct UTC';
         })()`);
         await cdp.evaluate(`
-            state.cloudProfiles.one.syncStatus.chatgpt.modelUsageLog = {
-                checkedAt: Date.parse('2026-10-22T12:00:00Z'), days: [], hours: [
-                    {t:'2026-10-20T22:00:00Z',models:{'gpt-6-sol':2}},
-                    {t:'2026-10-21T22:00:00Z',models:{'gpt-6.2-astra':1200000,'gpt-6-sol':300000}}
+            const status = state.cloudProfiles.one.syncStatus.chatgpt;
+            status.modelUsageLog = {
+                account: 'account1',
+                checkedAt: Date.parse('2026-10-22T12:00:00Z'),
+                days: [
+                    {date:'2026-10-21',models:{'gpt-6-sol':2}},
+                    {date:'2026-10-22',models:{'gpt-6.1-terra':5000}}
+                ],
+                hours: [
+                    {t:'2026-10-21T23:00:00Z',models:{'gpt-6-sol':2}},
+                    {t:'2026-10-22T00:00:00Z',models:{'gpt-6.1-terra':5000}}
                 ]
             };
+            status.modelUsageLimitRises = [{from: Date.parse('2026-10-22T06:00:00Z'), to: Date.parse('2026-10-22T10:00:00Z'), week: 2}];
             renderUsageByModel();
         `);
-        await check('Latest day opens with 24 local hours and model totals',`(() => {
+        await check('Mobile Terra share gives the denominator and flags a possible gap',`(() => {
+            const row = document.querySelector('.um-row');
+            return row.querySelector('.um-stack').textContent === 'Terra 6.1 100%' &&
+                row.querySelector('.um-tot').textContent === '22 Oct UTC' &&
+                row.querySelector('.um-legend').textContent.includes('Codex log · output tokens only') &&
+                row.querySelector('.um-legend').textContent.includes('Limit rose during a possible data gap') &&
+                !row.textContent.includes('+2%');
+        })()`);
+        await check('The latest UTC day and hour chart agree at midnight in Amsterdam',`(() => {
             const bars = document.querySelectorAll('.um-hour-bar');
-            return bars.length === 24 && bars[0].title === '00:00 · Astra 6.2 1.2M tok, Sol 6 300K tok' &&
-                bars[0].firstElementChild.style.height === '80%' && bars[1].title === '01:00 · No usage' &&
-                document.querySelector('.um-hours').textContent === '0003060912151821' &&
-                bars[0].firstElementChild.getAttribute('data-tip') === '00:00 · Astra 6.2 1.2M tok · 80%';
+            return bars.length === 24 && bars[0].title === '00:00 · Terra 6.1 5K tok' &&
+                bars[0].firstElementChild.style.height === '100%' && bars[1].title === '01:00 · No logged output' &&
+                bars[23].title === '23:00 · Not measured yet' &&
+                document.querySelector('.um-hours').textContent === '0003060912151821';
         })()`);
         await cdp.evaluate("document.querySelectorAll('.um-day-bar')[5].click()");
         await check('Click switches the hourly breakdown',`document.querySelectorAll('.um-hour-bar').length === 24 &&
-            document.querySelector('.um-hour-bar').title === '00:00 · Sol 6 2 tok' &&
+            document.querySelectorAll('.um-hour-bar')[23].title === '23:00 · Sol 6 2 tok' &&
             document.querySelectorAll('.um-day-bar[aria-pressed="true"]').length === 1 &&
             document.querySelectorAll('.um-day-bar')[5].getAttribute('aria-pressed') === 'true'`);
         await cdp.evaluate("document.querySelectorAll('.um-day-bar')[5].click()");

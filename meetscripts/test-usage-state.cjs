@@ -167,7 +167,7 @@ async function checkMonthlyReset() {
 async function checkDailyReport() {
     const report = {data: [{date: '2026-11-13', models: [
         {model: 'gpt-6.1-sol', credits: 24.17}, {model: 'gpt-6.1-sol', credits: 6.25},
-        {model: 'gpt-6.2', credits: 0.004}, {model: 'gpt-6.2', credits: 0.004}
+        {model: 'gpt-6.2', credits: 0.004}, {model: 'gpt-6.2', credits: 0.004}, {credits: 0.0001}
     ]}]};
     for (const file of ['app.js', 'content.js', 'background.js']) {
         const script = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -182,7 +182,8 @@ async function checkDailyReport() {
         };
         const result = await vm.runInNewContext(fn + '; chatgptUsageInPageFetch()', {fetch});
         assert.equal(result.data.modelUsage.days[0].models['gpt-6.1-sol'], 30.42, file);
-        assert.equal(result.data.modelUsage.days[0].models['gpt-6.2'], 0.01, file);
+        assert.equal(result.data.modelUsage.days[0].models['gpt-6.2'], 0.008, file);
+        assert.equal(result.data.modelUsage.days[0].models.unknown, 0.0001, file);
         checks++;
     }
 }
@@ -194,10 +195,12 @@ async function checkCodexLogSync() {
     assert.ok(start >= 0 && end > start);
     const checkedAt = Date.parse('2026-11-03T00:01:00Z');
     const report = {checkedAt, units: 'percent', days: []};
-    const config = {account: 'fixture-account', token: 'fixture-token'};
+    const config = {account: 'account2', token: 'fixture-token'};
     const row = {dag: '2026-11-03', uur: '2026-11-03T00:00:00Z', model: 'gpt-6.2-sol', account: config.account, output: 6, input: 200, reasoning: 2};
     const payload = {rijen: [row, {...row, output: 4}, {...row, account: 'unrelated', output: 400},
         {...row, model: 'gpt-6.2-astra', output: 3},
+        {...row, model: null, output: 1}, {...row, model: '', output: 2},
+        {...row, uur: '2026-11-03T01:00:00Z', output: 900},
         {...row, dag: '2026-10-28', uur: '2026-10-28T05:00:00Z', output: 2},
         {...row, dag: '2026-10-28', uur: '2026-10-28T18:00:00Z', output: 7},
         {...row, dag: '2026-10-27', uur: '2026-10-27T23:00:00Z', output: 100},
@@ -247,18 +250,17 @@ async function checkCodexLogSync() {
     const request = new URL(calls[0].url);
     assert.equal(request.origin + request.pathname, 'http://127.0.0.1:8787/v1/verbruik');
     assert.deepEqual(Object.fromEntries(request.searchParams), {
-        van: '2026-10-27', tot: '2026-11-03', groep: 'dag,uur,account,model', bron: 'codex'
+        van: '2026-10-28', tot: '2026-11-03', groep: 'dag,uur,account,model', bron: 'codex'
     });
     assert.equal(calls[0].options.headers.Authorization, 'Bearer ' + config.token);
     const expected = {days: [
         {date: '2026-10-28', models: {'gpt-6.2-sol': 9}},
-        {date: '2026-11-03', models: {'gpt-6.2-sol': 10, 'gpt-6.2-astra': 3}}
+        {date: '2026-11-03', models: {'gpt-6.2-sol': 10, 'gpt-6.2-astra': 3, unknown: 3}}
     ], hours: [
-        {t: '2026-10-27T23:00:00Z', models: {'gpt-6.2-sol': 100}},
         {t: '2026-10-28T05:00:00Z', models: {'gpt-6.2-sol': 2}},
         {t: '2026-10-28T18:00:00Z', models: {'gpt-6.2-sol': 7}},
-        {t: '2026-11-03T00:00:00Z', models: {'gpt-6.2-sol': 10, 'gpt-6.2-astra': 3}}
-    ], units: 'tokens', source: 'codex-log', checkedAt};
+        {t: '2026-11-03T00:00:00Z', models: {'gpt-6.2-sol': 10, 'gpt-6.2-astra': 3, unknown: 3}}
+    ], units: 'tokens', source: 'codex-log', checkedAt, account: 'account2'};
     assert.deepEqual(pushed.syncStatus.chatgpt.modelUsageLog, expected);
     assert.ok(!JSON.stringify(pushed).includes('fixture-'));
     checks++;
@@ -284,6 +286,10 @@ async function checkCodexLogSync() {
     await earlier;
     assert.equal(saved.lt_users.tester.syncStatus.chatgpt.pctRemaining5h, 40);
     assert.equal(pushed.syncStatus.chatgpt.pctRemaining5h, 40);
+    saved.ud_codexlog = {...config, account: 'account3'};
+    sandbox.fetch = async () => ({ok: false});
+    await sync(35);
+    assert.equal(pushed.syncStatus.chatgpt.modelUsageLog, undefined, 'A failed fetch for a changed binding cannot reuse the old log');
     checks++;
 
     const beforeNight = Date.parse('2026-11-18T16:00:00Z');
@@ -330,6 +336,7 @@ function checkCodexLogDashboard() {
     const checkedAt = Date.parse('2026-11-18T12:00:00Z');
     const report = {units: 'percent', checkedAt, days: [
         {date: '2026-11-15', models: {'gpt-6.1-sol': 3, 'gpt-6.2-astra': 1}},
+        {date: '2026-11-16', models: {'gpt-6.1-terra': 5}},
         {date: '2026-11-18', models: {'gpt-6.1-sol': 0}}
     ]};
     const chatgpt = {modelUsage: report};
@@ -337,16 +344,16 @@ function checkCodexLogDashboard() {
         state: {}, getAllProfilesForGrid: () => [{id: 'one', label: 'Test', syncStatus: {chatgpt}}],
         document: {getElementById: () => tile, createElement: element, querySelectorAll: () => []}
     });
-    vm.runInContext(source.slice(usageStart, orderEnd) + ";expandedUsageRow = 'one|gpt'", ui);
+    vm.runInContext(source.slice(usageStart, orderEnd) + ";expandedUsageRow = 'one|gpt'; usageModelState.period = 'day'", ui);
     const render = () => {
         ui.renderUsageByModel();
         return tile.querySelector('.um-rows').children.at(-1).children;
     };
     const legend = row => row.querySelector('.um-legend').children.map(el => el.textContent);
     let [button, panel] = render();
-    assert.deepEqual(legend(button), ['No model data after 15 Nov']);
+    assert.deepEqual(legend(button), ['OpenAI report only', 'No model data after 16 Nov']);
     assert.equal(panel.children[1].textContent, 'No hourly data');
-    assert.equal(panel.children[3].textContent, '18 Nov share'); // The list follows the open day.
+    assert.equal(panel.children[3].textContent, '16 Nov UTC · OpenAI report only'); // The list follows the displayed day.
     assert.equal(panel.children[2].className, 'um-tip');
     checks++;
 
@@ -357,27 +364,32 @@ function checkCodexLogDashboard() {
     ]};
     [button, panel] = render();
     const item = ui.usageRowsFromProfiles().rows[0];
-    assert.deepEqual(Array.from(item.segments, s => [s.label, s.value]), [['Sol 6.2', 50], ['Astra 6.2', 50]]);
-    assert.deepEqual(legend(button), ['Codex log']);
+    assert.deepEqual(Array.from(item.totals, s => [s.label, s.value]), [['Sol 6.2', 9000000], ['Astra 6.2', 1200000]]);
+    assert.deepEqual(legend(button), ['Codex log · output tokens only']);
+    assert.equal(ui.usageShare(9999, 10000), '>99.9%');
+    assert.equal(ui.usageShare(1, 10000), '<0.1%');
+    vm.runInContext("usageModelState.period = '7d'", ui);
+    assert.equal(ui.usageRowsFromProfiles().rows[0].segments.length, 2, 'A report-only Terra day cannot affect the log share');
+    vm.runInContext("usageModelState.period = 'day'", ui);
     const columns = panel.children[0].children;
     assert.equal(columns.length, 7);
-    assert.equal(columns[3].children[0].title, '15 Nov · Codex log · Sol 6.2 9M tok');
+    assert.equal(columns[3].children[0].title, '15 Nov UTC · Codex log · output tokens only · Sol 6.2 9M tok');
     assert.equal(columns[6].children.at(-1), '1.2M tok');
-    assert.equal(columns[6].children[0].title, '18 Nov · Codex log · Astra 6.2 1.2M tok');
+    assert.equal(columns[6].children[0].title, '18 Nov UTC · Codex log · output tokens only · Astra 6.2 1.2M tok');
     assert.equal(columns[6].children[0].children[0].getAttribute('data-tip'), '18 Nov · Astra 6.2 1.2M tok · 100%');
     assert.equal(panel.children[1].textContent, 'No hourly data'); // Older snapshot with days only.
-    assert.equal(panel.children[3].textContent, '18 Nov share');
+    assert.equal(panel.children[3].textContent, '18 Nov UTC · Codex log · output tokens only');
     assert.equal(panel.children[4].children[0].children[0].children.at(-1).textContent, '100%');
     columns[6].children[0].click(); // Closing the day shows the week again.
-    assert.equal(panel.children[3].textContent, 'Average daily share');
-    assert.equal(panel.children[4].children[0].children[0].children.at(-1).textContent, '50%');
+    assert.equal(panel.children[3].textContent, '7 days · Codex log · output tokens only');
+    assert.equal(panel.children[4].children[0].children[0].children.at(-1).textContent, '88.24%');
     columns[6].children[0].click();
     checks++;
 
-    const localHour = day => new Date(2026, 10, day, 14).toISOString();
+    const utcHour = day => new Date(Date.UTC(2026, 10, day, 14)).toISOString();
     chatgpt.modelUsageLog.hours = [
-        {t: localHour(17), models: {'gpt-6.1-sol': 3}},
-        {t: localHour(18), models: {'gpt-6.2-astra': 1200000, 'gpt-6.1-sol': 300000}}
+        {t: utcHour(17), models: {'gpt-6.1-sol': 3}},
+        {t: utcHour(18), models: {'gpt-6.2-astra': 1200000, 'gpt-6.1-sol': 300000}}
     ];
     [button, panel] = render();
     const dayButtons = panel.children[0].children.map(column => column.children[0]);
@@ -434,8 +446,8 @@ function checkCodexLogDashboard() {
     checks++;
 
     const beforeGap = {...chatgpt};
-    const from = new Date(2026, 10, 18, 17).getTime();
-    const to = new Date(2026, 10, 19, 8, 48).getTime();
+    const from = Date.UTC(2026, 10, 18, 17);
+    const to = Date.UTC(2026, 10, 19, 8, 48);
     const gap = {from, to, week: 5};
     Object.assign(chatgpt, {
         lastSynced: to, pctRemainingWeekly: 94, modelUsageLimitRises: [gap],
@@ -445,30 +457,30 @@ function checkCodexLogDashboard() {
     [button, panel] = render();
     const gapDays = panel.children[0].children.map(column => column.children[0]);
     const gapBars = () => panel.children[1].children[0].children.map(column => column.children[0]);
-    assert.equal(button.querySelector('.um-tot').textContent, '19 Nov');
-    assert.equal(button.querySelector('.um-stack').children[0].textContent, 'Not in log: +5% week');
-    assert.equal(gapDays[6].title, '19 Nov · Not in log: +5% week');
-    assert.equal(panel.children[4].children[0].textContent, 'Not in log: +5% week');
-    assert.equal(gapBars()[2].title, '02:00 · Not in log: +5% week');
+    assert.equal(button.querySelector('.um-tot').textContent, '19 Nov UTC');
+    assert.equal(button.querySelector('.um-stack').children[0].textContent, 'Limit rose during a possible data gap');
+    assert.equal(gapDays[6].title, '19 Nov UTC · Limit rose during a possible data gap');
+    assert.equal(panel.children[4].children[0].textContent, 'Limit rose during a possible data gap');
+    assert.equal(gapBars()[2].title, '02:00 · Limit rose during a possible data gap');
     assert.equal(gapBars()[9].title, '09:00 · Not measured yet');
     gapDays[5].click();
-    assert.match(gapDays[5].title, /Astra 6.2 1.2M tok · Not in log: \+5% week/);
-    assert.equal(gapBars()[17].title, '17:00 · Not in log: +5% week');
+    assert.match(gapDays[5].title, /Astra 6.2 1.2M tok · Limit rose during a possible data gap/);
+    assert.equal(gapBars()[17].title, '17:00 · Limit rose during a possible data gap');
     assert.match(gapBars()[14].title, /Astra 6.2 1.2M tok/);
     checks++;
 
-    const lateLog = {t: new Date(2026, 10, 19, 2).toISOString(), models: {'gpt-6.2-sol': 12}};
+    const lateLog = {t: new Date(Date.UTC(2026, 10, 19, 2)).toISOString(), models: {'gpt-6.2-sol': 12}};
     chatgpt.modelUsageLog.hours = [...chatgpt.modelUsageLog.hours, lateLog];
-    assert.equal(ui.usageModelGaps(chatgpt).length, 0, 'Late Codex data covers the measured interval');
+    assert.equal(ui.usageModelGaps(chatgpt, chatgpt.modelUsageLog).length, 0, 'Late Codex data covers the measured interval');
     chatgpt.modelUsageLog.hours.pop();
     chatgpt.modelUsage = {...report, days: [...report.days, {date: '2026-11-19', models: {'gpt-6.2-sol': 12}}]};
-    assert.equal(ui.usageModelGaps(chatgpt).length, 0, 'A populated OpenAI report covers the day');
+    assert.equal(ui.usageModelGaps(chatgpt, chatgpt.modelUsageLog).length, 0, 'A populated OpenAI report covers the day');
     chatgpt.modelUsage = undefined;
     chatgpt.modelUsageLog = undefined;
-    assert.equal(ui.usageModelGaps(chatgpt).length, 1, 'Stored rises work without a report or local API');
+    assert.equal(ui.usageModelGaps(chatgpt, chatgpt.modelUsageLog).length, 1, 'Stored rises work without a report or local API');
     chatgpt.modelUsageLimitRises = [];
     [button, panel] = render();
-    assert.equal(button.querySelector('.um-stack').children[0].textContent, 'Week used: 6%');
+    assert.equal(button.querySelector('.um-stack').children[0].textContent, 'No model data');
     assert.equal(panel.children[4].children[0], 'No model data');
     checks += 4;
 
@@ -476,13 +488,34 @@ function checkCodexLogDashboard() {
     Object.assign(chatgpt, beforeGap);
     vm.runInContext("selectedUsageDate = undefined", ui);
     vm.runInContext("usageModelState.period = 'day'", ui);
-    assert.equal(ui.usageRowsFromProfiles().rows[0].period, '18 Nov');
+    assert.equal(ui.usageRowsFromProfiles().rows[0].period, '18 Nov UTC');
     assert.equal(ui.usageRowsFromProfiles().rows[0].segments[0].value, 1200000);
     report.days[0].stale = true;
     assert.equal(ui.usageRowsFromProfiles().rows[0].week[3].total, 9000000);
     delete chatgpt.modelUsage;
     assert.equal(ui.usageRowsFromProfiles().rows[0].week[3].fromLog, true);
     checks++;
+
+    const midnight = Date.parse('2026-11-18T00:00:00Z');
+    chatgpt.modelUsageLog = {checkedAt, account: 'account3', days: [{date: '2026-11-18', models: {'gpt-6.1-terra': 9999, unknown: 1}}]};
+    vm.runInContext("state.label = 'Test'; getAllProfilesForGrid = () => [{id: 'one', label: state.label, syncStatus: {chatgpt: state.chatgpt}}]", ui);
+    ui.state.chatgpt = chatgpt;
+    chatgpt.lastSynced = checkedAt;
+    chatgpt.modelUsageLimitRises = [{from: midnight + 3600000, to: midnight + 7200000, week: 2}];
+    [button] = render();
+    assert.equal(button.querySelector('.um-stack').children[0].textContent, 'Terra 6.1 >99.9%');
+    const rendered = button.querySelector('.um-stack').children;
+    assert.equal(rendered[1].getAttribute('aria-label'), 'Unknown model · <0.1%');
+    assert.ok(legend(button).includes('Codex log · output tokens only'));
+    ui.state.label = 'Kevin';
+    [button] = render();
+    assert.equal(button.querySelector('.um-stack').children[0].textContent, 'Limit rose during a possible data gap');
+    assert.ok(legend(button).includes('Codex log is linked to a different account'));
+    ui.state.label = 'Test';
+    Object.assign(chatgpt, beforeGap);
+    delete chatgpt.modelUsage;
+    delete chatgpt.modelUsageLimitRises;
+    checks += 2;
 
     chatgpt.modelUsageLog.checkedAt = Date.parse('2026-11-21T12:00:00Z');
     assert.equal(ui.usageRowsFromProfiles().rows[0].stale, 'No model data after 18 Nov');
@@ -546,7 +579,7 @@ async function main() {
         ['gpt-6.2', 'GPT 6.2', 'other'], ['gpt-6.2-astra', 'Astra 6.2', 'astra'],
         ['gpt-6.2-astra-mini', 'Astra 6.2 mini', 'astra'], ['gpt-6.2-sol', 'Sol 6.2', 'sol'],
         ['gpt-6.1-terra', 'Terra 6.1', 'terra'], ['codex-auto-review', 'Auto review', 'other'],
-        ['gpt-9-future', 'gpt-9-future', 'other'], ['x', 'x', 'other']
+        ['gpt-9-future', 'gpt-9-future', 'other'], ['x', 'x', 'other'], ['unknown', 'Unknown model', 'other']
     ]) {
         const result = context.usageModelLabel(model);
         assert.deepEqual({...result}, {label, colour});
