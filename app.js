@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.47.2";
+const APP_VERSION = "0.47.3";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -3947,12 +3947,13 @@ function chatgptUsageInPageFetch() {
                 const days = ((report && report.data) || []).map(d => {
                     const totals = Object.create(null);
                     (d.models || []).forEach(m => {
-                        if (m && m.model && Number.isFinite(m.credits) && m.credits > 0) {
-                            totals[m.model] = (totals[m.model] || 0) + m.credits;
+                        if (Number.isFinite(m?.credits) && m.credits > 0) {
+                            const model = typeof m.model === "string" && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(m.model)
+                                ? m.model : "unknown";
+                            totals[model] = (totals[model] || 0) + m.credits;
                         }
                     });
-                    const models = Object.fromEntries(Object.entries(totals).map(([name, value]) => [name, Math.round(value * 100) / 100]));
-                    return { date: d.date, models };
+                    return { date: d.date, models: totals };
                 }).filter(d => typeof d.date === "string");
                 data.modelUsage = { days, units: (report && report.units) || "", checkedAt: today };
             }).catch(() => {}); // Optional report; the limits remain usable if it is unavailable.
@@ -5916,6 +5917,9 @@ const usagePlannerAccounts = new Map([
 ]);
 const usageDateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const usageNumberFormat = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
+const usageGapNote = "Limit rose during a possible data gap";
+const usageLogSource = "Codex log · output tokens only";
+const usageReportSource = "OpenAI report only";
 const usageTokenFormat = new Intl.NumberFormat("en-GB", { notation: "compact", maximumFractionDigits: 1 });
 
 function validateUsageByModel(data) {
@@ -5934,6 +5938,7 @@ async function initUsageByModel() {
         const button = event.target.closest("button[data-um-period]");
         if (!button) { updateUsageCache(); return; }
         usageModelState.period = button.dataset.umPeriod;
+        selectedUsageDate = undefined;
         try { localStorage.setItem("ud_usage_model", JSON.stringify(usageModelState)); } catch (e) {}
         renderUsageByModel();
     });
@@ -5954,6 +5959,7 @@ async function initUsageByModel() {
 
 // "gpt-6.1-sol" → { label: "Sol 6.1", colour: "sol" }; unknown names stay visible in grey.
 function usageModelLabel(model) {
+    if (!model || /^(unknown|onbekend)$/i.test(model)) return { label: "Unknown model", colour: "other" };
     if (model === "codex-auto-review") return { label: "Auto review", colour: "other" };
     const match = /^gpt-(\d+(?:\.\d+)*)(?:-([a-z]+)(?:-([a-z0-9]+(?:-[a-z0-9]+)*))?)?$/i.exec(model || "");
     if (match) {
@@ -5965,7 +5971,7 @@ function usageModelLabel(model) {
             return { label: name + " " + version + (variant ? " " + variant.replace(/-/g, " ") : ""), colour };
         }
     }
-    return { label: model || "Other", colour: "other" };
+    return { label: model, colour: "other" };
 }
 
 const usageSurfaceColours = new Map([["Claude Code", "opus"], ["Chats", "haiku"], ["Cowork", "sonnet"]]);
@@ -5986,7 +5992,7 @@ function usageReportWeek(report, log, measuredAt) {
         const reportDay = reportDays.get(date);
         let models = entries(reportDay);
         let fromLog = false;
-        // The Codex log is exact per model and matches the hourly view; OpenAI's report can be partial or frozen.
+        // Prefer recorded Codex output for the day. The OpenAI report can be partial or frozen.
         if (logDays.has(date)) {
             const logged = entries(logDays.get(date));
             if (logged.length) {
@@ -5998,13 +6004,12 @@ function usageReportWeek(report, log, measuredAt) {
     });
 }
 
-function usageModelGaps(chatgpt) {
+function usageModelGaps(chatgpt, log) {
     const rises = chatgpt.modelUsageLimitRises;
     if (!Array.isArray(rises) || !rises.length) return [];
     const dayMs = 86400000, hourMs = 3600000;
     const populated = buckets => Array.isArray(buckets) ? buckets.filter(bucket =>
         Object.values(bucket?.models || {}).some(value => Number.isFinite(value) && value > 0)) : [];
-    const log = chatgpt.modelUsageLog;
     const hours = populated(log?.hours).map(hour => Date.parse(hour.t)).filter(Number.isFinite);
     const hourlyDays = new Set(hours.map(hour => Math.floor(hour / dayMs)));
     // A positive daily report has no finer timing. For Codex, use the hours when present.
@@ -6016,24 +6021,20 @@ function usageModelGaps(chatgpt) {
         !hours.some(hour => overlaps(rise, hour, hourMs)) && !days.some(day => overlaps(rise, day, dayMs)));
 }
 
-function usageGapLabel(gap) {
-    const parts = [];
-    if (gap.week) parts.push(`+${usageNumberFormat.format(gap.week)}% week`);
-    if (gap.fiveHour) parts.push(`+${usageNumberFormat.format(gap.fiveHour)}% 5h`);
-    return "Not in log: " + parts.join(", ");
-}
-
-function usageModelTotals(days, averageShares = false) {
+function usageModelTotals(days) {
     const sums = new Map();
-    const activeDays = days.filter(day => day.total > 0);
-    // For a week with log data, give every active day equal weight by averaging its model percentages.
-    for (const day of activeDays) {
-        for (const [model, value] of day.models) {
-            const share = averageShares ? value / day.total * 100 / activeDays.length : value;
-            sums.set(model, (sums.get(model) || 0) + share);
-        }
+    for (const day of days) {
+        for (const [model, value] of day.models) sums.set(model, (sums.get(model) || 0) + value);
     }
     return [...sums].sort((a, b) => b[1] - a[1]).map(([model, value]) => ({ ...usageModelLabel(model), value }));
+}
+
+function usageShare(value, total) {
+    if (value === total) return "100%";
+    const percent = value / total * 100;
+    if (percent < 0.1) return "<0.1%";
+    if (percent > 99.9) return ">99.9%";
+    return usageNumberFormat.format(percent) + "%";
 }
 
 function usageRowsFromProfiles() {
@@ -6044,13 +6045,13 @@ function usageRowsFromProfiles() {
         const sync = profile.syncStatus || {};
         const chatgpt = sync.chatgpt || {};
         const gpt = chatgpt.modelUsage;
-        const log = chatgpt.modelUsageLog;
-        const usedWeek = 100 - (chatgpt.pctRemainingWeekly ?? 100);
-        const usedFiveHour = 100 - (chatgpt.pctRemaining5h ?? 100);
-        const limitNote = usedWeek > 0 ? `Week used: ${usageNumberFormat.format(usedWeek)}%`
-            : usedFiveHour > 0 ? `5h used: ${usageNumberFormat.format(usedFiveHour)}%` : "";
-        const gaps = usageModelGaps(chatgpt);
-        if (limitNote || gaps.length || [gpt, log].some(s => Array.isArray(s?.days) && (s.days.length || s.checkedAt))) {
+        const planner = usagePlannerAccounts.get(profile.label);
+        const configuredLog = chatgpt.modelUsageLog;
+        const accountMismatch = planner && configuredLog?.account && configuredLog.account !== planner.account;
+        const log = accountMismatch ? undefined : configuredLog;
+        const hasLimitUse = (chatgpt.pctRemainingWeekly ?? 100) < 100 || (chatgpt.pctRemaining5h ?? 100) < 100;
+        const gaps = usageModelGaps(chatgpt, log);
+        if (accountMismatch || hasLimitUse || gaps.length || [gpt, log].some(s => Array.isArray(s?.days) && (s.days.length || s.checkedAt))) {
             const checkedAt = Math.max(gpt?.checkedAt || 0, log?.checkedAt || 0, chatgpt.lastSynced || 0);
             const week = usageReportWeek(gpt, log, checkedAt);
             for (const day of week) {
@@ -6060,17 +6061,22 @@ function usageRowsFromProfiles() {
             const last = week.findLast(day => day.total > 0 || day.gaps.length);
             const latestGap = week.findLast(day => day.gaps.length)?.gaps.at(-1);
             const hasLog = week.some(day => day.fromLog);
-            const totals = usageModelTotals(week, hasLog);
+            // Log output tokens and OpenAI credits have different denominators. Prefer logged
+            // output for the week when available. Report-only days can still be inspected individually.
+            const totals = usageModelTotals(week.filter(day => day.fromLog === hasLog));
             const daily = usageModelState.period === "day";
-            const gap = daily ? last?.gaps.at(-1) : latestGap;
+            const segments = daily ? usageModelTotals(last ? [last] : []) : totals;
+            const source = (daily ? last?.fromLog : hasLog) ? usageLogSource : usageReportSource;
             rows.push({
                 key: tileKey(profile.id, "gpt"), provider: "gpt",
-                ...(usagePlannerAccounts.get(profile.label) || { who: profile.label }),
-                segments: daily ? usageModelTotals(last ? [last] : []) : totals,
-                period: daily ? (last ? usageDateFormat.format(Date.parse(last.date)) : "last day") : "7 days",
-                week, totals, hasLog, averaged: hasLog, hours: log?.hours, hoursAt: log?.checkedAt, units: gpt?.units || "",
-                gap, gaps, latestGap, limitNote,
-                // OpenAI's report can stop updating (16-11-2026: frozen for days); say so instead of looking idle.
+                who: planner?.who || profile.label,
+                account: planner?.account || (/^account[1-9]\d*$/.test(log?.account) ? log.account : undefined),
+                accountMismatch,
+                segments, source: segments.length ? source : "",
+                period: daily ? (last ? usageDateFormat.format(Date.parse(last.date)) + " UTC" : "last day") : "7 days",
+                week, totals, hasLog, hours: log?.hours, hoursAt: log?.checkedAt, units: gpt?.units || "",
+                gap: daily ? last?.gaps.at(-1) : latestGap, gaps, latestGap, detailDate: daily ? last?.date : null,
+                // OpenAI's report can stop updating; say so instead of looking idle.
                 stale: last && checkedAt - Date.parse(last.date) - 86400000 > 24 * 3600000
                     ? "No model data after " + usageDateFormat.format(Date.parse(last.date)) : ""
             });
@@ -6138,7 +6144,7 @@ function appendUsageSegments(bar, models, peak, format, when = "") {
         segment.style.background = `var(--um-${colour})`;
         segment.style.height = value / peak * 100 + "%";
         // Hover or tap shows which model this block is (title alone does nothing on a phone).
-        segment.title = (when ? when + " · " : "") + label + " " + format(value) + " · " + Math.round(value / total * 100) + "%";
+        segment.title = (when ? when + " · " : "") + label + " " + format(value) + " · " + usageShare(value, total);
         segment.setAttribute("data-tip", segment.title);
         bar.append(segment);
         values.push(label + " " + format(value));
@@ -6155,30 +6161,24 @@ function usageLocalHour(instant, format) {
     return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 }
 
-function renderUsageHours(chart, hours, date, measuredAt, gaps, limitNote) {
+function renderUsageHours(chart, hours, date, measuredAt, gaps) {
     chart.replaceChildren();
     chart.hidden = !date;
     if (!date) return;
-    const format = usageHourFormat();
-    const buckets = usageHoursForDate(hours, date);
-    // Hours after the last measurement are unknown, not idle: mark the measured hour and fade the rest.
+    const format = usageHourFormat("UTC");
+    const buckets = usageHoursForDate(hours, date, "UTC");
+    // Match the UTC day used by both sources, regardless of the phone's time zone.
     const measured = Number.isFinite(measuredAt) && Array.isArray(hours) ? usageLocalHour(measuredAt, format) : null;
     const lastKnown = !measured || date < measured.date ? 24 : date > measured.date ? -1
         : Math.max(measured.hour, ...buckets.map((models, hour) => models.size ? hour : -1));
     const peak = Math.max(...buckets.map(models => [...models.values()].reduce((a, b) => a + b, 0)));
-    const hourGaps = new Map();
-    if (gaps.length) {
-        // Walk real UTC hours so a skipped or repeated local hour maps like the log bars.
-        const start = Date.parse(date) - 86400000;
-        const hourMs = 3600000;
-        for (let time = start; time < start + 72 * hourMs; time += hourMs) {
-            const gap = gaps.findLast(gap => gap.to >= time && gap.from < time + hourMs);
-            if (!gap) continue;
-            const local = usageLocalHour(time, format);
-            if (local.date === date) hourGaps.set(local.hour, gap);
-        }
-    }
-    if (!peak && lastKnown === 24 && !hourGaps.size) {
+    const dayStart = Date.parse(date);
+    const hourMs = 3600000;
+    const hourGaps = buckets.map((_, hour) => {
+        const time = dayStart + hour * hourMs;
+        return gaps.some(gap => gap.to >= time && gap.from < time + hourMs);
+    });
+    if (!peak && lastKnown === 24 && !hourGaps.some(Boolean)) {
         chart.textContent = "No hourly data";
         return;
     }
@@ -6187,13 +6187,13 @@ function renderUsageHours(chart, hours, date, measuredAt, gaps, limitNote) {
     buckets.forEach((models, hour) => {
         const column = document.createElement("div");
         const bar = document.createElement("div");
-        const gap = models.size ? null : hourGaps.get(hour);
+        const gap = !models.size && hourGaps[hour];
         bar.className = gap ? "um-hour-bar um-gap" : "um-hour-bar";
         if (hour === lastKnown) column.className = "um-hour-now";
         else if (hour > lastKnown) column.className = "um-hour-later";
         const when = String(hour).padStart(2, "0") + ":00";
-        const values = models.size ? appendUsageSegments(bar, models, peak, usageTokens, when) : limitNote ? "No model data" : "No usage";
-        bar.title = when + " · " + (gap ? usageGapLabel(gap) : hour > lastKnown ? "Not measured yet" : values);
+        const values = models.size ? appendUsageSegments(bar, models, peak, usageTokens, when) : "No logged output";
+        bar.title = when + " · " + (gap ? usageGapNote : hour > lastKnown ? "Not measured yet" : values);
         if (gap) bar.setAttribute("data-tip", bar.title);
         bar.setAttribute("role", "img");
         bar.setAttribute("aria-label", bar.title);
@@ -6232,17 +6232,19 @@ function renderUsageDetails(panel, item) {
         buttons.forEach((button, key) => button.setAttribute("aria-pressed", String(key === date)));
         // The share list follows the chosen day; without a day it shows the week.
         const day = item.week.find(d => d.date === date);
-        renderUsageHours(hourly, item.hours, date, item.hoursAt, item.gaps, item.limitNote);
-        const entries = day ? usageModelTotals([day], true) : item.totals;
+        renderUsageHours(hourly, day?.fromLog || !day?.total ? item.hours : null, date, item.hoursAt, item.gaps);
+        const entries = day ? usageModelTotals([day]) : item.totals;
         const gap = day ? day.gaps.at(-1) : item.latestGap;
-        title.textContent = day ? usageDateFormat.format(Date.parse(day.date)) + " share" : item.averaged ? "Average daily share" : "7-day totals";
-        const percent = value => usageNumberFormat.format(value) + "%";
+        const period = day ? usageDateFormat.format(Date.parse(day.date)) + " UTC" : "7 days";
+        const source = (day ? day.fromLog : item.hasLog) ? usageLogSource : usageReportSource;
+        title.textContent = entries.length ? period + " · " + source : period;
+        const total = entries.reduce((sum, entry) => sum + entry.value, 0);
         shares.replaceChildren();
-        if (entries.length) shares.append(usageValueList(entries, day || item.averaged ? percent : format));
+        if (total) shares.append(usageValueList(entries, value => usageShare(value, total)));
         if (gap) {
-            shares.append(Object.assign(document.createElement("div"), { className: "um-gap-note", textContent: usageGapLabel(gap),
+            shares.append(Object.assign(document.createElement("div"), { className: "um-gap-note", textContent: usageGapNote,
                 title: `${new Date(gap.from).toLocaleString()} – ${new Date(gap.to).toLocaleString()}` }));
-        } else if (!entries.length) shares.append(item.limitNote ? "No model data" : "No usage");
+        } else if (!entries.length) shares.append("No model data");
     };
     const peak = item.hasLog ? 0 : Math.max(0, ...item.week.map(day => day.total));
     item.week.forEach(day => {
@@ -6253,8 +6255,8 @@ function renderUsageDetails(panel, item) {
         bar.className = gap ? "um-day-bar um-gap" : "um-day-bar";
         const date = usageDateFormat.format(Date.parse(day.date));
         const values = appendUsageSegments(bar, day.models, item.hasLog ? day.total : peak, day.fromLog ? usageTokens : format, date);
-        const labels = [date, day.fromLog && "Codex log", values, gap && usageGapLabel(gap)];
-        if (!values && !gap) labels.push(item.limitNote ? "No model data" : "No usage");
+        const labels = [date + " UTC", values && (day.fromLog ? usageLogSource : usageReportSource), values, gap && usageGapNote];
+        if (!values && !gap) labels.push("No model data");
         bar.title = labels.filter(Boolean).join(" · ");
         bar.setAttribute("aria-label", bar.title);
         bar.setAttribute("aria-controls", hourly.id);
@@ -6270,7 +6272,8 @@ function renderUsageDetails(panel, item) {
         if (day.fromLog) column.append(document.createElement("br"), usageTokens(day.total));
         chart.append(column);
     });
-    const date = selectedUsageDate === null || buttons.has(selectedUsageDate) ? selectedUsageDate : item.week.at(-1)?.date;
+    const date = selectedUsageDate === null || buttons.has(selectedUsageDate)
+        ? selectedUsageDate : item.detailDate;
     showDate(date);
     const tip = document.createElement("div");
     tip.className = "um-tip";
@@ -6341,28 +6344,32 @@ function renderUsageByModel() {
         row.querySelector(".um-tot").textContent = item.period;
         const stack = row.querySelector(".um-stack"), legend = row.querySelector(".um-legend");
         if (!total) stack.appendChild(Object.assign(document.createElement("span"), { className: "um-note",
-            textContent: item.gap ? usageGapLabel(item.gap) : item.limitNote || "No usage" }));
+            textContent: item.gap ? usageGapNote : item.provider === "gpt" ? "No model data" : "No usage" }));
+        if (item.source) legend.appendChild(Object.assign(document.createElement("span"), { textContent: item.source }));
         item.segments.forEach(({ label, colour, value }) => {
             const percent = value / total * 100;
+            const share = item.provider === "gpt" ? usageShare(value, total) : Math.round(percent) + "%";
             const segment = document.createElement("span");
             if (colour === "astra") segment.className = "um-astra";
             segment.style.width = percent + "%";
             segment.style.background = `var(--um-${colour})`;
-            if (percent >= 16) segment.textContent = label + " " + Math.round(percent) + "%";
-            else if (percent >= 7) segment.textContent = Math.round(percent) + "%";
-            segment.title = `${label} · ${Math.round(percent)}%`;
+            if (percent >= 16) segment.textContent = label + " " + share;
+            else if (percent >= 7) segment.textContent = share;
+            segment.title = `${label} · ${share}`;
             segment.setAttribute("aria-label", segment.title);
             stack.appendChild(segment);
             if (percent < 16) {
                 const entry = document.createElement("span"), swatch = document.createElement("i");
                 swatch.style.background = `var(--um-${colour})`;
-                entry.append(swatch, label + " " + Math.round(percent) + "%");
+                entry.append(swatch, label + " " + share);
                 legend.appendChild(entry);
             }
         });
+        if (item.accountMismatch) legend.appendChild(Object.assign(document.createElement("span"), {
+            className: "um-stale", textContent: "Codex log is linked to a different account"
+        }));
         if (item.stale) legend.appendChild(Object.assign(document.createElement("span"), { className: "um-stale", textContent: item.stale }));
-        if (item.gap && total) legend.appendChild(Object.assign(document.createElement("span"), { className: "um-gap-note", textContent: usageGapLabel(item.gap) }));
-        if (item.hasLog) legend.appendChild(Object.assign(document.createElement("span"), { textContent: "Codex log" }));
+        if (item.gap && total) legend.appendChild(Object.assign(document.createElement("span"), { className: "um-gap-note", textContent: usageGapNote }));
         (item.limits || []).forEach(limit => legend.appendChild(Object.assign(document.createElement("span"), {
             textContent: limit.name + " limit " + Math.round(limit.pctUsed) + "% used"
         })));
@@ -6384,7 +6391,7 @@ function renderUsageByModel() {
     }
     foot.hidden = !measuredAt;
     if (measuredAt) {
-        tile.querySelector(".um-source").textContent = "Share of usage per person";
+        tile.querySelector(".um-source").textContent = "Share within each source";
         tile.querySelector(".um-generated").textContent = "Measured " + new Date(measuredAt).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
     }
     updateUsageCache();

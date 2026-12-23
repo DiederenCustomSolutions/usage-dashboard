@@ -411,20 +411,21 @@ function fetchZaiUsage(rawToken) {
 }
 
 async function fetchCodexModelUsage(checkedAt) {
+    let account;
     try {
         const { ud_codexlog: config } = await chrome.storage.local.get("ud_codexlog");
         if (!config || typeof config.token !== "string" || !config.token.trim() ||
-            typeof config.account !== "string" || !config.account.trim()) return;
-        const weekStart = new Date(checkedAt - 6 * 86400000).toISOString().slice(0, 10);
-        const van = new Date(checkedAt - 7 * 86400000).toISOString().slice(0, 10);
+            typeof config.account !== "string" || !config.account.trim()) return {};
+        account = config.account.trim();
+        const van = new Date(checkedAt - 6 * 86400000).toISOString().slice(0, 10);
         const tot = new Date(checkedAt).toISOString().slice(0, 10);
         const response = await fetch(`http://127.0.0.1:8787/v1/verbruik?van=${van}&tot=${tot}&groep=dag,uur,account,model&bron=codex`, {
             headers: { Authorization: "Bearer " + config.token },
             credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000)
         });
-        if (!response.ok) return;
+        if (!response.ok) return { account };
         const { rijen } = await response.json();
-        if (!Array.isArray(rijen)) return;
+        if (!Array.isArray(rijen)) return { account };
         const byDate = new Map();
         const byHour = new Map();
         const addOutput = (buckets, key, model, output) => {
@@ -433,20 +434,23 @@ async function fetchCodexModelUsage(checkedAt) {
             models[model] = (models[model] || 0) + output;
         };
         for (const row of rijen) {
-            if (!row || row.account !== config.account || !/^\d{4}-\d{2}-\d{2}$/.test(row.dag) ||
-                row.dag < van || row.dag > tot || typeof row.model !== "string" || !row.model ||
-                !Number.isFinite(row.output) || row.output <= 0) continue;
-            if (row.dag >= weekStart) addOutput(byDate, row.dag, row.model, row.output);
-            if (typeof row.uur === "string" && row.uur.slice(0, 10) === row.dag &&
-                /^T(?:[01]\d|2[0-3]):00:00Z$/.test(row.uur.slice(10))) {
-                addOutput(byHour, row.uur, row.model, row.output);
-            }
+            if (!row || row.account !== account || !/^\d{4}-\d{2}-\d{2}$/.test(row.dag) ||
+                row.dag < van || row.dag > tot || !Number.isFinite(row.output) || row.output <= 0) continue;
+            const model = typeof row.model === "string" && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(row.model)
+                ? row.model : "unknown";
+            const validHour = typeof row.uur === "string" && row.uur.slice(0, 10) === row.dag &&
+                /^T(?:[01]\d|2[0-3]):00:00Z$/.test(row.uur.slice(10));
+            if (validHour && Date.parse(row.uur) > checkedAt) continue;
+            addOutput(byDate, row.dag, model, row.output);
+            if (validHour) addOutput(byHour, row.uur, model, row.output);
         }
         const days = [...byDate.keys()].sort().map(date => ({ date, models: byDate.get(date) }));
         const hours = [...byHour.keys()].sort().map(t => ({ t, models: byHour.get(t) }));
-        return { days, hours, units: "tokens", source: "codex-log", checkedAt };
+        return { account, log: { days, hours, units: "tokens", source: "codex-log", checkedAt,
+            ...(/^account[1-9]\d*$/.test(account) ? { account } : {}) } };
     } catch {
         // The optional local service can be unavailable. Keep the ChatGPT measurement.
+        return { account };
     }
 }
 
@@ -482,16 +486,13 @@ async function handleTabSync(provider, data) {
     // Registreer succesvolle sync zodat de scrape-fout-timer weet dat er data ontvangen is.
     const receivedAt = Date.now();
     chrome.storage.local.set({ [`lt_sync_done_${provider}`]: receivedAt });
-    if (provider === "chatgpt" && !data.noSubscription) {
-        const log = await fetchCodexModelUsage(data.modelUsage?.checkedAt || receivedAt);
-        if (log) data = { ...data, modelUsageLog: log };
-    }
-    const run = _tabSyncChain.then(() => saveTabSync(provider, data, receivedAt));
+    const codexModel = provider === "chatgpt" && !data.noSubscription ? await fetchCodexModelUsage(receivedAt) : null;
+    const run = _tabSyncChain.then(() => saveTabSync(provider, data, receivedAt, codexModel));
     _tabSyncChain = run.catch(() => {});
     return run;
 }
 
-function saveTabSync(provider, data, receivedAt) {
+function saveTabSync(provider, data, receivedAt, codexModel) {
     return new Promise((resolve, reject) => {
         chrome.storage.local.get(["lt_users", "lt_current_user"], (res) => {
             const currentUser = res.lt_current_user;
@@ -534,7 +535,14 @@ function saveTabSync(provider, data, receivedAt) {
                 lastSynced: receivedAt,
                 ...data
             };
+            const accountChanged = provider === "chatgpt" && data.account && prevStatus.account && data.account !== prevStatus.account;
             if (provider === "chatgpt") {
+                const configuredAccount = codexModel?.account;
+                const sameLogAccount = configuredAccount && user.codexModelAccount === configuredAccount;
+                const log = codexModel?.log || (sameLogAccount && !accountChanged ? prevStatus.modelUsageLog : null);
+                if (log) user.syncStatus.chatgpt.modelUsageLog = log;
+                if (configuredAccount) user.codexModelAccount = configuredAccount;
+                else delete user.codexModelAccount;
                 user.syncStatus.chatgpt.modelUsageLimitRises = chatgptLimitRises(prevStatus, data, receivedAt);
             }
             // De geïnjecteerde API-meting kent het accountlabel niet (die komt uit de DOM).
@@ -551,8 +559,10 @@ function saveTabSync(provider, data, receivedAt) {
                 user.syncStatus[provider].plan = prevStatus.plan;
             }
             // Same for the usage split (v0.30.0): a fallback scrape or a failed report keeps the last one.
-            for (const field of ["modelUsage", "modelUsageLog", "usageBreakdown", "scopedWeekly"]) {
-                if (!user.syncStatus[provider][field] && prevStatus[field]) user.syncStatus[provider][field] = prevStatus[field];
+            for (const field of ["modelUsage", "usageBreakdown", "scopedWeekly"]) {
+                if (!accountChanged && !user.syncStatus[provider][field] && prevStatus[field]) {
+                    user.syncStatus[provider][field] = prevStatus[field];
+                }
             }
 
             // If we scraped actual counts (e.g. messages left or spent percentage), override calculations
@@ -1161,12 +1171,13 @@ function chatgptUsageInPageFetch() {
                 const days = ((report && report.data) || []).map(d => {
                     const totals = Object.create(null);
                     (d.models || []).forEach(m => {
-                        if (m && m.model && Number.isFinite(m.credits) && m.credits > 0) {
-                            totals[m.model] = (totals[m.model] || 0) + m.credits;
+                        if (Number.isFinite(m?.credits) && m.credits > 0) {
+                            const model = typeof m.model === "string" && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(m.model)
+                                ? m.model : "unknown";
+                            totals[model] = (totals[model] || 0) + m.credits;
                         }
                     });
-                    const models = Object.fromEntries(Object.entries(totals).map(([name, value]) => [name, Math.round(value * 100) / 100]));
-                    return { date: d.date, models };
+                    return { date: d.date, models: totals };
                 }).filter(d => typeof d.date === "string");
                 data.modelUsage = { days, units: (report && report.units) || "", checkedAt: today };
             }).catch(() => {}); // Optional report; the limits remain usable if it is unavailable.

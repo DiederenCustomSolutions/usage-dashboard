@@ -4,6 +4,10 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.47.3] — 2026-12-23
+- Usage by model vermeldt per ChatGPT-rij de bron en bij Codex dat het aandeel alleen over gelogde outputtokens gaat. Het 7-daagse aandeel telt outputtokens op en houdt OpenAI-rapportwaarden apart.
+- Ontbrekende modelnamen blijven zichtbaar als onbekend. Limietstijgingen bij mogelijke datagaten tellen niet mee in de modelverdeling. Dag- en uurweergaven gebruiken dezelfde UTC-dag.
+
 ## [0.47.2] — 2026-12-17
 - Verversen ruim twee keer zo snel (Rob: 8,5 s → 4 s). Alle diensten worden tegelijk gemeten, een verzoek wordt nog maar één keer uitgevoerd en de resultaten gaan in één upload naar de cloud.
 - De meet-Chromes bewaren lokaal nog maar 2.000 logregels, net als de cloud. Rob had er 10.500 (1,6 MB), die bij elke dienst helemaal gelezen en geschreven werden.

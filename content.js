@@ -681,12 +681,13 @@ function chatgptUsageInPageFetch() {
                 const days = ((report && report.data) || []).map(d => {
                     const totals = Object.create(null);
                     (d.models || []).forEach(m => {
-                        if (m && m.model && Number.isFinite(m.credits) && m.credits > 0) {
-                            totals[m.model] = (totals[m.model] || 0) + m.credits;
+                        if (Number.isFinite(m?.credits) && m.credits > 0) {
+                            const model = typeof m.model === "string" && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(m.model)
+                                ? m.model : "unknown";
+                            totals[model] = (totals[model] || 0) + m.credits;
                         }
                     });
-                    const models = Object.fromEntries(Object.entries(totals).map(([name, value]) => [name, Math.round(value * 100) / 100]));
-                    return { date: d.date, models };
+                    return { date: d.date, models: totals };
                 }).filter(d => typeof d.date === "string");
                 data.modelUsage = { days, units: (report && report.units) || "", checkedAt: today };
             }).catch(() => {}); // Optional report; the limits remain usable if it is unavailable.
