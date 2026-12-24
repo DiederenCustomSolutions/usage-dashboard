@@ -4,6 +4,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.47.4] — 2026-12-24
+- Het dashboard belast de grafische kaart niet meer als het alleen openstaat: de drie wazige achtergrondvlekken en de groene stip staan nu stil. Ze bewogen altijd, ook zonder dat iemand keek.
+
 ## [0.47.3] — 2026-12-23
 - Usage by model vermeldt per ChatGPT-rij de bron en bij Codex dat het aandeel alleen over gelogde outputtokens gaat. Het 7-daagse aandeel telt outputtokens op en houdt OpenAI-rapportwaarden apart.
 - Ontbrekende modelnamen blijven zichtbaar als onbekend. Limietstijgingen bij mogelijke datagaten tellen niet mee in de modelverdeling. Dag- en uurweergaven gebruiken dezelfde UTC-dag.

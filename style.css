@@ -181,7 +181,6 @@ h1, h2, h3, h4, .pct {
     border-radius: 50%;
     filter: blur(140px);
     opacity: 0.25;
-    animation: float 25s infinite alternate ease-in-out;
 }
 
 .blob-purple {
@@ -198,7 +197,6 @@ h1, h2, h3, h4, .pct {
     height: 500px;
     bottom: -100px;
     right: -100px;
-    animation-delay: -5s;
 }
 
 .blob-bronze {
@@ -208,19 +206,6 @@ h1, h2, h3, h4, .pct {
     top: 40%;
     left: 50%;
     transform: translate(-50%, -50%);
-    animation-delay: -10s;
-}
-
-@keyframes float {
-    0% {
-        transform: translate(0, 0) scale(1) rotate(0deg);
-    }
-    50% {
-        transform: translate(60px, -40px) scale(1.1) rotate(180deg);
-    }
-    100% {
-        transform: translate(-40px, 80px) scale(0.9) rotate(360deg);
-    }
 }
 
 /* ==========================================================================
@@ -488,23 +473,7 @@ body.auth-view .app-container {
     background-color: var(--accent-green);
     border-radius: 50%;
     display: inline-block;
-    animation: pulse-ring 2s infinite ease-in-out;
     box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
-}
-
-@keyframes pulse-ring {
-    0% {
-        transform: scale(0.95);
-        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
-    }
-    70% {
-        transform: scale(1);
-        box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
-    }
-    100% {
-        transform: scale(0.95);
-        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-    }
 }
 
 /* Header Action Toolbar */
