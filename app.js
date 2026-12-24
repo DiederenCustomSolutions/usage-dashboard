@@ -373,6 +373,7 @@ document.addEventListener("DOMContentLoaded", () => {
     initGettingStartedBanner();
     renderEnvironmentIndicator();
     initOnboardingWizard();
+    initPhoneInstall();
     // Newest version on GitHub first, then which PCs are behind it.
     setTimeout(() => checkDeploySyncStatus().then(refreshVersionPeers), 1200);
     renderVersionBadge();
@@ -7424,8 +7425,7 @@ function renderMobileSyncSettings() {
 
             // Configureerbare host (default = publieke GitHub Pages). Strip trailing slashes.
             const hostUrl = (res.lt_pwa_host || DEFAULT_PWA_HOST).replace(/\/+$/, "");
-            const providerParam = (config.provider && config.provider !== "npoint") ? `&provider=${config.provider}` : "";
-            const fullPwaUrl = `${hostUrl}/index.html?key=${config.pairingKey}&bin=${config.binId}${providerParam}`;
+            const fullPwaUrl = buildPhonePairingUrl(config, hostUrl);
             pwaLink.href = fullPwaUrl;
             const hostLabel = hostUrl.replace(/^https?:\/\//, "");
             pwaLink.innerHTML = `${hostLabel} <i class="fa-solid fa-up-right-from-square"></i>`;
@@ -7473,6 +7473,106 @@ function renderMobileSyncSettings() {
             activeInfo.style.display = "none";
             pairingKeyInput.value = "";
         }
+    });
+}
+
+// Installation help from Raimond's PR #3. Pairing keys stay in the local QR encoder.
+function buildPhonePairingUrl(config, pwaHost) {
+    const host = (pwaHost || DEFAULT_PWA_HOST).replace(/\/+$/, "");
+    const params = new URLSearchParams({ key: config.pairingKey, bin: config.binId });
+    if (config.provider && config.provider !== "npoint") params.set("provider", config.provider);
+    return `${host}/index.html?${params}`;
+}
+
+function initPhoneInstall() {
+    document.body.classList.toggle("is-pwa", !DB.isExtension);
+    if (!DB.isExtension) return initPwaInstallBanner();
+
+    const modal = document.getElementById("phone-install-modal");
+    const qr = document.getElementById("phone-install-qr");
+    let link;
+    function openPhoneInstall() {
+        DB.get(["lt_sync_config", "lt_pwa_host"], (res) => {
+            const config = res.lt_sync_config;
+            const paired = !!(config?.enabled && config.pairingKey && config.binId);
+            document.getElementById("phone-install-paired").style.display = paired ? "grid" : "none";
+            document.getElementById("phone-install-unpaired").style.display = paired ? "none" : "block";
+            link = paired ? buildPhonePairingUrl(config, res.lt_pwa_host) : "";
+            qr.innerHTML = link ? pairingQrSvg(link) : "";
+            if (link && !qr.innerHTML) qr.textContent = "QR unavailable. Copy your link instead.";
+            modal.showModal();
+        });
+    }
+    for (const id of ["btn-phone-install", "btn-phone-install-sidebar", "btn-phone-install-settings"]) {
+        document.getElementById(id).addEventListener("click", openPhoneInstall);
+    }
+    document.getElementById("btn-close-phone-install").addEventListener("click", () => modal.close());
+    modal.addEventListener("close", () => {
+        link = "";
+        qr.replaceChildren();
+    });
+    document.getElementById("btn-phone-install-goto-sync").addEventListener("click", () => {
+        modal.close();
+        document.querySelector('.nav-tab[data-tab="tab-settings"]').click();
+        document.getElementById("settings-mobile-sync-panel").scrollIntoView({ block: "start" });
+    });
+    document.getElementById("btn-phone-install-copy").addEventListener("click", async () => {
+        if (!link) return;
+        try {
+            await navigator.clipboard.writeText(link);
+            showToast("Phone link copied. Only share it with yourself.");
+        } catch {
+            showToast("Could not copy the link. Scan the QR code instead.");
+        }
+    });
+}
+
+function initPwaInstallBanner() {
+    const banner = document.getElementById("pwa-install-banner");
+    if (!banner) return;
+    const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+    if (standalone) return;
+
+    const DISMISS_KEY = "lt_pwa_install_dismissed_until";
+    let dismissedUntil = 0;
+    try { dismissedUntil = Number(localStorage.getItem(DISMISS_KEY)) || 0; } catch (e) { /* storage blocked */ }
+    if (Date.now() < dismissedUntil) return;
+
+    const ua = navigator.userAgent || "";
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const text = document.getElementById("pwa-install-instructions");
+    const installBtn = document.getElementById("btn-pwa-install");
+    const hide = () => { banner.style.display = "none"; };
+
+    document.getElementById("btn-pwa-install-dismiss").addEventListener("click", () => {
+        dismissedUntil = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        try { localStorage.setItem(DISMISS_KEY, String(dismissedUntil)); } catch (e) { /* storage blocked */ }
+        hide();
+    });
+    window.addEventListener("appinstalled", hide);
+
+    if (isIOS) {
+        text.innerHTML = `Tap <strong>Share</strong> <i class="fa-solid fa-arrow-up-from-bracket"></i>, then <strong>Add to Home Screen</strong>.`;
+        banner.style.display = "flex";
+    } else if (isAndroid) {
+        text.innerHTML = `Tap <strong>⋮</strong> in Chrome, then <strong>Install app</strong> or <strong>Add to Home screen</strong>.`;
+        banner.style.display = "flex";
+    }
+
+    if (!isAndroid) return;
+    window.addEventListener("beforeinstallprompt", (e) => {
+        if (Date.now() < dismissedUntil) return;
+        e.preventDefault();
+        const deferred = e;
+        text.textContent = "Install it as an app — it opens without the browser bar.";
+        installBtn.style.display = "inline-flex";
+        installBtn.onclick = () => {
+            installBtn.style.display = "none";
+            deferred.prompt();
+            deferred.userChoice.then(hide, hide);
+        };
+        banner.style.display = "flex";
     });
 }
 
@@ -7693,9 +7793,7 @@ function applyMobileSyncUI() {
                 if (qrEl) qrEl.innerHTML = "";
                 return;
             }
-            const params = new URLSearchParams({ key: cfg.pairingKey, bin: cfg.binId });
-            if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}`);
+            qrEl.innerHTML = pairingQrSvg(buildPhonePairingUrl(cfg));
         });
     }
     const devicesBox = document.getElementById("sync-devices-box");
