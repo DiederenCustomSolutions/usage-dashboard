@@ -12,6 +12,8 @@
 #      -> GitHub Pages publishes the website/phone version, the Action creates the GitHub Release.
 #   3. agents-pc: runs ~/bin/usage-chrome-autoupdate.sh over ssh (git pull in ~/usage-dashboard-proef
 #      + restart of the four measuring Chromes) and shows its result.
+#      Then agent-api/usage-api-update.sh: updates the usage-api service (own clone,
+#      ~/usage-api-centraal), checks that it answers and goes back to the old version if not.
 #   PCs with the extension: the version label in the dashboard turns orange -> one click updates.
 
 param(
@@ -70,6 +72,12 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "  agents-pc is niet bijgewerkt (zie hierboven). Later opnieuw: ssh $AgentsHost ~/bin/usage-chrome-autoupdate.sh" -ForegroundColor Yellow
     exit 1
 }
-Write-Host "  [OK] agents-pc bijgewerkt" -ForegroundColor Green
+Write-Host "  [OK] meet-Chromes bijgewerkt" -ForegroundColor Green
+ssh $AgentsHost 'bash ~/usage-dashboard-proef/agent-api/usage-api-update.sh'
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  usage-api is niet bijgewerkt (zie hierboven). Later opnieuw: ssh $AgentsHost 'bash ~/usage-dashboard-proef/agent-api/usage-api-update.sh'" -ForegroundColor Yellow
+    exit 1
+}
+Write-Host "  [OK] usage-api bijgewerkt" -ForegroundColor Green
 Write-Host ""
 Write-Host "Klaar. Op een pc met de extensie: open het dashboard en klik op het oranje versielabel." -ForegroundColor Green

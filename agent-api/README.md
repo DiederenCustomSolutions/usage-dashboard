@@ -149,8 +149,28 @@ bash ~/usage-dashboard-proef/agent-api/install.sh
 
 Het script maakt de config en het token aan, haalt de sleutel uit de meet-Chrome en zet de user-service `usage-api` en het herstel aan.
 
-Testen:
+## Bijwerken
+
+De dienst draait op de agents-pc uit een eigen kloon, `~/usage-api-centraal` (drop-in `usage-api.service.d/centraal.conf`), niet uit `~/usage-dashboard-proef`. `release.ps1` werkt beide bij. Los uitvoeren:
+
+```bash
+bash ~/usage-dashboard-proef/agent-api/usage-api-update.sh
+```
+
+Het script maakt een databasekopie, herstart de dienst en controleert het antwoord. Antwoordt de nieuwe versie niet goed, dan komen de vorige code en zo nodig de vorige database terug. Wijzig niets met de hand in `~/usage-api-centraal`: dan weigert het script.
+
+## Codex-verbruik per account
+
+De tegel "Usage by model" krijgt Codex-cijfers langs deze weg: sessielogs op de pc (`~/.codex*/sessions`) → `verbruik-bewaar.py` → lokale `verbruik.db` → `verbruik-inname.py` → `POST /v1/inname` → de extensie in de meet-Chrome. Die twee scripts staan op de pc, niet in deze repo.
+
+- **Het ingelogde account telt, niet de mapnaam** `.codex-accountN`. `~/.claude/verbruik/codex-accounts.json` koppelt een hash van het ingelogde account aan `accountN`. Een onbekend account valt terug op de mapnaam, dus voeg een nieuw account daar toe. Zet dat bestand nooit in deze repo.
+- **Ophalen** gebeurt na elke Claude-beurt en na elke delegatieklus. Verbruik uit alleen Codex volgt bij de eerstvolgende Claude-beurt.
+- **Kloppen de cijfers niet**, vergelijk dan in deze volgorde: sessielogs, lokale database, `/v1/verbruik?groep=dag,account,model&bron=codex`, tegel.
+- Al verstuurde regels veranderen niet door opnieuw versturen; een verkeerd account moet ook in de centrale database hersteld worden (eerst een back-up).
+
+## Tests
 
 ```bash
 node --test agent-api/test/agent-api.test.mjs
+bash agent-api/test/test-usage-api-update.sh   # alleen Linux
 ```

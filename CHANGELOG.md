@@ -4,6 +4,10 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## Nog niet uitgebracht
+- `release.ps1` werkt nu ook de usage-api op de agents-pc bij, controleert het antwoord en zet bij een fout de vorige versie terug. De dienst draaide ongemerkt nog v0.37.0.
+- `agent-api/README.md` beschrijft het bijwerken en de Codex-accountkoppeling.
+
 ## [0.47.4] — 2026-12-24
 - Het dashboard belast de grafische kaart niet meer als het alleen openstaat: de drie wazige achtergrondvlekken en de groene stip staan nu stil. Ze bewogen altijd, ook zonder dat iemand keek.
 
