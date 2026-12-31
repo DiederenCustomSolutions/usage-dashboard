@@ -10,7 +10,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { randomBytes, webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createInlogApp, bewaarInConfig, laadInlogApp } from "../inlog-app.mjs";
+import { createInlogApp, bewaarInConfig, laadInlogApp, metersUit } from "../inlog-app.mjs";
 import { nieuwId, ontsleutel, versleutel } from "../inlog-geheim.mjs";
 import { createLoginService } from "../inlog.mjs";
 import { accountHash, createMeters } from "../meters.mjs";
@@ -117,7 +117,7 @@ async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {},
     const m = createMeters(meters, { inname: async () => ({}), meterstand: async () => ({ rijen: stand }) });
     const app = createInlogApp({ meters: m, sleutel, eenheid, accounts, clock: () => Date.now() + db.later,
         instelling: { profielen, programmas: { codex: programma, antigravity: programma }, ...instelling },
-        gebruikt: path.join(dir, "gebruikt.json"), leesMeters: () => config().meters, bewaarMeter: (...a) => { if (db.schijfVol) throw new Error("ENOSPC"); return bewaarInConfig(configPath, ...a); } });
+        gebruikt: path.join(dir, "gebruikt.json"), leesMeters: metersUit(configPath), bewaarMeter: (...a) => { if (db.schijfVol) throw new Error("ENOSPC"); return bewaarInConfig(configPath, ...a); } });
     const dienst = createLoginService({}, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "b", pairingKey: KOPPEL }, { app, profielen: () => ({ profielen: [] }) });
     const stroom = dienst.startStream();
     t.after(async () => {
@@ -467,9 +467,10 @@ async function wijzigTijdens(t, { bestaand, moment, ingreep }) {
     const sleutel = randomBytes(32).toString("base64url"), id = nieuwId();
     let meta = { schema: 2, inlogVraag: { [id]: await versleutel(sleutel, id, "app", Date.now() + 1000, { type: "start", ...(bestaand ? { account: anna.account } : ANNA) }) } };
     const app = createInlogApp({ meters: m, sleutel, eenheid: "inlog-proef-wijzig", gebruikt: path.join(dir, "gebruikt.json"),
-        instelling: { profielen, programmas: { codex: programma } }, leesMeters: () => lees().meters ?? [], bewaarMeter: (...a) => bewaarInConfig(configPath, ...a),
+        instelling: { profielen, programmas: { codex: programma } }, leesMeters: metersUit(configPath), bewaarMeter: (...a) => bewaarInConfig(configPath, ...a),
         systeem: { stopEenheden: async () => {}, opSchijf() {}, meetEen: async () => ({ hash }),
             draai: async meter => { fs.writeFileSync(path.join(meter.profielmap, "login"), "nieuw"); grijpIn("login"); return { code: 0, stdout: "", stderr: "" }; } } });
+    grijpIn("begin");
     app.koppel({ readMeta: async () => ({ meta: structuredClone(meta) }), update: async fn => { const x = structuredClone(meta); fn(x); meta = x; return true; } });
     await app.verwerk();
     const antwoord = async () => meta.inlogAntwoord?.[id] && ontsleutel(sleutel, id, "server", meta.inlogAntwoord[id]);
@@ -481,12 +482,11 @@ for (const [wat, bestaand, fout, ingreep] of [
     ["the meter gets another folder", true, "gewijzigd", ({ zet, anna, configPath }) => zet([{ ...anna, profielmap: path.join(path.dirname(configPath), "elders") }])],
     ["a meter with the new name is added", false, "bestaat", ({ zet, anna }) => zet([{ ...anna, account_hash: null, aan: false }])],
     ["a meter with the new name is added that is not valid", false, "bestaat", ({ zet, anna }) => zet([{ account: anna.account }])],
-    ["config.json is broken", true, "opslag", ({ configPath }) => fs.writeFileSync(configPath, '{ "meters": [')],
-    ...["[]", "null", '{ "meters": {} }'].flatMap(inhoud => [true, false].map(oud => [`config.json is ${inhoud}, ${oud ? "existing" : "new"} account`, oud, "opslag", ({ configPath }) => fs.writeFileSync(configPath, inhoud)])),
+    ["config.json is broken", true, "config", ({ configPath }) => fs.writeFileSync(configPath, '{ "meters": [')],
     ["the account is in it twice", true, "gewijzigd", ({ zet, anna }) => zet([{ account: anna.account }, anna])],
-    ["config.json is gone", true, "opslag", ({ configPath }) => fs.rmSync(configPath)],
-    ["config.json is broken, new account", false, "opslag", ({ configPath }) => fs.writeFileSync(configPath, '{ "meters": [')],
-    ["config.json is gone, new account", false, "opslag", ({ configPath }) => fs.rmSync(configPath)]
+    ["config.json is gone", true, "config", ({ configPath }) => fs.rmSync(configPath)],
+    ["config.json is broken, new account", false, "config", ({ configPath }) => fs.writeFileSync(configPath, '{ "meters": [')],
+    ["config.json is gone, new account", false, "config", ({ configPath }) => fs.rmSync(configPath)]
 ]) for (const moment of ["login", "wissel"]) test(`changed during the login (${moment}): ${wat}: nothing is written, only the own new folder goes`, { timeout: 20000 }, async t => {
     const f = await wijzigTijdens(t, { bestaand, moment, ingreep });
     assert.deepEqual([f.einde.stap, f.einde.fout], ["fout", fout]);
@@ -508,7 +508,7 @@ const L1 = "login-1111111111111111", L2 = "login-2222222222222222";
 for (const [wat, oude, ander, blijft, extra] of [
     ["our own folder, not used any more: gone", L1, "elders", false],
     ["another login in it", L1, `${L1}/binnen`, true],
-    ["another login deep in it, that is off and not valid", L1, `${L1}/a/b`, true, { aan: false, programma: 1 }],
+    ["another login deep in it, that is off and not valid", L1, `${L1}/a/b`, true, { aan: false, programma: "x" }],
     ["another login that is the same folder through a link", L1, "koppeling", true],
     ["another login in it through a link", L1, "koppeling/binnen", true],
     ["another login around it", L1, ".", true],
@@ -529,7 +529,7 @@ for (const [wat, oude, ander, blijft, extra] of [
     fs.writeFileSync(configPath, JSON.stringify({ meters: [{ ...basis, account: "codex-anna", profielmap: in_(L2), oude_map: in_(oude) }, { ...basis, account: "codex-ben", profielmap: in_(ander), ...extra }] }));
     const lees = () => JSON.parse(fs.readFileSync(configPath, "utf8")).meters;
     const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: randomBytes(32).toString("base64url"), eenheid: "inlog-proef-oud", gebruikt: path.join(dir, "gebruikt.json"),
-        leesMeters: lees, bewaarMeter: (...a) => bewaarInConfig(configPath, ...a), instelling: { profielen }, systeem: { stopEenheden: async () => {} } });
+        leesMeters: metersUit(configPath), bewaarMeter: (...a) => bewaarInConfig(configPath, ...a), instelling: { profielen }, systeem: { stopEenheden: async () => {} } });
     await app.begin();
     assert.deepEqual([fs.existsSync(path.join(in_(oude), "login")), fs.existsSync(path.join(in_(ander), "login")), fs.existsSync(in_(L2))], [blijft, true, true]);
     assert.equal(regels.filter(r => r.includes("oude inlogmap")).length, blijft ? 1 : 0, "said once when it stays");
@@ -559,4 +559,22 @@ test("config: changed between reading and writing: that change stays", t => {
     assert.throws(() => bewaarInConfig(configPath, { account: "codex-anna", profielmap: "/x" }, () => fs.writeFileSync(configPath, '{ "meters": [], "poort": 2 }')), { code: "gewijzigd" });
     assert.equal(fs.readFileSync(configPath, "utf8"), '{ "meters": [], "poort": 2 }');
     assert.deepEqual(fs.readdirSync(dir), ["config.json"]);
+});
+
+// Everything the login reads or writes back must have the right form, or the file stays exactly as it is.
+const VORMEN = {
+    "the whole": ["[]", "null", "7", '"tekst"', "true"],
+    "meters": ['"tekst"', "7", "true", "null", "{}", '["tekst"]', "[null]", "[7]", "[[]]"].map(m => `{ "poort": 2,  "meters": ${m} }`),
+    "accounts": ['"tekst"', "7", "null", "{}", '["tekst"]', "[null]", '[{ "id": 7 }]', '[{ "naam": {} }]', '[{ "profiel": [] }]'].map(a => anna => `{ "accounts": ${a},  "meters": ${anna} }`),
+    ...Object.fromEntries(Object.entries({ account: [7, null, {}], soort: [7, null, []], programma: [7, null, {}], profielmap: [7, null, ["x"]], account_hash: [7, {}], naam: [7, []], ingelogd_op: [7, {}], oude_map: [7, {}],
+        bestandslogin: ["true", 1, null], aan: ["true", 1, null], tijdslimiet_s: ["30", null] }).flatMap(([veld, waarden]) => [
+        [`${veld} of the meter itself`, waarden.map(w => anna => `{ "meters":  ${anna.replace(/}]$/, `, ${JSON.stringify(veld)}: ${JSON.stringify(w)} }]`)} }`)],
+        [`${veld} of another meter`, waarden.map(w => anna => `{ "meters":  ${anna.replace(/]$/, `${anna === "[]" ? "" : ", "}${JSON.stringify({ account: "codex-ben", [veld]: w })}]`)} }`)]]))
+};
+for (const [wat, vormen] of Object.entries(VORMEN)) for (const bestaand of [true, false]) if (bestaand || !wat.endsWith("itself")) test(`config with a wrong form: ${wat}, ${bestaand ? "existing" : "new"} account: the file stays the same`, { timeout: 60000 }, async t => {
+    for (const vorm of vormen) for (const moment of ["begin", "login", "wissel"]) {
+        const f = await wijzigTijdens(t, { bestaand, moment, ingreep: ({ configPath, anna }) => fs.writeFileSync(configPath, typeof vorm === "string" ? vorm : vorm(bestaand ? JSON.stringify([anna]) : "[]")) });
+        assert.equal(f.nu, f.na, `${moment}: ${f.na}`);
+        assert.deepEqual([f.einde.stap, f.einde.fout, f.mappen, f.oud], ["fout", "config", [bestaand ? "login-1111111111111111" : "eigen-map"], "oud"], `${moment}: ${f.na}`);
+    }
 });

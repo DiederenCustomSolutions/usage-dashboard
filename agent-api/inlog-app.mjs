@@ -123,6 +123,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
     }
 
     function kiesMeter(vraag) {
+        const nu = leesMeters(true);        // nothing starts on a config that could not be written afterwards
         if (vraag.account !== undefined) {
             const meter = lijst().find(m => m.account === vraag.account);
             return meter && Object.hasOwn(DIENSTEN, meter.soort) ? { ...meter } : mislukt("onbekend");
@@ -130,7 +131,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         if (!Object.hasOwn(DIENSTEN, vraag.soort ?? "")) mislukt("dienst");
         if (typeof vraag.naam !== "string" || !NAAM_RE.test(vraag.naam)) mislukt("naam");
         const account = `${vraag.soort}-${vraag.naam}`;
-        if ([...leesMeters(), ...accounts.map(a => ({ account: a.id }))].some(m => m?.account === account)) mislukt("bestaat");
+        if ([...nu, ...accounts.map(a => ({ account: a.id }))].some(m => m?.account === account)) mislukt("bestaat");
         return { account, naam: vraag.naam, soort: vraag.soort, programma: instelling.programmas?.[vraag.soort] ?? mislukt("dienst"), aan: true };
     }
 
@@ -214,7 +215,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
     // Unknown: it stays, said in the log (true), and it is tried again at the next start.
     function ruimMap(map) {
         try {
-            if (bestaat(map) && isOnze(map) && !leesMeters().some(m => raakt(m, map))) fs.rmSync(map, { recursive: true, force: true });
+            if (bestaat(map) && isOnze(map) && !leesMeters(true).some(m => raakt(m, map))) fs.rmSync(map, { recursive: true, force: true });
             return false;
         } catch { meldMap(); return true; }
     }
@@ -369,17 +370,35 @@ function vervangBestand(doel, inhoud, oud) {
     fs.renameSync(`${doel}.deel`, doel);
 }
 
+// The one check of the form of config.json, before every login, every write and every removal of a folder: all that is read
+// or written back here. What is missing is fine (such a meter is skipped), another type is not. null: also nothing filled in.
+const isObject = x => !!x && typeof x === "object" && !Array.isArray(x);
+const VORM = {
+    accounts: { id: ["string"], naam: ["string", null], profiel: ["string", null] },
+    meters: { account: ["string"], soort: ["string"], programma: ["string"], profielmap: ["string"], account_hash: ["string", null], naam: ["string", null],
+        ingelogd_op: ["string", null], oude_map: ["string", null], bestandslogin: ["boolean"], aan: ["boolean"], tijdslimiet_s: ["number"] }
+};
+function leesConfig(configPath) {
+    let tekst, config;
+    try { tekst = fs.readFileSync(configPath, "utf8"); config = JSON.parse(tekst); } catch { mislukt("config"); }
+    const goed = isObject(config) && Object.entries(VORM).every(([lijst, velden]) => config[lijst] === undefined || (Array.isArray(config[lijst])
+        && config[lijst].every(deel => isObject(deel) && Object.entries(velden).every(([veld, soorten]) =>
+            deel[veld] === undefined || soorten.includes(deel[veld] === null ? null : typeof deel[veld])))));
+    return goed ? { tekst, config } : mislukt("config");
+}
+// streng: refuses a config with a wrong form. Without it, for showing and measuring only, meters that are not right are skipped.
+export const metersUit = configPath => streng => (streng ? leesConfig(configPath).config : JSON.parse(fs.readFileSync(configPath, "utf8"))).meters ?? [];
+
 // Adds or changes one meter in config.json, in one step; the rest of the file stays as it is. Gives the whole meter back.
 // keur(meters now, the whole meter) sees what was just read and may throw; then nothing is written.
 export function bewaarInConfig(configPath, meter, keur) {
-    const oud = fs.readFileSync(configPath, "utf8"), config = JSON.parse(oud);
-    if (!config || typeof config !== "object" || Array.isArray(config)) mislukt("opslag");
+    const { tekst, config } = leesConfig(configPath);
     config.meters = [...(config.meters ?? [])];
     const plek = config.meters.findIndex(m => m?.account === meter.account), nieuw = { ...config.meters[plek], ...meter };
     keur?.([...config.meters], nieuw);
     if (plek < 0 && !meter.profielmap) return;      // removed in the meantime: not back with half its fields
     config.meters[plek < 0 ? config.meters.length : plek] = nieuw;
-    vervangBestand(configPath, JSON.stringify(config, null, 2) + "\n", oud);
+    vervangBestand(configPath, JSON.stringify(config, null, 2) + "\n", tekst);
     // From here on it counts, so nothing below may look like a failure.
     try { bewaarEcht(path.dirname(configPath)); } catch { /* the old or the new file, both are whole */ }
     return nieuw;
@@ -415,7 +434,7 @@ export function laadInlogApp({ config, configPath, meters }) {
         if (!path.isAbsolute(instelling.profielen) || !fs.statSync(instelling.profielen).isDirectory()) throw new Error("profielen");
         const sleutel = leesSleutel(path.resolve(path.dirname(configPath), instelling.sleutel_bestand ?? "inlog-sleutel"));
         return createInlogApp({ meters, sleutel, instelling, accounts: config.accounts, gebruikt: path.join(path.dirname(configPath), "inlog-gebruikt.json"),
-            leesMeters: () => JSON.parse(fs.readFileSync(configPath, "utf8")).meters ?? [],
+            leesMeters: metersUit(configPath),
             bewaarMeter: (...a) => bewaarInConfig(configPath, ...a) });
     } catch { console.error("usage-api: inlog_app is niet goed ingesteld en staat uit"); return null; }
 }

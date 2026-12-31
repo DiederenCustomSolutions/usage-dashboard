@@ -999,7 +999,7 @@ function initApp() {
         showExtensionInviteInstallMessage(inviteUrl);
         return;
     }
-    if (accepted || !config) inlogNeemSleutel(inlogBijStart, accepted && otherPairing(current, config));
+    if (accepted || !config) inlogNeemSleutel(inlogBijStart, accepted && otherPairing(current, config), false, accepted);
 
     const pendingInviteInstallUrl = getPendingInviteInstallUrl();
     if (pendingInviteInstallUrl && !DB.isExtension && !current && !accepted) {

@@ -243,6 +243,24 @@ async function main() {
             }
             metaTraag = 0;
         });
+        await proef('login key: a key that waits on a device without a pairing goes when it is paired by a link without one', async () => {
+            const k = 'D'.repeat(43), zonder = koppel(KEY, 'proef'); inlogAan = true; ja = true;
+            const wegen = [['link', q => q.ga(zonder)], ['QR', q => q.js(`handleQRResult('${zonder}')`)],
+                ['pasted', q => q.js(`document.getElementById('pairing-input-url').value = '${zonder}'; document.getElementById('btn-submit-pairing-url').click()`)]];
+            for (const [wat, doe] of wegen) for (const sleutel of ['', '#lk=' + 'E'.repeat(43)]) {
+                const { browserContextId } = await cdp('Target.createBrowserContext');
+                vragen.length = 0;
+                const q = await pagina(basis + '#lk=' + k, zonderSw, browserContextId), lees = () => q.js("localStorage.getItem('lt_inlog_sleutel')");
+                assert.deepEqual([await q.js('isSyncClient()'), vragen, await lees()], [null, [], null], wat);
+                // Its own link with a key asks about that key.
+                if (sleutel) await q.ga(zonder + sleutel); else await doe(q);
+                for (let i = 0; i < 120 && !(await q.js("inlog.aan === true").catch(() => false)); i++) await slaap(50);
+                await slaap(500);
+                assert.deepEqual([vragen.length, await lees(), await q.js('sessionStorage.length')], sleutel ? [1, sleutel.slice(4), 0] : [0, null, 0], wat);
+                await cdp('Target.disposeBrowserContext', { browserContextId });
+                if (sleutel) break;
+            }
+        });
         await proef('login links: only our own server', async () => {
             const uit = await p.js(`(() => {
                 const geopend = [], echt = window.open, nu = Date.now(); window.open = u => { geopend.push(u); };
