@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { accountHash, geldigeMeters, leesAgy, leesAgyAccount, leesCodex } from "../meters.mjs";
+import { accountHash, createMeters, geldigeMeters, leesAgy, leesAgyAccount, leesCodex } from "../meters.mjs";
 import { createServer, createStore } from "../server.mjs";
 
 const NU = Date.parse("2026-12-31T12:00:00Z"), SEC = NU / 1000;
@@ -24,7 +24,7 @@ const codexLimiet = (over = {}, week = {}) => ({ id: 3, result: {
 const agyUsage = (wijzig = b => b) => ({ code: 0, stderr: "", stdout: JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [
     { buckets: [{ id: "gemini-weekly", remaining_fraction: 0.21242055, reset_time: "2027-01-01T10:25:21Z" },
         { id: "gemini-5h", remaining_fraction: 0.9564908, reset_time: "2026-12-31T17:48:45Z" }] },
-    { buckets: [{ id: "3p-weekly", remaining_fraction: 0, reset_time: "2027-01-02T10:03:23+01:00" }, { id: "3p-5h", remaining_fraction: 1 }] }
+    { buckets: [{ id: "3p-weekly", remaining_fraction: 0, reset_time: "2027-01-02T09:03:23Z" }, { id: "3p-5h", remaining_fraction: 1 }] }
 ].map(g => ({ buckets: g.buckets.map(wijzig).filter(Boolean) })) } } }) });
 
 test("codex reader: window by length, resets and credits without ids", () => {
@@ -46,19 +46,24 @@ test("codex reader: login, other account type, unknown account and doubtful figu
     assert.throws(() => leesCodex(codexAccount(), { id: 3, error: { message: "connection reset" } }, NU), code("programma"));
     assert.throws(() => leesCodex(codexAccount({ type: "apiKey" }), codexLimiet(), NU), code("verkeerd-account"));
     assert.throws(() => leesCodex(codexAccount(), codexLimiet({ accountId: null }), NU), code("account-onbekend"));
-    for (const week of [{ usedPercent: "77" }, { usedPercent: 101 }, { usedPercent: null }, { windowDurationMins: 60 }, { resetsAt: NU }, { resetsAt: "morgen" }]) {
+    for (const week of [{ usedPercent: "77" }, { usedPercent: 101 }, { usedPercent: -1 }, { usedPercent: null }, { usedPercent: undefined }, { resetsAt: undefined },
+        { windowDurationMins: undefined }, { windowDurationMins: 60 }, { resetsAt: NU }, { resetsAt: "morgen" }]) {
         assert.throws(() => leesCodex(codexAccount(), codexLimiet({}, week), NU).lees(), code("onleesbaar"), JSON.stringify(week));
     }
     assert.throws(() => leesCodex(codexAccount(), codexLimiet({ rateLimits: { primary: null, secondary: null } }), NU).lees(), code("onleesbaar"));
-    assert.throws(() => leesCodex(codexAccount(), codexLimiet({ rateLimitResetCredits: { availableCount: -1 } }), NU).lees(), code("onleesbaar"));
+    for (const over of [{ rateLimits: undefined }, { rateLimits: { primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: null } } },
+        { rateLimitResetCredits: undefined }, { rateLimitResetCredits: { availableCount: -1, credits: [] } }, { rateLimitResetCredits: { availableCount: 1 } },
+        { rateLimitResetCredits: { availableCount: 1, credits: [{ status: "available" }] } }, { rateLimitResetCredits: { availableCount: 1, credits: [{}] } }]) {
+        assert.throws(() => leesCodex(codexAccount(), codexLimiet(over), NU).lees(), code("onleesbaar"), JSON.stringify(over));
+    }
 });
 
 test("agy reader: four windows, used instead of remaining, no reset at a full limit", () => {
-    assert.deepEqual(leesAgy(agyUsage()).limieten, [
-        { venster: "gemini:5u", gebruikt_pct: 4.35, reset_op: "2026-12-31T17:48:45.000Z" },
-        { venster: "gemini:week", gebruikt_pct: 78.76, reset_op: "2027-01-01T10:25:21.000Z" },
+    assert.deepEqual(leesAgy(agyUsage(), NU).limieten, [
+        { venster: "gemini:5u", gebruikt_pct: 4.35, reset_op: "2026-12-31T17:48:45.000000Z" },
+        { venster: "gemini:week", gebruikt_pct: 78.76, reset_op: "2027-01-01T10:25:21.000000Z" },
         { venster: "3p:5u", gebruikt_pct: 0, reset_op: null },
-        { venster: "3p:week", gebruikt_pct: 100, reset_op: "2027-01-02T09:03:23.000Z" }]);
+        { venster: "3p:week", gebruikt_pct: 100, reset_op: "2027-01-02T09:03:23.000000Z" }]);
     assert.equal(leesAgyAccount({ code: 0, stdout: `Signed in as ${MAIL} (Google OAuth).\n`, stderr: "" }), MAIL);
 });
 
@@ -66,10 +71,12 @@ test("agy reader: login, unknown account and doubtful figures give a code", () =
     assert.throws(() => leesAgyAccount({ code: 1, stdout: "", stderr: "Error: not signed in; run 'agy login' to sign in" }), code("login"));
     assert.throws(() => leesAgyAccount({ code: 1, stdout: "", stderr: "no network" }), code("programma"));
     assert.throws(() => leesAgyAccount({ code: 0, stdout: "Signed in.", stderr: "" }), code("account-onbekend"));
-    assert.throws(() => leesAgy({ code: 1, stdout: "", stderr: "Error: Please sign in to view account usage." }), code("login"));
-    assert.throws(() => leesAgy({ code: 0, stdout: "Weekly: 21%", stderr: "" }), code("onleesbaar"));
-    for (const fout of [{ remaining_fraction: undefined }, { remaining_fraction: 1.2 }, { reset_time: "Jan 1, 5am" }, { id: "nieuw" }]) {
-        assert.throws(() => leesAgy(agyUsage(b => b.id === "gemini-5h" ? { ...b, ...fout } : b)), code("onleesbaar"), JSON.stringify(fout));
+    assert.throws(() => leesAgy({ code: 1, stdout: "", stderr: "Error: Please sign in to view account usage." }, NU), code("login"));
+    assert.throws(() => leesAgy({ code: 0, stdout: "Weekly: 21%", stderr: "" }, NU), code("onleesbaar"));
+    for (const fout of [{ remaining_fraction: undefined }, { remaining_fraction: null }, { remaining_fraction: "0.5" }, { remaining_fraction: 1.2 },
+        { remaining_fraction: -0.1 }, { id: "nieuw" }, { reset_time: undefined }, { reset_time: "Jan 1, 5am" }, { reset_time: "2027-02-30T10:00:00Z" },
+        { reset_time: "2027-01-01T24:00:00Z" }, { reset_time: "2027-01-01T10:60:00Z" }, { reset_time: "0001-01-01T00:00:00Z" }]) {
+        assert.throws(() => leesAgy(agyUsage(b => b.id === "gemini-5h" ? { ...b, ...fout } : b), NU), code("onleesbaar"), JSON.stringify(fout));
     }
 });
 
@@ -94,9 +101,16 @@ fs.writeFileSync("omgeving.json", JSON.stringify(process.env));
 log("start");
 process.on("exit", () => log("eind"));
 if (g.kind) {
-    const kind = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+    // kaal: no marker in the environment. verborgen: also unreadable in /proc, so it cannot be found.
+    const [programma, args] = g.kind === "verborgen"
+        ? ["/usr/bin/python3", ["-c", "import ctypes,time; ctypes.CDLL(None).prctl(4,0,0,0,0); open('klaar','w').close(); time.sleep(60)"]]
+        : [process.execPath, ["-e", "setTimeout(() => {}, 60000)"]];
+    const kind = spawn(programma, args, { detached: true, stdio: ["ignore", "inherit", "inherit"], env: g.kind === "erft" ? process.env : {} });
     fs.writeFileSync("kind.pid", String(kind.pid)); kind.unref();
+    while (g.kind === "verborgen" && !fs.existsSync("klaar"));
 }
+if (g.vloed) { const vol = () => { while (process.stdout.write("x".repeat(65536))); process.stdout.once("drain", vol); }; vol(); return; }
+if (g.stopt) process.exit(3);
 if (g.hangt) { process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); }
 else if (process.argv[2] === "app-server") {
     require("readline").createInterface({ input: process.stdin }).on("line", regel => {
@@ -132,6 +146,8 @@ async function opstelling(t, { codex = {}, agy = {}, meter = {}, aan = true } = 
     const server = createServer({ config, token: TOKEN, store });
     const port = await new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
     t.after(async () => {
+        for (const naam of ["codex", "agy"]) try { process.kill(kindPid({ dir }, naam), "SIGKILL"); } catch { /* none, or gone */ }
+        server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));
         await store.close();
         fs.rmSync(dir, { recursive: true, force: true });
@@ -147,6 +163,9 @@ async function opstelling(t, { codex = {}, agy = {}, meter = {}, aan = true } = 
         } };
 }
 const leeft = pid => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return false; } };
+const kindPid = (f, naam) => Number(fs.readFileSync(path.join(f.dir, naam, "kind.pid"), "utf8"));
+// A slot that stays taken must fail the test, not hang it.
+const binnen = (belofte, ms) => { let klok; return Promise.race([belofte, new Promise((_, nee) => { klok = setTimeout(() => nee(new Error("meetslot blijft bezet")), ms); })]).finally(() => clearTimeout(klok)); };
 const GEMETEN = [["account2", "gemeten", null], ["antigravity-rob", "gemeten", null]];
 
 test("measurement: both meters fill the tables under their own source, in a bare environment", linux, async t => {
@@ -202,9 +221,9 @@ test("measurement: without an expected account, folder or program nothing is sto
 });
 
 test("measurement: a hanging program is stopped, children included, and the next meter still runs", linux, async t => {
-    const f = await opstelling(t, { codex: { hangt: true, kind: true }, agy: { kind: true }, meter: { tijdslimiet_s: 1 } });
+    const f = await opstelling(t, { codex: { hangt: true, kind: "erft" }, agy: { kind: "erft" }, meter: { tijdslimiet_s: 1 } });
     assert.deepEqual(await f.meet(), [["account2", "mislukt", "timeout"], GEMETEN[1]]);
-    const pids = [...f.log().map(r => Number(r[2])), ...["codex", "agy"].map(n => Number(fs.readFileSync(path.join(f.dir, n, "kind.pid"), "utf8")))];
+    const pids = [...f.log().map(r => Number(r[2])), ...["codex", "agy"].map(n => kindPid(f, n))];
     assert.ok(pids.length >= 5);
     assert.deepEqual(pids.filter(leeft), [], "no process left");
 });
@@ -242,4 +261,70 @@ test("HTTP meting: only on POST with the read token, no account data in the answ
     assert.equal(antwoord.status, 200);
     assert.deepEqual(await antwoord.json(), { meters: [] });
     assert.deepEqual(uit.log(), []);
+});
+
+test("measurement: a child without marker that keeps the output open is found and stopped", linux, async t => {
+    const f = await opstelling(t, { codex: { kind: "kaal" }, agy: { kind: "kaal" } });
+    assert.deepEqual(await binnen(f.meet(), 8000), GEMETEN);
+    assert.deepEqual(["codex", "agy"].map(n => kindPid(f, n)).filter(leeft), []);
+});
+
+test("measurement: even an untraceable child cannot keep the slot", linux, async t => {
+    const f = await opstelling(t, { codex: { kind: "verborgen" } });
+    assert.deepEqual(await binnen(f.meet(), 8000), [["account2", "mislukt", "timeout"], GEMETEN[1]]);
+    process.kill(kindPid(f, "codex"), "SIGKILL");
+    f.zet("codex", { kind: null });
+    f.klok.nu += 1000;
+    assert.deepEqual((await binnen(f.meet(), 8000))[0], GEMETEN[0]);
+});
+
+test("measurement: every failed ending frees the slot and leaves no process", linux, async t => {
+    const f = await opstelling(t);
+    const goed = path.join(f.dir, "nep.cjs");
+    for (const [gedrag, foutcode] of [[{ vloed: true }, "onleesbaar"], [{ vloed: false, stopt: true }, "programma"]]) {
+        f.zet("codex", gedrag);
+        assert.deepEqual((await binnen(f.meet(), 8000))[0], ["account2", "mislukt", foutcode]);
+        f.klok.nu += 1000;
+    }
+    f.zet("codex", { stopt: false });
+    fs.chmodSync(goed, 0o644);
+    assert.deepEqual((await binnen(f.meet(), 8000))[0], ["account2", "mislukt", "programma"]);
+    fs.chmodSync(goed, 0o755);
+    f.klok.nu += 1000;
+    assert.deepEqual((await binnen(f.meet(), 8000))[0], GEMETEN[0]);
+    assert.deepEqual(f.log().map(r => Number(r[2])).filter(leeft), []);
+});
+
+test("measurement: a program that cannot be started for lack of file handles does not take the service down", linux, async t => {
+    const f = await opstelling(t);
+    await f.store.meet();
+    f.klok.nu += 6 * 60000;
+    const open = [];
+    // Reserve every free handle, then ask directly: the answer needs no new connection.
+    try { for (;;) open.push(fs.openSync("/dev/null")); } catch (error) { assert.equal(error.code, "EMFILE"); }
+    let uit;
+    try { uit = await binnen(f.store.meet(), 8000); } finally { open.forEach(fd => fs.closeSync(fd)); }
+    assert.ok(uit.fout || uit.meters.every(m => m.uitkomst === "mislukt"), JSON.stringify(uit));
+    f.klok.nu += 1000;
+    const later = await binnen(f.store.meet(), 8000);
+    assert.ok(later.fout || later.meters.every(m => m.foutcode === null));
+});
+
+test("measurement: a failed save is reported, stores no success and frees the slot", linux, async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "meters-test-")), profielmap = path.join(dir, "agy"), programma = path.join(dir, "nep.cjs");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(profielmap);
+    fs.writeFileSync(programma, NEP, { mode: 0o755 });
+    fs.writeFileSync(path.join(profielmap, "gedrag.json"), JSON.stringify({ naam: "agy", log: path.join(dir, "log"),
+        login: { code: 0, stdout: `Signed in as ${MAIL} (Google OAuth).`, stderr: "" }, usage: agyUsage() }));
+    let stuk = () => ({ fout: "geen historie" });
+    const tabellen = [];
+    const { meet } = createMeters([{ account: "a", soort: "antigravity", programma, profielmap, account_hash: accountHash(MAIL), aan: true }],
+        { meterstand: async () => ({ rijen: [] }), inname: async ({ tabel }) => { tabellen.push(tabel); return stuk(); } }, { clock: () => NU });
+    assert.equal((await binnen(meet(), 8000)).meters[0].foutcode, "opslag");
+    assert.deepEqual(tabellen, ["limieten"], "no meterstand after a failed save");
+    stuk = () => { throw new Error("weg"); };
+    assert.equal((await binnen(meet(), 8000)).meters[0].foutcode, "opslag");
+    stuk = () => ({ nieuw: 1 });
+    assert.equal((await binnen(meet(), 8000)).meters[0].uitkomst, "gemeten");
 });

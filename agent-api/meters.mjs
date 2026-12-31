@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { utcTijd } from "./utc-tijd.mjs";
 
 const NIET_OPNIEUW_MS = 5 * 60000;
 const TIJDSLIMIET_S = 30;
@@ -27,10 +28,14 @@ export const accountHash = identiteit => createHash("sha256").update(identiteit.
 const CODEX_VENSTERS = new Map([[300, "5u"], [10080, "week"]]);
 const AGY_VENSTERS = { "gemini-5h": "gemini:5u", "gemini-weekly": "gemini:week", "3p-5h": "3p:5u", "3p-weekly": "3p:week" };
 
-// Unix seconds; refuses milliseconds and other values that cannot be a reset or an expiry date.
+// A reset or expiry date lies near now; this refuses a zero date and milliseconds read as seconds.
+const eisNabij = (ms, nu) => eis(Math.abs(ms - nu) < 400 * 86400e3);
+
+// Unix seconds or null. A missing field is unreadable.
 function unixTijd(seconden, nu) {
-    if (seconden === null || seconden === undefined) return null;
-    eis(Number.isInteger(seconden) && Math.abs(seconden * 1000 - nu) < 400 * 86400e3);
+    if (seconden === null) return null;
+    eis(Number.isInteger(seconden));
+    eisNabij(seconden * 1000, nu);
     return new Date(seconden * 1000).toISOString();
 }
 
@@ -49,18 +54,21 @@ export function leesCodex(accountAntwoord, limietAntwoord, nu) {
     return { identiteit: result.accountId, lees() {
         const stand = result.rateLimitsByLimitId?.codex ?? result.rateLimits;
         // By length, not by name: KB PRO has its week in primary.
-        const limieten = [stand?.primary, stand?.secondary].filter(venster => venster != null).map(venster => {
+        eis(stand && stand.primary !== undefined && stand.secondary !== undefined);
+        const limieten = [stand.primary, stand.secondary].filter(venster => venster !== null).map(venster => {
             const { usedPercent: pct, windowDurationMins, resetsAt } = venster;
             eis(CODEX_VENSTERS.has(windowDurationMins) && Number.isFinite(pct) && pct >= 0 && pct <= 100);
             return { venster: CODEX_VENSTERS.get(windowDurationMins), gebruikt_pct: pct, reset_op: unixTijd(resetsAt, nu) };
         });
         eis(limieten.length && new Set(limieten.map(l => l.venster)).size === limieten.length);
         const credits = result.rateLimitResetCredits;
-        if (credits == null) return { limieten, tegoeden: null };
+        eis(credits !== undefined);
+        if (credits === null) return { limieten, tegoeden: null };
         eis(Number.isSafeInteger(credits.availableCount) && credits.availableCount >= 0
-            && (credits.credits == null || (Array.isArray(credits.credits) && credits.credits.length <= 100)));
+            && (credits.credits === null || (Array.isArray(credits.credits) && credits.credits.length <= 100
+                && credits.credits.every(c => typeof c?.status === "string"))));
         // Same shape as the extension stores; no ids.
-        const items = credits.credits?.filter(c => c?.status === "available").map(c => {
+        const items = credits.credits?.filter(c => c.status === "available").map(c => {
             const verloopt = unixTijd(c.expiresAt, nu);
             return { title: typeof c.title === "string" ? c.title.slice(0, 200) : "", expiresAt: verloopt && Date.parse(verloopt) };
         }) ?? null;
@@ -77,7 +85,7 @@ export function leesAgyAccount({ code, stdout, stderr }) {
     return adres.replace(/\.$/, "");
 }
 
-export function leesAgy({ code, stdout, stderr }) {
+export function leesAgy({ code, stdout, stderr }, nu) {
     if (code !== 0) throw new MeterFout(agyLogin(stdout + stderr) ? "login" : "programma");
     const antwoord = json(stdout), groepen = antwoord?.command?.data?.groups;
     eis(antwoord.status === "SUCCESS" && antwoord.command.name === "usage" && Array.isArray(groepen));
@@ -87,10 +95,11 @@ export function leesAgy({ code, stdout, stderr }) {
         eis(gevonden.length === 1);
         const { remaining_fraction: over, reset_time: reset } = gevonden[0];
         eis(Number.isFinite(over) && over >= 0 && over <= 1);
-        // A full limit has no reset time.
-        eis(reset == null || (typeof reset === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(reset)
-            && Number.isFinite(Date.parse(reset))));
-        return { venster, gebruikt_pct: Math.round((1 - over) * 1e4) / 100, reset_op: reset == null ? null : new Date(reset).toISOString() };
+        // Only a full limit has no reset time.
+        const reset_op = utcTijd(reset);
+        if (reset_op) eisNabij(Date.parse(reset_op), nu);
+        else eis(reset == null && over === 1);
+        return { venster, gebruikt_pct: Math.round((1 - over) * 1e4) / 100, reset_op };
     });
     return { limieten, tegoeden: null };
 }
@@ -98,14 +107,21 @@ export function leesAgy({ code, stdout, stderr }) {
 // ---------------------------------------------------------------------------
 // Runner: bare environment, hard time limit, and nothing stays behind.
 
-// A child may leave the process group (setsid); the marker in its environment still finds it. Linux only.
-function stopAchterblijvers(merk) {
+const lees = (functie, ...args) => { try { return functie(...args); } catch { return null; } };
+// The output channels of a program as Linux names them, such as "socket:[123]".
+const uitvoerkanalen = pid => [1, 2].map(fd => lees(fs.readlinkSync, `/proc/${pid}/fd/${fd}`)).filter(naam => /^(socket|pipe):/.test(naam ?? ""));
+
+// A child may leave the process group (setsid). The marker in its environment still finds it, or else the
+// output channel it holds open. Linux only.
+function stopAchterblijvers(merk, kanalen) {
     for (let ronde = 0; ronde < 5; ronde++) {
         let gevonden = false, pids;
         try { pids = fs.readdirSync("/proc").filter(naam => /^\d+$/.test(naam)); } catch { return; }
         for (const pid of pids) {
             try {
-                if (!fs.readFileSync(`/proc/${pid}/environ`, "latin1").includes(merk)) continue;
+                if (Number(pid) === process.pid) continue;
+                if (!lees(fs.readFileSync, `/proc/${pid}/environ`, "latin1")?.includes(merk)
+                    && !lees(fs.readdirSync, `/proc/${pid}/fd`)?.some(fd => kanalen.includes(lees(fs.readlinkSync, `/proc/${pid}/fd/${fd}`)))) continue;
                 process.kill(Number(pid), "SIGKILL");
                 gevonden = true;
             } catch { /* gone, or not ours */ }
@@ -115,23 +131,45 @@ function stopAchterblijvers(merk) {
 }
 
 // gesprek(regel, schrijf) handles one output line and returns true when the conversation is complete.
+// Always settles, exactly once: every wait below has a limit, also the one for the output to close.
 function draai(meter, args, { omgeving = {}, gesprek, begin = [] } = {}) {
     return new Promise((resolve, reject) => {
-        const merk = `USAGE_METER_ID=${randomUUID()}`;
+        const id = randomUUID(), merk = `USAGE_METER_ID=${id}`;
         const child = spawn(meter.programma, args, {
             cwd: meter.profielmap, detached: true, stdio: [gesprek ? "pipe" : "ignore", "pipe", "pipe"],
-            env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: meter.profielmap, ...omgeving, USAGE_METER_ID: merk.split("=")[1] }
+            env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: meter.profielmap, ...omgeving, USAGE_METER_ID: id }
         });
-        let stdout = "", stderr = "", rest = "", grootte = 0, reden = null, compleet = false, hard;
+        let stdout = "", stderr = "", rest = "", grootte = 0, reden = null, compleet = false, klaar = false, wacht;
+        const limiet = setTimeout(() => breekAf("timeout"), (meter.tijdslimiet_s ?? TIJDSLIMIET_S) * 1000);
+        const rondAf = (fout, code) => {
+            if (klaar) return;
+            klaar = true;
+            clearTimeout(limiet); clearTimeout(wacht);
+            for (const stroom of [child.stdin, child.stdout, child.stderr]) stroom?.destroy();
+            if (fout) reject(new MeterFout(fout));
+            else resolve({ code, stdout, stderr });
+        };
+        // Before anything else: without a listener a failed start would end the whole service.
+        child.on("error", () => rondAf("programma"));
+        if (!child.pid) return;
+
+        const kanalen = uitvoerkanalen(child.pid);
         const groep = signaal => { try { process.kill(-child.pid, signaal); } catch { /* already gone */ } };
+        const ruimOp = () => {
+            groep("SIGKILL");
+            stopAchterblijvers(merk, kanalen);
+            // Whatever still holds the output open could not be found or stopped: do not wait for it.
+            clearTimeout(wacht);
+            wacht = setTimeout(() => rondAf(reden ?? "timeout"), NETJES_STOPPEN_MS);
+        };
         const stop = () => {
             groep("SIGTERM");
-            hard ??= setTimeout(() => groep("SIGKILL"), NETJES_STOPPEN_MS);
+            clearTimeout(wacht);
+            wacht = setTimeout(ruimOp, NETJES_STOPPEN_MS);
         };
-        const breekAf = code => { if (!compleet && !reden) { reden = code; stop(); } };
-        const limiet = setTimeout(() => breekAf("timeout"), (meter.tijdslimiet_s ?? TIJDSLIMIET_S) * 1000);
+        function breekAf(code) { if (!compleet && !reden && !klaar) { reden = code; stop(); } }
         const schrijf = bericht => child.stdin.write(JSON.stringify(bericht) + "\n");
-        const lees = (deel, isFout) => {
+        const ontvang = (deel, isFout) => {
             grootte += deel.length;
             if (grootte > MAX_UITVOER) return breekAf("onleesbaar");
             if (isFout) { stderr += deel; return; }
@@ -144,24 +182,15 @@ function draai(meter, args, { omgeving = {}, gesprek, begin = [] } = {}) {
                 compleet = true;
                 clearTimeout(limiet);
                 child.stdin.end();
-                hard = setTimeout(() => { hard = null; stop(); }, NETJES_STOPPEN_MS);
+                wacht = setTimeout(stop, NETJES_STOPPEN_MS);
                 return;
             }
         };
-        child.stdout.setEncoding("utf8").on("data", deel => lees(deel, false));
-        child.stderr.setEncoding("utf8").on("data", deel => lees(deel, true));
+        child.stdout.setEncoding("utf8").on("data", deel => ontvang(deel, false));
+        child.stderr.setEncoding("utf8").on("data", deel => ontvang(deel, true));
         child.stdin?.on("error", () => { /* the program stopped early; exit handles it */ });
-        child.on("error", () => { clearTimeout(limiet); clearTimeout(hard); reject(new MeterFout("programma")); });
-        child.on("exit", () => {
-            clearTimeout(limiet); clearTimeout(hard);
-            groep("SIGKILL");
-            stopAchterblijvers(merk);
-        });
-        child.on("close", code => {
-            if (reden) reject(new MeterFout(reden));
-            else if (gesprek && !compleet) reject(new MeterFout("programma"));
-            else resolve({ code, stdout, stderr });
-        });
+        child.on("exit", () => { clearTimeout(limiet); if (!klaar) ruimOp(); });
+        child.on("close", code => rondAf(reden ?? (gesprek && !compleet ? "programma" : null), code));
         if (gesprek) begin.forEach(schrijf);
     });
 }
@@ -197,7 +226,7 @@ const soorten = {
             const omgeving = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
             const identiteit = leesAgyAccount(await draai(meter, ["login", "--status"], { omgeving }));
             const uitvoer = await draai(meter, ["usage", "--json"], { omgeving });
-            return { identiteit, lees: () => leesAgy(uitvoer) };
+            return { identiteit, lees: () => leesAgy(uitvoer, Date.now()) };
         }
     }
 };
@@ -249,7 +278,7 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
         // Last, so a success is only recorded once its figures are stored.
         blokken.push(["meterstand", [{ account, laatst_geprobeerd: op, laatst_gelukt: foutcode ? null : op, foutcode }]]);
         for (const [tabel, rijen] of blokken) {
-            const result = await history.inname({ tabel, pc, rijen });
+            const result = await Promise.resolve(history.inname({ tabel, pc, rijen })).catch(() => null);
             if (!result || result.fout) return false;
         }
         return true;
