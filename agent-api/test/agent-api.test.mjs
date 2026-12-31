@@ -711,7 +711,7 @@ test("central schema: tables, columns, indexes and version 6 exist before ingest
             accounts: "id dienst naam persoon abonnement actief beeindigd_op",
             limieten: "account dienst venster gebruikt_pct reset_op gemeten_op ontvangen_op pc bron",
             tegoeden: "account aantal items_json gemeten_op ontvangen_op pc bron",
-            meterstand: "pc account laatst_geprobeerd laatst_gelukt foutcode"
+            meterstand: "pc account laatst_geprobeerd laatst_gelukt foutcode laatst_mislukt"
         };
         for (const [table, names] of Object.entries(expected)) {
             assert.deepEqual(db.prepare(`PRAGMA table_info(${table})`).all().map(r => r.name), names.split(" "));
@@ -1665,7 +1665,7 @@ test("limits HTTP: late rows are kept, double deliveries do nothing, old answers
     assert.equal((await send("meterstand", [stand("2026-10-29T08:00:00Z")]))[1].nieuw, 0, "an older state never replaces a newer one");
     await withDatabase(f.historyFile, db => assert.deepEqual({ ...db.prepare("SELECT * FROM meterstand").get() }, {
         pc: "test-pc", account: "claude", laatst_geprobeerd: "2026-10-29T09:05:00.000000Z",
-        laatst_gelukt: "2026-10-29T09:00:00.000000Z", foutcode: "niet-ingelogd" }));
+        laatst_gelukt: "2026-10-29T09:00:00.000000Z", foutcode: "niet-ingelogd", laatst_mislukt: "2026-10-29T09:05:00.000000Z" }));
     assert.deepEqual(await answers(), before);
 });
 
@@ -1864,6 +1864,25 @@ test("limits HTTP: a 5-hour window that is no longer reported keeps its own reas
     await send([rij("nieuw", "5u", -3000, null), rij("nieuw", "week", -9, 2000), rij("nieuw", "week", -1, 2000)]);
     assert.deepEqual(await vier(), Array(5).fill(["reset onbekend", null]), "nothing shows yet that this source reports the window");
     await send([rij("ander", "5u", -4000, -3800)]);
+    assert.deepEqual(await vier(), Array(5).fill(["niet meer gemeld", null]));
+    // A failed attempt between the two, also when it arrives late and after a success.
+    const op = min => new Date(NOW + min * 60000).toISOString(), poging = (min, extra) => f.post({ tabel: "meterstand", protocol: 5,
+        rijen: [{ account: "nieuw", laatst_geprobeerd: op(min), ...extra }] });
+    await poging(-1, { laatst_gelukt: op(-1) });
+    assert.deepEqual(await vier(), Array(5).fill(["niet meer gemeld", null]));
+    assert.equal((await (await poging(-5, { foutcode: "login" })).json()).nieuw, 1);
+    assert.deepEqual(await vier(), Array(5).fill(["reset onbekend", null]));
+    await withDatabase(f.historyFile, db => db.exec("DELETE FROM meterstand"));
+    assert.deepEqual(await vier(), Array(5).fill(["niet meer gemeld", null]));
+    // A reading of the dashboard without a week figure leaves no row in limieten, but counts too.
+    await withDatabase(f.historyFile, db => db.prepare("INSERT INTO metingen (account, dienst, laatst_gezien, bron) VALUES ('nieuw', 'chatgpt', ?, 'api')").run(op(-5)));
+    assert.deepEqual(await vier(), Array(5).fill(["reset onbekend", null]));
+    await withDatabase(f.historyFile, db => db.exec("DELETE FROM metingen"));
+    for (const reset of [null, 8 * 1440]) {
+        await send([rij("nieuw", "week", -5, reset)]);
+        assert.deepEqual(await vier(), Array(5).fill(["reset onbekend", null]));
+        await withDatabase(f.historyFile, db => db.exec(`DELETE FROM limieten WHERE account = 'nieuw' AND venster = 'week' AND gemeten_op = '${op(-5).replace("Z", "000Z")}'`));
+    }
     assert.deepEqual(await vier(), Array(5).fill(["niet meer gemeld", null]));
     await send([rij("nieuw", "5u", 0, 300)]);
     assert.deepEqual(await vier(), Array(5).fill([null, 5]));

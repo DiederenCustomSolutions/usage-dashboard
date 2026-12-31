@@ -121,24 +121,39 @@ export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
 // Sources that read the limits as data and leave out a window only when it is not there. Reading the screen can miss one.
 const VOLLEDIG = ["api", "codex-cli"];
 // An account can lose its 5-hour limit; its last row then stays behind for ever. Absence is only proof when a source that
-// does report the window (bronnen, for this service) left it out twice in a row, at least a minute apart, the first time more than five hours after
-// the window was last seen, and its week figure is certain. Reported again, or a failed last attempt: the window counts.
-function vijfuur(v, rijen, week, bronnen, opties) {
+// does report the window (bronnen, for this service) left it out twice in a row, at least a minute apart and the first time
+// more than five hours after the window was last seen. A measurement counts when actueel() called the week certain at that
+// moment and placed every row this source had then. Anything else from that source, or a failed attempt (gebroken), starts
+// the count again. Reported again, or in any doubt: the window counts.
+function vijfuur(v, rijen, week, bronnen, gebroken, opties) {
     if (!week?.length || opties.foutcode !== null) return v;
     const stand = actueel(week, opties);
     if (!stand.betrouwbaar) return v;
     const laatste = rijen.reduce((a, b) => ms(b.gemeten_op) > ms(a.gemeten_op) ? b : a);
+    const genoeg = tijd => tijd - ms(laatste.gemeten_op) > vensterLengte("5u") + MARGE;
+    const bruikbaar = (tijd, bron) => {
+        const tot = week.filter(rij => ms(rij.gemeten_op) <= tijd), toen = actueel(tot, { ...opties, now: tijd });
+        return toen.betrouwbaar && ms(toen.gemeten_op) === tijd
+            && deelIn(tot).every(d => d.tijd !== tijd || d.rij.bron !== bron || d.soort === "lopend" || d.soort === "naast");
+    };
     // Any source that made the week measurement of this moment may prove it.
     const bewijs = VOLLEDIG.filter(bron => bronnen.includes(bron)).some(bron => {
-        const eigen = week.filter(rij => rij.bron === bron).sort((a, b) => ms(b.gemeten_op) - ms(a.gemeten_op));
-        const nu = ms(eigen[0]?.gemeten_op), vorige = eigen.find(rij => ms(rij.gemeten_op) <= nu - MIN);
-        return nu === ms(stand.gemeten_op) && vorige?.reset_op
-            && ms(vorige.gemeten_op) - ms(laatste.gemeten_op) > vensterLengte("5u") + MARGE;
+        const tijden = [...new Set(week.filter(rij => rij.bron === bron).map(rij => ms(rij.gemeten_op)))].sort((a, b) => b - a);
+        if (tijden[0] !== ms(stand.gemeten_op)) return false;
+        const breuk = Math.max(-Infinity, ...gebroken.filter(g => g.bron === null || g.bron === bron).map(g => ms(g.op)));
+        for (const tijd of tijden) {
+            if (tijd <= breuk || !genoeg(tijd) || !bruikbaar(tijd, bron)) return false;
+            if (tijd <= tijden[0] - MIN) return true;
+        }
+        return false;
     });
     if (!bewijs) return v;
     const { voor_reset_pct, ...rest } = v;
     return { ...rest, ...(v.gemeten_op === iso(ms(laatste.gemeten_op)) && voor_reset_pct !== undefined ? { voor_reset_pct } : {}), ...herkomst(laatste, opties.now), betrouwbaar: false, onbetrouwbaar_omdat: "niet meer gemeld" };
 }
+
+// Moments that leave no row in limieten: a reading with an empty field (stand.gebroken, per source) and a failed attempt.
+const breuken = (gebroken, meterstand) => [...gebroken ?? [], ...meterstand.filter(m => m.laatst_mislukt).map(m => ({ bron: null, op: m.laatst_mislukt }))];
 
 function poging(rijen) {
     const laatste = rijen.reduce((a, b) => !a || b.laatst_geprobeerd > a.laatst_geprobeerd ? b : a, null);
@@ -147,6 +162,7 @@ function poging(rijen) {
 }
 
 // stand.vensters: per window its rows, see actueel(). stand.bronnen: { dienst, bron } of every source that has reported a 5-hour window.
+// stand.gebroken: { account, bron, op } the last reading of each source with an empty field.
 export function quota(stand, { now, maxMin = 15, account = null, dienst = null, venster = null }) {
     const bekend = new Map(stand.accounts.map(rij => [rij.id, rij]));
     // A meter that never succeeded has no row in accounts.
@@ -158,13 +174,14 @@ export function quota(stand, { now, maxMin = 15, account = null, dienst = null, 
         .filter(rij => (account === null || rij.id === account) && (dienst === null || rij.dienst === dienst))
         .sort((a, b) => a.id < b.id ? -1 : 1)
         .map(rij => {
-            const laatste = poging(stand.meterstand.filter(m => m.account === rij.id));
+            const meters = stand.meterstand.filter(m => m.account === rij.id), laatste = poging(meters);
             const eigen = stand.vensters.filter(([v]) => v.account === rij.id);
             const vensters = eigen.filter(([v]) => venster === null || v.venster === venster)
                 .map(rijen => {
                     const opties = { now, maxMin, foutcode: laatste?.foutcode ?? null }, v = actueel(rijen, opties);
                     return v.venster !== "5u" ? v : vijfuur(v, rijen, eigen.find(([w]) => w.venster === "week"),
-                        (stand.bronnen ?? []).filter(b => b.dienst === rij.dienst).map(b => b.bron), opties);
+                        (stand.bronnen ?? []).filter(b => b.dienst === rij.dienst).map(b => b.bron),
+                        breuken((stand.gebroken ?? []).filter(g => g.account === rij.id), meters), opties);
                 });
             const melding = [
                 rij.beeindigd_op ? "abonnement beëindigd" : null,
@@ -250,7 +267,8 @@ export function trendPeriode({ van, tot, per }) {
 }
 
 // data: { rijen: rows of the period with a run-up before begin, huidig: rows for actueel(), meterstand,
-// for the 5-hour window also week: rows of the week window, and bronnen: sources of this service that report a 5-hour window }
+// for the 5-hour window also week: rows of the week window, bronnen: sources of this service that report a 5-hour window,
+// and gebroken: as for quota, of this account }
 export function trend(data, { now, maxMin = 15, account, venster, per, begin, eind }) {
     const stap = STAPPEN[per], { rijen, huidig } = data;
     const vakken = [];
@@ -292,7 +310,7 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
     const stand = huidig.length ? actueel(huidig, opties) : null;
     return {
         nu: iso(now), account, venster, per, van: iso(begin), tot: iso(eind),
-        stand: stand && venster === "5u" ? vijfuur(stand, huidig, data.week, data.bronnen ?? [], opties) : stand,
+        stand: stand && venster === "5u" ? vijfuur(stand, huidig, data.week, data.bronnen ?? [], breuken(data.gebroken, data.meterstand), opties) : stand,
         laatste_poging: laatste,
         ...(!huidig.length ? { melding: "dit account of venster is nooit gemeten" }
             : vakken.some(vak => vak.metingen) ? {} : { melding: "geen metingen in deze periode" }),
