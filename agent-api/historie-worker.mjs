@@ -7,6 +7,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { utcTijd } from "./utc-tijd.mjs";
 import { pace, quota, resets, terugkijk, trend } from "./stand.mjs";
+import { METERBRONNEN, zichtOp } from "./bronnen.mjs";
 
 // The order is also the canonical fingerprint order for a job snapshot.
 const columns = {
@@ -201,24 +202,45 @@ try {
         SELECT ?, ?, ?, t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
     const limitFields = "account, venster, gebruikt_pct, reset_op, gemeten_op, pc, bron";
     // By measurement time and not by receipt; stand.mjs judges the rows of the same moment together.
-    const limitRange = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ?
-        AND gemeten_op >= ? AND gemeten_op < ? ORDER BY gemeten_op`);
-    const limitBefore = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ?1 AND venster = ?2 AND gemeten_op =
-        (SELECT MAX(gemeten_op) FROM limieten WHERE account = ?1 AND venster = ?2 AND gemeten_op < ?3 AND reset_op IS NOT NULL)`);
+    // Every question about an account goes through a view (zichtOp): under which id, and rows of which source. Without a
+    // choice of source (?meter IS NULL) nothing is left out.
+    const vanBron = nr => `(?${nr} IS NULL OR (bron IN (${METERBRONNEN.map(b => `'${b}'`).join(", ")})) = ?${nr})`;
+    const vlag = zicht => zicht.meter === null ? null : Number(zicht.meter);
+    const rowsOf = (statement, zicht, account, ...rest) => statement.all(zicht.van, vlag(zicht), ...rest).map(row => ({ ...row, account }));
+    const limitRange = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ?1 AND ${vanBron(2)} AND venster = ?3
+        AND gemeten_op >= ?4 AND gemeten_op < ?5 ORDER BY gemeten_op`);
+    const limitBefore = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ?1 AND ${vanBron(2)} AND venster = ?3 AND gemeten_op =
+        (SELECT MAX(gemeten_op) FROM limieten WHERE account = ?1 AND ${vanBron(2)} AND venster = ?3 AND gemeten_op < ?4 AND reset_op IS NOT NULL)`);
     const newestLimit = db.prepare(`SELECT COALESCE(MAX(gemeten_op) FILTER (WHERE reset_op IS NOT NULL), MAX(gemeten_op)) AS op
-        FROM limieten WHERE account = ? AND venster = ?`);
+        FROM limieten WHERE account = ?1 AND ${vanBron(2)} AND venster = ?3`);
+    const newestCredits = db.prepare(`SELECT * FROM tegoeden WHERE account = ?1 AND ${vanBron(2)} ORDER BY gemeten_op DESC, bron LIMIT 1`);
+    const koppelingen = workerData.koppelingen ?? [], eigenPc = os.hostname();
+    // An attempt says nothing about its source, but only this service runs the meters of its own config.
+    const attemptsOf = (rows, zicht, account) => rows.filter(row => row.account === zicht.van && (zicht.meter !== false || row.pc !== eigenPc))
+        .map(row => ({ ...row, account }));
     // Windows that a subscription does not have (config), each with its last measurement from any source. Also from the
     // Codex lines themselves: one with the same figures as the line before it adds no row to limieten.
-    const lastLimit = db.prepare("SELECT MAX(gemeten_op) AS op FROM limieten WHERE account = ? AND venster = ?");
+    const lastLimit = db.prepare(`SELECT MAX(gemeten_op) AS op FROM limieten WHERE account = ?1 AND ${vanBron(2)} AND venster = ?3`);
     const lastCodex = Object.fromEntries([["5u", "vijf_uur_pct"], ["week", "week_pct"]].map(([venster, pct]) => [venster,
         db.prepare(`SELECT utc_tijd(tijd) AS op FROM codex WHERE account = ? AND ${pct} IS NOT NULL AND tijd >= ? AND utc_tijd(tijd) IS NOT NULL ORDER BY tijd DESC LIMIT 1`)]));
-    const withoutWindow = () => (workerData.zonder ?? []).map(z => ({ ...z, laatst: [lastLimit.get(z.account, z.venster).op,
-        lastCodex[z.venster]?.get(z.account, z.vastgesteld_op)?.op].filter(Boolean).sort().at(-1) ?? null }));
+    const withoutWindow = gevraagd => (workerData.zonder ?? []).map(z => {
+        const zicht = zichtOp(koppelingen, z.account, gevraagd);
+        return { ...z, laatst: [lastLimit.get(zicht.van, vlag(zicht), z.venster).op,
+            zicht.meter ? null : lastCodex[z.venster]?.get(z.account, z.vastgesteld_op)?.op].filter(Boolean).sort().at(-1) ?? null };
+    });
     const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
-    const currentRows = (account, venster) => {
-        const { op } = newestLimit.get(account, venster);
-        return op ? limitRange.all(account, venster, grens(Date.parse(op) - terugkijk(venster)), "9999") : [];
+    const currentRows = (account, venster, zicht) => {
+        const { op } = newestLimit.get(zicht.van, vlag(zicht), venster);
+        return op ? rowsOf(limitRange, zicht, account, venster, grens(Date.parse(op) - terugkijk(venster)), "9999") : [];
     };
+    // The measurements of a meter in the form of metingen.
+    const meterHistory = db.prepare(`SELECT NULL AS id, MIN(ontvangen_op) AS gelezen_op, ?1 AS account, MIN(dienst) AS dienst, gemeten_op AS laatst_gezien,
+            MAX(gebruikt_pct) FILTER (WHERE venster IN ('5u', 'gemini:5u')) AS vijf_uur_pct, MAX(reset_op) FILTER (WHERE venster IN ('5u', 'gemini:5u')) AS vijf_uur_reset,
+            MAX(gebruikt_pct) FILTER (WHERE venster IN ('week', 'gemini:week')) AS week_pct, MAX(reset_op) FILTER (WHERE venster IN ('week', 'gemini:week')) AS week_reset,
+            bron, NULL AS reset_tegoeden, NULL AS reset_tegoeden_json
+        FROM limieten WHERE account = ?2 AND bron IN (${METERBRONNEN.map(b => `'${b}'`).join(", ")}) AND (?3 IS NULL OR bron = ?3)
+            AND (?4 IS NULL OR gemeten_op >= ?4)
+        GROUP BY gemeten_op, bron ORDER BY gemeten_op DESC LIMIT ?5`);
     const insertAccount = db.prepare("INSERT OR IGNORE INTO accounts (id, dienst) VALUES (?, ?)");
     const setEnded = db.prepare("UPDATE accounts SET beeindigd_op = ? WHERE id = ? AND beeindigd_op IS NOT ?");
     // The latest attempt (with its error) and the latest success are independent: deliveries may arrive late.
@@ -374,26 +396,36 @@ try {
                 parentPort.postMessage({ id: message.id, result: { rijen } });
             } else if (message.type === "limieten") {
                 // Calculated here: many rows must not hold up the main thread.
-                const { soort, opties } = message, { account, venster } = opties;
+                const { soort, opties } = message, { account, venster, bron = null } = opties;
                 let bereken;
                 if (soort === "trend") {
                     // The run-up tells which window was running at the start of the period.
-                    const begin = grens(opties.begin - terugkijk(venster)), ervoor = limitBefore.all(account, venster, begin);
+                    const zicht = zichtOp(koppelingen, account, bron);
+                    const begin = grens(opties.begin - terugkijk(venster)), ervoor = rowsOf(limitBefore, zicht, account, venster, begin);
                     const data = {
-                        rijen: [...ervoor, ...limitRange.all(account, venster, begin, grens(opties.eind))],
-                        huidig: currentRows(account, venster), zonder: withoutWindow(),
-                        meterstand: db.prepare("SELECT * FROM meterstand WHERE account = ?").all(account)
+                        rijen: [...ervoor, ...rowsOf(limitRange, zicht, account, venster, begin, grens(opties.eind))],
+                        huidig: currentRows(account, venster, zicht), zonder: withoutWindow(bron), alleenMeter: zicht.meter === true,
+                        meterstand: attemptsOf(db.prepare("SELECT * FROM meterstand WHERE account = ?").all(zicht.van), zicht, account)
                     };
                     bereken = () => trend(data, opties);
                 } else {
+                    const paren = db.prepare("SELECT DISTINCT account, venster FROM limieten ORDER BY account, venster").all();
+                    const pogingen = db.prepare("SELECT * FROM meterstand").all();
+                    // A meter that belongs to an account is not an account of its own, unless it is asked for by name.
+                    const gekoppeld = new Set(koppelingen.filter(k => k.meter !== k.account && k.meter !== account).map(k => k.meter));
+                    const accounts = db.prepare("SELECT * FROM accounts").all();
+                    const ids = [...new Set([...accounts.map(a => a.id), ...pogingen.map(p => p.account),
+                        ...db.prepare("SELECT DISTINCT account FROM tegoeden").all().map(t => t.account)])].filter(id => !gekoppeld.has(id));
+                    const zichten = ids.map(id => [id, zichtOp(koppelingen, id, bron)]);
+                    const alleenMeter = new Set(zichten.filter(([, zicht]) => zicht.meter === true).map(([id]) => id));
                     const data = {
-                        zonder: withoutWindow(),
-                        vensters: db.prepare("SELECT DISTINCT account, venster FROM limieten ORDER BY account, venster").all()
-                            .filter(v => account === null || v.account === account).map(v => currentRows(v.account, v.venster)),
-                        accounts: db.prepare("SELECT * FROM accounts").all(),
-                        tegoeden: db.prepare(`SELECT t.* FROM tegoeden t JOIN (SELECT account, MAX(gemeten_op) AS op FROM tegoeden GROUP BY account) n
-                            ON t.account = n.account AND t.gemeten_op = n.op`).all(),
-                        meterstand: db.prepare("SELECT * FROM meterstand").all()
+                        zonder: withoutWindow(bron), alleenMeter,
+                        vensters: zichten.filter(([id]) => account === null || id === account).flatMap(([id, zicht]) =>
+                            paren.filter(p => p.account === zicht.van).map(p => currentRows(id, p.venster, zicht))).filter(rows => rows.length),
+                        // Ended is something the measuring Chrome saw.
+                        accounts: accounts.filter(a => !gekoppeld.has(a.id)).map(a => alleenMeter.has(a.id) ? { ...a, beeindigd_op: null } : a),
+                        tegoeden: zichten.flatMap(([id, zicht]) => rowsOf(newestCredits, zicht, id)),
+                        meterstand: zichten.flatMap(([id, zicht]) => attemptsOf(pogingen, zicht, id))
                     };
                     bereken = () => ({ quota, pace, resets })[soort](data, opties);
                 }
@@ -404,11 +436,20 @@ try {
             } else if (message.type === "verloop") {
                 const { account = null, sinds = null, max = 500, bron = null } = message;
                 const where = [], args = [];
+                // Without a source: the leading one. With its name: all that source ever measured. metingen has no rows of a meter.
+                const opMeter = bron === null ? koppelingen.filter(k => k.bron === "meter") : koppelingen;
+                const meters = (account === null ? opMeter : opMeter.filter(k => k.account === account)).filter(() => bron === null || METERBRONNEN.includes(bron));
+                if (bron === null && opMeter.length) { where.push(`account NOT IN (${opMeter.map(() => "?").join(", ")})`); args.push(...opMeter.map(k => k.account)); }
                 if (account !== null) { where.push("account = ?"); args.push(account); }
                 if (sinds !== null) { where.push("laatst_gezien >= ?"); args.push(sinds); }
                 if (bron !== null) { where.push("bron = ?"); args.push(bron); }
                 const rows = db.prepare(`SELECT * FROM metingen ${where.length ? "WHERE " + where.join(" AND ") : ""}
                     ORDER BY laatst_gezien DESC, id DESC LIMIT ?`).all(...args, max);
+                for (const { account: id, meter } of meters) rows.push(...meterHistory.all(id, meter, bron, sinds, max));
+                if (meters.length) {
+                    rows.sort((a, b) => a.laatst_gezien < b.laatst_gezien ? 1 : a.laatst_gezien > b.laatst_gezien ? -1 : 0);
+                    rows.splice(max);
+                }
                 parentPort.postMessage({ id: message.id, result: { metingen: rows } });
             } else if (message.type === "verbruik") {
                 const { van, tot, groep, bron = null, uurstart = null } = message;

@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decrypt, encrypt } from "./server.mjs";
 import { laadInlogApp, opruimer } from "./inlog-app.mjs";
+import { KNOPVELDEN, LIJSTVELD, createTegels } from "./tegels.mjs";
 import { loadProfielen, byPid, setField, defaultFile, NAAM_RE } from "./profielen.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,7 +44,7 @@ export async function resolvePids(file = defaultFile()) {
 }
 
 export function createLoginService(config, secrets, { fetchImpl = fetch, run = runInlogLink, runAdd = runAddUser, clock = () => Date.now(),
-    profielen = () => loadProfielen(), resolve = () => resolvePids(), app = null, chrome = false } = {}) {
+    profielen = () => loadProfielen(), resolve = () => resolvePids(), app = null, chrome = false, bijMeta = null } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const metaUrl = `${db}/profiles/${secrets.binId}/meta.json`;
     const minutes = config.inlog_min ?? 30;
@@ -69,6 +70,23 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
         if (r.status === 412) return false;
         if (!r.ok) throw new Error("http " + r.status);
         return true;
+    }
+
+    // The tiles of the meters as they are in the database: key -> text, empty when it cannot be read.
+    async function leesStatus() {
+        const r = await fetchImpl(`${db}/profiles/${secrets.binId}/status.json`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+        if (!r.ok) throw new Error("http " + r.status);
+        const tekst = node => { try { return decrypt(node.data, secrets.pairingKey); } catch { return ""; } };
+        return new Map(Object.entries(await r.json() || {}).filter(([sleutel]) => sleutel.startsWith("meter-")).map(([sleutel, node]) => [sleutel, tekst(node)]));
+    }
+
+    // The status of one profile, or null to remove it. Only this service writes these (tegels.mjs), so no ETag.
+    async function zetStatus(sleutel, status) {
+        const r = await fetchImpl(`${db}/profiles/${secrets.binId}/status/${encodeURIComponent(sleutel)}.json`, {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(status && { data: encrypt(JSON.stringify(status), secrets.pairingKey) }), signal: AbortSignal.timeout(15000)
+        });
+        if (!r.ok) throw new Error("http " + r.status);
     }
 
     // Read-modify-write on meta with the ETag, so other writers (extension, dashboard) are not overwritten.
@@ -164,7 +182,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
                         let i;
                         while ((i = buf.indexOf("\n\n")) >= 0) {
                             const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-                            if (/^event:\s*(put|patch)/m.test(ev)) { check().catch(() => {}); app?.verwerk().catch(() => {}); }
+                            if (/^event:\s*(put|patch)/m.test(ev)) { check().catch(() => {}); app?.verwerk().catch(() => {}); bijMeta?.(); }
                         }
                     }
                 } catch (e) { if (ctrl.signal.aborted) return; }
@@ -176,18 +194,25 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
         return { close: () => ctrl.abort() };
     }
 
-    return { check, startStream, kanaal: { readMeta, update } };
+    return { check, startStream, kanaal: { readMeta, update, leesStatus, zetStatus } };
 }
 
 // Called once when the service starts. Fixed order: first decide here, without the database, what is allowed; only then
 // open the stream, and only when something is. A request is never read before that. Measuring does not depend on any of this.
-export async function startInlog({ config, configPath, secrets, meters, log = console }) {
+export async function startInlog({ config, configPath, secrets, meters, koppelingen = [], vraag, bijLezen, log = console }) {
     let chrome = false;           // the Chrome routes (loginRequests, addRequests): only with their own setting, off by default
     try { chrome = config.chrome_inlog === true && loadProfielen().profielen.length > 0; } catch { log.error("usage-api: profielen.json is niet leesbaar; inloggen via Chrome staat uit"); }
     const app = laadInlogApp({ config, configPath, meters });
-    const dienst = createLoginService(config, secrets, { app, chrome });
+    let tegels = null;            // the refresh button for the meters; does nothing while no meter is on
+    const dienst = createLoginService(config, secrets, { app, chrome, bijMeta: () => { tegels.verwerk().catch(() => {}); } });
+    tegels = createTegels({ meters, koppelingen, vraag, kanaal: dienst.kanaal, vraagMinS: config.ververs_vraag_min_s ?? 120,
+        bestand: path.join(path.dirname(configPath), "tegels.json") });
+    const knop = meters.aan().length > 0;
     await app?.begin();
+    tegels.begin();
     // What is off leaves nothing in meta, so the app does not show it either.
-    opruimer(meters, dienst.kanaal, [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"])]);
-    if (chrome || app) dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
+    const veeg = opruimer(meters, dienst.kanaal, [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN), ...(knop || koppelingen.some(k => k.bron === "meter") ? [] : [LIJSTVELD])]);
+    // Without a stream: what could not be cleaned goes when the API has read the database for a question.
+    bijLezen?.(sleutels => { tegels.gezien(sleutels); veeg?.(); });
+    if (chrome || app || knop) return dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
 }

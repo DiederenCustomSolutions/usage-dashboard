@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.48.2";
+const APP_VERSION = "0.49.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -1342,7 +1342,7 @@ function getCurrentProfileContext() {
     if (pid && state.cloudProfiles && state.cloudProfiles[pid]) {
         return { profileId: pid, syncStatus: state.cloudProfiles[pid].syncStatus || {}, logs: [], isMe: false };
     }
-    return { profileId: state.myProfileId || "me", syncStatus: state.syncStatus || {}, logs: state.userLogs || [], isMe: true };
+    return { profileId: state.myProfileId || "me", syncStatus: withMeter(state.myProfileId, state.syncStatus || {}), logs: state.userLogs || [], isMe: true };
 }
 
 // Past zichtbaarheid toe op de statische cards:
@@ -2121,6 +2121,8 @@ function renderDashboardProgress() {
     try {
     if (state.selectedProfileId && state.cloudProfiles && state.cloudProfiles[state.selectedProfileId]) {
         state.syncStatus = state.cloudProfiles[state.selectedProfileId].syncStatus || { claude: null, chatgpt: null };
+    } else {
+        state.syncStatus = withMeter(state.myProfileId, state.syncStatus);
     }
 
     // --- A. CLAUDE PRO CALCULATIONS ---
@@ -2600,6 +2602,7 @@ function renderDashboardProgress() {
     } else if (secMonth) {
         secMonth.style.display = "none";
     }
+    METER_PROVIDERS.forEach(provider => meterStaticCard(provider, now));
 
     } finally {
         // Herstel altijd — ook als er een fout optrad halverwege de functie
@@ -2849,7 +2852,7 @@ function measuringSources(cloud = state.cloudProfiles) {
     if (includeLocal) {
         const id = state.myProfileId || "local";
         const remote = sources[id];
-        const syncStatus = cs2NewerSyncStatus(remote?.syncStatus, local);
+        const syncStatus = withMeter(id, cs2NewerSyncStatus(remote?.syncStatus, local));
         sources[id] = {
             ...remote,
             label: viewer ? "Measuring source" : state.myProfileLabel || "This profile",
@@ -2898,7 +2901,10 @@ function renderAccounts() {
                 (errorProvider === provider || (errorProvider === "codex" && provider === "chatgpt"))) {
                 flags.push("Logged out?");
             }
+            const mark = meterMark(profile, provider);
+            if (mark && mark.failed) flags.push(mark.login ? "Login expired" : "Measuring failed");
             rows.push({
+                failed: !!mark && mark.failed,
                 name: `${profile.label} · ${PROVIDER_META[provider].name}`,
                 headroom: capacity.length ? Math.max(0, Math.min(100, ...capacity)) : null,
                 session: used("session"), week: used("week"), month: used("month"),
@@ -2908,10 +2914,11 @@ function renderAccounts() {
         });
     });
     rows.sort((a, b) => (b.headroom ?? -1) - (a.headroom ?? -1) || a.name.localeCompare(b.name));
-    document.getElementById("accounts-body").innerHTML = rows.map((r, index) => {
+    const bestRow = rows.find(r => r.headroom !== null && !r.failed);
+    document.getElementById("accounts-body").innerHTML = rows.map(r => {
         const bar = r.headroom === null ? "—" :
             `<progress max="100" value="${r.headroom}" aria-label="Remaining capacity"></progress> ${Math.round(r.headroom)}%`;
-        const best = index === 0 && r.headroom !== null ? '<span class="account-flag best">Best</span> ' : "";
+        const best = r === bestRow ? '<span class="account-flag best">Best</span> ' : "";
         const flags = r.flags.map(flag => `<span class="account-flag">${escapeHtmlSafe(flag)}</span>`).join(" ");
         return `<tr><th scope="row">${escapeHtmlSafe(r.name)}${r.month === "—" ? "" : `<small>Month used ${r.month}</small>`}</th>
             <td>${r.session}</td><td>${bar}</td><td>${r.week}</td><td>${escapeHtmlSafe(r.next)}</td><td>${best}${flags}</td></tr>`;
@@ -4301,7 +4308,7 @@ function refreshAll(fromButton) {
         const metaRead = fromButton && cs2IsFirebase(client) && client.binId && client.pairingKey
             ? cs2ReadEnc(client, "meta") : undefined;
         if (fromButton) loadCloudUserData(true, metaRead);
-        requestRemoteRefresh(metaRead);
+        requestRemoteRefresh(metaRead, fromButton);
     } else {
         triggerSyncNow("claude");
         setTimeout(() => triggerSyncNow("chatgpt"), 1000); // Stagger to prevent browser throttling
@@ -4311,7 +4318,7 @@ function refreshAll(fromButton) {
         if ((hasProviderData("antigravity", state.syncStatus, []) || (state.syncStatus && state.syncStatus.ended && state.syncStatus.ended.antigravity)) && isBlockVisible("antigravity")) {
             setTimeout(() => triggerSyncNow("antigravity"), 2500);
         }
-        requestRefreshFromOtherPcs();
+        requestRefreshFromOtherPcs(fromButton);
     }
 }
 
@@ -4629,9 +4636,12 @@ function mergeNewerProfiles(current, incoming) {
     const out = {};
     for (const pid of Object.keys(incoming || {})) {
         const n = incoming[pid] || {}, o = (current || {})[pid];
-        if (!o) { out[pid] = n; continue; }
+        // Another source leads since then: nothing of the previous one may stay.
+        if (!o || METER_PROVIDERS.some(p => (meterMark(o, p) || {}).key !== (meterMark(n, p) || {}).key)) { out[pid] = n; continue; }
         const merged = Object.assign({}, n, { syncStatus: cs2NewerSyncStatus(o.syncStatus, n.syncStatus) });
         if ((o.lastSeen || 0) > (n.lastSeen || 0)) merged.lastSeen = o.lastSeen;
+        // Only the server writes the figure of a meter: what it says now counts, also when it is older.
+        METER_PROVIDERS.filter(p => meterMark(n, p)).forEach(p => { merged.syncStatus[p] = n.syncStatus[p]; });
         out[pid] = merged;
     }
     return out;
@@ -4653,6 +4663,108 @@ function cs2UpdateEnc(config, sub, mutator, attempts = 5, read = cs2ReadEnc(conf
 // Plain overschrijf (volledige inhoud bekend) — voor archive.
 function cs2PutEnc(config, sub, obj) {
     return cs2WriteEnc(config, sub, obj, null).then(() => true);
+}
+
+/* A meter on the server (agent-api/tegels.mjs) writes status/meter-<account> in the form of a profile, plus
+   meter: { dienst, fout, voor }. With voor its figures take the place of what the Chrome of that profile measured:
+   same tile, same place, same name, and nothing of Chrome fills in. Without it the meter gets a tile of its own.
+   The server lists its tiles in meta.meterTegels. A tile that is not in it, or says something else, does not count.
+   Only numbers, times and known codes are taken over from the database. In the app: profile.meters[provider], a mark for
+   each service whose meter leads. */
+const METER_PROVIDERS = ["chatgpt", "antigravity"];
+const METER_KEY_RE = /^meter-[A-Za-z0-9_-]{1,200}$/;
+const meterMark = (profile, provider) => (profile && profile.meters && profile.meters[provider]) || null;
+const meterNumber = v => (typeof v === "number" && Number.isFinite(v) ? v : null);
+function meterLimits(s) {
+    const out = {};
+    if (!s || typeof s !== "object") return out;
+    ["pctRemaining5h", "pctRemainingWeekly"].forEach(k => { const v = meterNumber(s[k]); if (v !== null) out[k] = Math.max(0, Math.min(100, v)); });
+    ["reset5hAbsoluteTs", "resetWeeklyAbsoluteTs"].forEach(k => { const v = meterNumber(s[k]); if (v !== null) out[k] = v; });
+    return out;
+}
+// What Chrome knows and a meter does not measure stays: the use per model and the name of the account. No limits.
+const CHROME_EXTRAS = ["account", "plan", "modelUsage", "modelUsageLog", "modelUsageLimitRises"];
+function withChromeExtras(sync, chromeSync) {
+    const out = { ...sync };
+    CHROME_EXTRAS.forEach(k => { if (chromeSync && chromeSync[k] !== undefined) out[k] = chromeSync[k]; });
+    return out;
+}
+function placeMeterTiles(profiles, listed) {
+    const has = (o, k) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
+    const out = {}, own = pid => has(profiles, pid);
+    // The marks are made here only, whatever the database says.
+    for (const pid of Object.keys(profiles)) if (!pid.startsWith("meter-")) out[pid] = { ...profiles[pid], meters: undefined };
+    for (const pid of Object.keys(profiles).filter(p => METER_KEY_RE.test(p))) {
+        const node = profiles[pid], info = node && node.meter, provider = info && info.dienst;
+        if (!METER_PROVIDERS.includes(provider)) continue;
+        const set = has(listed, pid) ? listed[pid] : null;
+        if (!set || set.dienst !== provider || (set.voor || null) !== (info.voor || null)) continue;
+        const raw = (node.syncStatus && node.syncStatus[provider]) || {};
+        const sync = { ...meterLimits(raw), source: "meter", lastSynced: meterNumber(raw.lastSynced) || 0 };
+        if (raw.thirdParty) sync.thirdParty = meterLimits(raw.thirdParty);
+        const credits = raw.resetCredits;
+        if (credits && Number.isInteger(credits.count) && credits.count > 0) {
+            sync.resetCredits = { count: credits.count, items: (Array.isArray(credits.items) ? credits.items : []).slice(0, 100)
+                .filter(i => i && typeof i === "object").map(i => ({ title: typeof i.title === "string" ? i.title.slice(0, 80) : "", expiresAt: meterNumber(i.expiresAt) })) };
+        }
+        const mark = { key: pid, failed: !!info.fout, login: info.fout === "login" };
+        const lastSeen = meterNumber(node.lastSeen) || 0;
+        const target = typeof info.voor === "string" && !info.voor.startsWith("meter-") && own(info.voor) ? out[info.voor] : null;
+        if (!target) {
+            out[pid] = { label: typeof node.label === "string" ? node.label.slice(0, 40) : "", lastSeen, syncStatus: { [provider]: sync }, meters: { [provider]: mark } };
+            continue;
+        }
+        const syncStatus = { ...(target.syncStatus || {}), [provider]: withChromeExtras(sync, (target.syncStatus || {})[provider]) };
+        if (provider === "chatgpt") delete syncStatus.codex;           // the month limit, also measured by Chrome
+        if (syncStatus.ended) { syncStatus.ended = { ...syncStatus.ended }; delete syncStatus.ended[provider]; }
+        const chromeError = target.lastError && (target.lastError.provider === provider || (provider === "chatgpt" && target.lastError.provider === "codex"));
+        out[info.voor] = { ...target, syncStatus, meters: { ...target.meters, [provider]: mark }, lastError: chromeError ? undefined : target.lastError };
+    }
+    return out;
+}
+
+// The profile of this extension shows what it measured itself, except for the service whose meter leads.
+function withMeter(pid, syncStatus) {
+    const cloud = (state.cloudProfiles || {})[pid], providers = METER_PROVIDERS.filter(p => meterMark(cloud, p));
+    if (!providers.length) return syncStatus;
+    const out = { ...syncStatus };
+    if (out.ended) out.ended = { ...out.ended };
+    providers.forEach(provider => {
+        out[provider] = withChromeExtras(cloud.syncStatus[provider], syncStatus && syncStatus[provider]);
+        if (provider === "chatgpt") delete out.codex;
+        if (out.ended) delete out.ended[provider];
+    });
+    return out;
+}
+
+// Whose figures the fixed cards show: the chosen profile, else this one, else the only one there is.
+function shownProfile() {
+    const cloud = state.cloudProfiles || {}, ids = Object.keys(cloud);
+    return cloud[state.selectedProfileId] || cloud[state.myProfileId] || (!state.myProfileId && ids.length === 1 ? cloud[ids[0]] : null);
+}
+
+// The fixed cards of a single profile: the same rule as on its tile, only a note when something is off.
+function meterStaticCard(provider, now) {
+    const card = document.getElementById(`card-${provider}`), time = document.getElementById(`sync-time-${provider}`);
+    if (!card || !time) return;
+    const profile = shownProfile(), mark = meterMark(profile, provider);
+    const byMeter = !!mark, note = byMeter ? meterNote(mark, profile.syncStatus[provider], now) : "";
+    if (byMeter) time.innerText = note;
+    time.closest(".sync-status-indicator").style.display = byMeter && !note ? "none" : "flex";
+    card.querySelectorAll(".badge, .btn-sync-now, .sync-status-indicator .fa-circle-check").forEach(el => { el.style.display = byMeter ? "none" : ""; });
+}
+
+const METER_OLD_MS = 60 * 60000;
+// Pure: what the tile of a meter says. Nothing when all is well. A login that expired gets its button in inlogTegelRegel.
+function meterNote(mark, sync, now) {
+    if (mark.failed) return mark.login ? "Login expired" : "Measuring failed";
+    const passed = [sync, sync.thirdParty].some(s => s && [s.reset5hAbsoluteTs, s.resetWeeklyAbsoluteTs].some(t => t && t <= now));
+    if (!sync.lastSynced) return "Not measured yet";
+    return (passed || now - sync.lastSynced > METER_OLD_MS) ? `Measured ${formatTimeAgo(sync.lastSynced)}` : "";
+}
+function meterNoteHTML(profile, provider, sync, now) {
+    const note = inlogTegelRegel(profile.id, provider) ? "" : meterNote(meterMark(profile, provider), sync, now);
+    return note ? `<div class="sync-status-indicator mb-2"${meterMark(profile, provider).failed ? ' style="color:var(--accent-red)"' : ""}><span>${escapeHtmlSafe(note)}</span></div>` : "";
 }
 
 // Lees de hele status-collectie -> {pid: statusObj}.
@@ -4707,12 +4819,13 @@ function cs2ReadState(config, metaRead) {
         const hasV2 = meta.schema === CS2_SCHEMA || Object.keys(statusProfiles).length > 0;
         if (hasV2) {
             return {
-                profiles: statusProfiles,
+                profiles: placeMeterTiles(statusProfiles, meta.meterTegels),
                 dashboardConfig: meta.dashboardConfig,
                 refreshRequested: meta.refreshRequested,
                 refreshRequestedAt: meta.refreshRequestedAt,
                 refreshClaimedBy: meta.refreshClaimedBy,
                 refreshClaimedAt: meta.refreshClaimedAt,
+                meterAnsweredAt: meterNumber(meta.meterAntwoordAt) || 0,
                 clients: meta.clients || {},   // kijk-apparaten (telefoon/browser) + hun versie
                 loginRequests: meta.loginRequests || {},
                 loginLinks: meta.loginLinks || {},
@@ -4793,11 +4906,12 @@ let retryTimeoutId = null;
    meteen waar het knelt.
    -------------------------------------------------------------------------- */
 // Most recent measurement time across all profiles and providers.
+// Measured by a Chrome; the meters on the server answer for themselves.
 function newestProfileSync(profiles) {
     let newest = 0;
     for (const profile of Object.values(profiles || {})) {
         for (const status of Object.values((profile && profile.syncStatus) || {})) {
-            if (status && status.lastSynced > newest) newest = status.lastSynced;
+            if (status && status.source !== "meter" && status.lastSynced > newest) newest = status.lastSynced;
         }
     }
     return newest;
@@ -4814,11 +4928,13 @@ function aggregateProfileSyncStatus(profiles) {
     const now = Date.now();
 
     for (const [, profile] of Object.entries(profiles)) {
-        const age = now - (profile.lastSeen || 0);
-        if (age > staleThresholdMs) continue; // Verouderd profiel overslaan
+        // Verouderd profiel overslaan; het cijfer van een meter blijft staan, met zijn leeftijd.
+        const stale = now - (profile.lastSeen || 0) > staleThresholdMs;
+        if (stale && !profile.meters) continue;
+        const use = provider => !stale || !!meterMark(profile, provider);
 
         // Claude
-        if (profile.syncStatus && profile.syncStatus.claude) {
+        if (use("claude") && profile.syncStatus && profile.syncStatus.claude) {
             const c = profile.syncStatus.claude;
             const cPct = c.pctRemaining !== undefined ? c.pctRemaining : 100;
             const bPct = bestClaude && bestClaude.pctRemaining !== undefined ? bestClaude.pctRemaining : 100;
@@ -4828,7 +4944,7 @@ function aggregateProfileSyncStatus(profiles) {
             }
         }
         // ChatGPT
-        if (profile.syncStatus && profile.syncStatus.chatgpt) {
+        if (use("chatgpt") && profile.syncStatus && profile.syncStatus.chatgpt) {
             const g = profile.syncStatus.chatgpt;
             const gPct = g.pctRemaining5h !== undefined ? g.pctRemaining5h : 100;
             const curPct = bestChatgpt && bestChatgpt.pctRemaining5h !== undefined ? bestChatgpt.pctRemaining5h : 100;
@@ -4837,7 +4953,7 @@ function aggregateProfileSyncStatus(profiles) {
             }
         }
         // Gemini
-        if (profile.syncStatus && profile.syncStatus.gemini) {
+        if (use("gemini") && profile.syncStatus && profile.syncStatus.gemini) {
             const gm = profile.syncStatus.gemini;
             const gmPct = gm.pctRemaining5h ?? gm.pctRemaining ?? (gm.limitReached ? 0 : 100);
             const curPct = bestGemini ? (bestGemini.pctRemaining5h ?? bestGemini.pctRemaining ?? (bestGemini.limitReached ? 0 : 100)) : 100;
@@ -4846,7 +4962,7 @@ function aggregateProfileSyncStatus(profiles) {
             }
         }
         // Antigravity
-        if (profile.syncStatus && profile.syncStatus.antigravity) {
+        if (use("antigravity") && profile.syncStatus && profile.syncStatus.antigravity) {
             const ag = profile.syncStatus.antigravity;
             const agPct = ag.pctRemaining5h ?? ag.pctRemaining ?? 100;
             const curPct = bestAntigravity ? (bestAntigravity.pctRemaining5h ?? bestAntigravity.pctRemaining ?? 100) : 100;
@@ -4855,7 +4971,7 @@ function aggregateProfileSyncStatus(profiles) {
             }
         }
         // Z.Ai
-        if (profile.syncStatus && profile.syncStatus.zai) {
+        if (use("zai") && profile.syncStatus && profile.syncStatus.zai) {
             const z = profile.syncStatus.zai;
             const zPct = z.pctRemaining5h !== undefined ? z.pctRemaining5h : 100;
             const curPct = bestZai && bestZai.pctRemaining5h !== undefined ? bestZai.pctRemaining5h : 100;
@@ -5211,7 +5327,8 @@ function getAllProfilesForGrid() {
         out.push({
             id: myId,
             label: state.myProfileLabel || "This device",
-            syncStatus: state.syncStatus || {},
+            syncStatus: withMeter(myId, state.syncStatus || {}),
+            meters: cloud[myId] && cloud[myId].meters,
             lastSeen: (cloud[myId] && cloud[myId].lastSeen) || Date.now(),
             isMe: true
         });
@@ -5222,6 +5339,7 @@ function getAllProfilesForGrid() {
             id,
             label: cloud[id].label || id,
             syncStatus: cloud[id].syncStatus || {},
+            meters: cloud[id].meters,
             lastSeen: cloud[id].lastSeen || 0,
             // Only the "not logged in" error reaches the tile (it gets the Log in button, v0.34.0).
             lastError: loginErrorNeedsLogin(cloud[id].lastError) ? cloud[id].lastError : undefined,
@@ -5592,6 +5710,7 @@ function buildSnapshotCard(provider, profile) {
     const usedNum = 100 - pctNum;
     const r = 60, circ = 2 * Math.PI * r;
     const offset = circ - (usedNum / 100) * circ;
+    const byMeter     = !!meterMark(profile, provider);
     const onlineSt    = profileOnlineStatus(profile.lastSeen);
     const lastSynced  = sync.lastSynced ? formatTimeAgo(sync.lastSynced) : "—";
     const customLabel = getBlockLabel(profile.id, provider);
@@ -5620,6 +5739,7 @@ function buildSnapshotCard(provider, profile) {
         : "";
     const ringIs5h = ringSec?.period === "session";
     const weekHTML = weekOnly ? "" : weekDonutHTML(meta.cls, weekSec);
+    const meterCredits = byMeter && provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : "";
 
     return `
     <div class="glass-panel provider-card ${meta.cls}-card mp-card" data-tile-key="${escapeHtmlSafe(tileKey(profile.id, provider))}">
@@ -5638,7 +5758,7 @@ function buildSnapshotCard(provider, profile) {
                     ${accountLine}
                 </div>
             </div>
-            <span class="badge badge-${meta.cls}">Scraped</span>
+            ${byMeter ? "" : `<span class="badge badge-${meta.cls}">Scraped</span>`}
         </div>
         ${agSwitchHTML}
         <div class="progress-visualization">
@@ -5657,7 +5777,7 @@ function buildSnapshotCard(provider, profile) {
             </div>
         </div>
         <div class="card-stats">
-            <div class="sync-status-indicator mb-2"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${onlineSt.color};margin-right:5px;flex-shrink:0;"></span><span>${profile.isMe ? "Tab sync" : "Last seen"}: ${lastSynced}</span>${provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : ""}</div>
+            ${byMeter ? `${meterNoteHTML(profile, provider, sync, now)}${meterCredits ? `<div class="sync-status-indicator mb-2">${meterCredits}</div>` : ""}` : `<div class="sync-status-indicator mb-2"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${onlineSt.color};margin-right:5px;flex-shrink:0;"></span><span>${profile.isMe ? "Tab sync" : "Last seen"}: ${lastSynced}</span>${provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : ""}</div>`}
             ${errorInfo}
             ${inlogTegelRegel(profile.id, provider)}
             ${sectionsHTML}
@@ -6651,6 +6771,7 @@ function applyDesktopCloudDoc(doc) {
     }
     migrateLocalConfigOnce();
     renderProfileBar();
+    renderDashboardProgress();
     applyBlockVisibility();
     renderMultiProfileCards();
 }
@@ -6969,7 +7090,19 @@ function triggerSyncRetry() {
 
 // Phone client: request PC to execute scraping remotely by writing trigger flag to Cloud Bin
 let remoteRefreshInFlight = false;
-function requestRemoteRefresh(metaRead) {
+// The meters on the server measure for the button only: opening the app never starts one.
+const meterTileShown = () => Object.values(state.cloudProfiles || {}).some(p => p && p.meters);
+const chromeSyncedAt = sync => (sync && sync.source !== "meter" && sync.lastSynced) || 0;
+// asked: called when the server will answer. With all meters off nobody does, so then there is nothing to wait for.
+function askMeters(m, at, fromButton, asked) {
+    if (fromButton && m.meterKnop === true) {
+        m.meterRefreshAt = at;
+        if (meterTileShown()) asked();
+    }
+    return m;
+}
+
+function requestRemoteRefresh(metaRead, fromButton) {
     const syncClient = isSyncClient();
     if (!syncClient || !syncClient.binId || !syncClient.pairingKey) return;
 
@@ -6982,6 +7115,7 @@ function requestRemoteRefresh(metaRead) {
     }
     remoteRefreshInFlight = true;
     setRefreshStatus("requesting");
+    const askedAt = Date.now();
     showToast(`<i class="fa-solid fa-signal fa-fade"></i> Requesting remote PC sync...`);
 
     // Baseline: laatste sync-timestamps uit de huidige (geaggregeerde) state.
@@ -6989,8 +7123,10 @@ function requestRemoteRefresh(metaRead) {
     // vertrouwen op de refreshRequested-vlag (immuun voor caching/read-after-write).
     const baseline = {
         claude:  state.syncStatus?.claude?.lastSynced  || 0,
-        chatgpt: state.syncStatus?.chatgpt?.lastSynced || 0,
-        newest:  newestProfileSync(state.cloudProfiles)
+        chatgpt: chromeSyncedAt(state.syncStatus?.chatgpt),
+        newest:  newestProfileSync(state.cloudProfiles),
+        // With the tile of a meter on the screen, the button is done when the server has answered too.
+        meterAskedAt: 0
     };
 
     const proceed = () => {
@@ -7014,8 +7150,8 @@ function requestRemoteRefresh(metaRead) {
     if (cs2IsFirebase(syncClient)) {
         const writes = [
             cs2UpdateEnc(syncClient, "meta", (m) => {
-                m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = Date.now();
-                m.refreshClaimedBy = null; m.refreshClaimedAt = null; return m;
+                m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = askedAt;
+                m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, askedAt, fromButton, () => { baseline.meterAskedAt = askedAt; });
             }, 5, metaRead)
         ];
         if (CS2_WRITE_LEGACY) {
@@ -7041,15 +7177,22 @@ function requestRemoteRefresh(metaRead) {
 
 // Refresh button on a PC: the overview also shows the cards of other PCs, so ask them to
 // measure as well. This PC just measured itself, so it marks the request as already handled.
-function requestRefreshFromOtherPcs() {
+function requestRefreshFromOtherPcs(fromButton) {
     DB.get(["lt_sync_config"], (res) => {
         const config = res.lt_sync_config;
         if (!config || !config.enabled || !config.binId || !config.pairingKey || !cs2IsFirebase(config)) return;
         const reqTime = Date.now();
         DB.set({ lt_last_handled_refresh_at: reqTime });
+        let asked = false;
         cs2UpdateEnc(config, "meta", (m) => {
             m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = reqTime;
-            m.refreshClaimedBy = null; m.refreshClaimedAt = null; return m;
+            m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, reqTime, fromButton, () => { asked = true; });
+        }).then(() => {
+            // The stream brings the new figures; one look after the wait tells whether the server answered at all.
+            if (!asked) return;
+            setTimeout(() => cs2ReadEnc(config, "meta").then(({ obj }) => {
+                if (!((meterNumber(obj.meterAntwoordAt) || 0) >= reqTime)) showToast(NO_ANSWER_TOAST);
+            }).catch(() => showToast(NO_ANSWER_TOAST)), NO_ANSWER_MS);
         }).catch(err => console.error("[USAGE DASHBOARD] Refresh request to other PCs failed:", err));
     });
 }
@@ -7112,6 +7255,8 @@ function publishPwaPresence(force = false) {
     }).catch(() => { /* aanwezigheid is nooit belangrijk genoeg om iets te laten falen */ });
 }
 
+const NO_ANSWER_TOAST = `<i class="fa-solid fa-triangle-exclamation" style="color: var(--accent-yellow);"></i> No answer. Showing older figures`;
+const NO_ANSWER_MS = 90 * 1000;
 let fastPollIntervalId = null;
 let fastPollAttempts = 0;
 
@@ -7135,6 +7280,7 @@ function startFastPollingForRemoteSync(baseline) {
         if (icon) icon.classList.add("fa-spin");
     }
 
+    let meterAnswered = false;
     // Interne helper: verwerk een cloud-lees-resultaat en retourneer true als sync klaar is.
     function processPollResult(doc) {
         if (!doc) return false;
@@ -7142,7 +7288,7 @@ function startFastPollingForRemoteSync(baseline) {
             ? aggregateProfileSyncStatus(doc.profiles)
             : (doc.syncStatus || { claude: null, chatgpt: null });
         const cloudClaude  = aggregated.claude?.lastSynced  || 0;
-        const cloudChatgpt = aggregated.chatgpt?.lastSynced || 0;
+        const cloudChatgpt = chromeSyncedAt(aggregated.chatgpt);
         const flagCleared  = !doc.refreshRequested;
         // Any PC with a newer measurement counts (v0.27.7): with two PCs on the same account the
         // card may show the other PC's figure, which made the phone wait for the slow path.
@@ -7154,7 +7300,11 @@ function startFastPollingForRemoteSync(baseline) {
             setRefreshStatus("scraping");
         }
 
-        if (flagCleared && freshScrape) {
+        const meterAskedAt = (baseline && baseline.meterAskedAt) || 0;
+        // Both when both are on the screen. Nothing but meters: then there is no pc to wait for.
+        const onlyMeters = meterTileShown() && !newestProfileSync(doc.profiles);
+        meterAnswered = !meterAskedAt || doc.meterAnsweredAt >= meterAskedAt;
+        if (meterAnswered && (onlyMeters || (flagCleared && freshScrape))) {
             state.cloudClients = doc.clients || {};
             if (doc.profiles && Object.keys(doc.profiles).length) {
                 state.cloudProfiles = mergeNewerProfiles(state.cloudProfiles, doc.profiles);
@@ -7172,7 +7322,7 @@ function startFastPollingForRemoteSync(baseline) {
             updateUI();
             updateMobileSyncIndicator(true);
             setRefreshStatus("done");
-            showToast(`<i class="fa-solid fa-circle-check" style="color: var(--accent-green);"></i> Data synced live from your PC!`);
+            showToast(`<i class="fa-solid fa-circle-check" style="color: var(--accent-green);"></i> ${meterTileShown() ? "Data synced!" : "Data synced live from your PC!"}`);
             return true;
         }
         return false;
@@ -7191,6 +7341,11 @@ function startFastPollingForRemoteSync(baseline) {
             clearInterval(fastPollIntervalId);
             fastPollIntervalId = null;
             stopSpinners();
+            if (baseline && baseline.meterAskedAt && !meterAnswered) {        // no slow retries: the button asks again
+                setRefreshStatus("idle");
+                showToast(NO_ANSWER_TOAST);
+                return;
+            }
             setRefreshStatus("timeout");
             showToast(`<i class="fa-solid fa-triangle-exclamation" style="color: var(--accent-yellow);"></i> PC not responding yet — retrying slowly…`);
 

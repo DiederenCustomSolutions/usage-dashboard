@@ -152,13 +152,17 @@ function zonderVenster({ venster, vastgesteld_op }, rijen, { now, foutcode }) {
     };
 }
 
+// On its meter alone nothing else may fill in: after a failed attempt an earlier figure is no longer certain.
+const naPoging = (venster, strikt) => strikt && venster?.betrouwbaar && venster.foutcode
+    ? { ...venster, betrouwbaar: false, onbetrouwbaar_omdat: `meten mislukt: ${venster.foutcode}` } : venster;
+
 function poging(rijen) {
     const laatste = rijen.reduce((a, b) => !a || b.laatst_geprobeerd > a.laatst_geprobeerd ? b : a, null);
     return laatste && { op: iso(ms(laatste.laatst_geprobeerd)), pc: laatste.pc,
         laatst_gelukt: iso(ms(laatste.laatst_gelukt)), foutcode: laatste.foutcode };
 }
 
-// stand.vensters: per window its rows, see actueel(). stand.zonder: see nietInAbonnement().
+// stand.vensters: per window its rows, see actueel(). stand.zonder: see nietInAbonnement(). stand.alleenMeter: accounts, see naPoging().
 export function quota(stand, { now, maxMin = 15, account = null, dienst = null, venster = null }) {
     const bekend = new Map(stand.accounts.map(rij => [rij.id, rij]));
     // A meter that never succeeded has no row in accounts.
@@ -176,7 +180,7 @@ export function quota(stand, { now, maxMin = 15, account = null, dienst = null, 
             const namen = [...eigen.map(([v]) => v.venster), ...(stand.zonder ?? []).filter(z => z.account === rij.id).map(z => z.venster)];
             const vensters = [...new Set(namen)].sort().filter(naam => venster === null || naam === venster).map(naam => {
                 const rijen = eigen.find(([v]) => v.venster === naam) ?? [], zonder = nietInAbonnement(stand.zonder, rij.id, naam);
-                return zonder ? zonderVenster(zonder, rijen, opties) : rijen.length ? actueel(rijen, opties) : null;
+                return naPoging(zonder ? zonderVenster(zonder, rijen, opties) : rijen.length ? actueel(rijen, opties) : null, stand.alleenMeter?.has(rij.id));
             }).filter(Boolean);
             const melding = [
                 rij.beeindigd_op ? "abonnement beëindigd" : null,
@@ -304,7 +308,7 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
     const zonder = nietInAbonnement(data.zonder, account, venster);
     return {
         nu: iso(now), account, venster, per, van: iso(begin), tot: iso(eind),
-        stand: zonder ? zonderVenster(zonder, huidig, opties) : huidig.length ? actueel(huidig, opties) : null,
+        stand: naPoging(zonder ? zonderVenster(zonder, huidig, opties) : huidig.length ? actueel(huidig, opties) : null, data.alleenMeter),
         laatste_poging: laatste,
         ...(!huidig.length ? { melding: "dit account of venster is nooit gemeten" }
             : vakken.some(vak => vak.metingen) ? {} : { melding: "geen metingen in deze periode" }),

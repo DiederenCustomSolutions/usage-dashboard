@@ -18,6 +18,7 @@ import { createGzip } from "node:zlib";
 import { pcVoorToken } from "./inname-token.mjs";
 import { utcTijd } from "./utc-tijd.mjs";
 import { createMeters } from "./meters.mjs";
+import { BRONNEN, leesBronnen, meterCijfers } from "./bronnen.mjs";
 import { leesNietInAbonnement, trendPeriode, verloopOk } from "./stand.mjs";
 
 const HOME = os.homedir();
@@ -68,11 +69,27 @@ export function buildUsage(profiles, config, { now = Date.now(), readOk = true, 
 }
 
 // ---------------------------------------------------------------------------
+// An account whose meter leads, in the same form. quota: its answer of /v1/quota. onbetrouwbaar_omdat is extra: nothing
+// else fills in here, so an unreliable figure says why.
+export function buildMeterAccount(def, quota, { now, staleMin }) {
+    const { vensters, op, bron, reden } = meterCijfers(quota, { now, maxMin: staleMin });
+    const venster = (...namen) => {
+        const v = namen.map(naam => vensters[naam]).find(Boolean);
+        return v ? { gebruikt_pct: used(100 - v.pct), reset: v.reset } : null;
+    };
+    return {
+        id: def.id, naam: def.naam, eigenaar: def.eigenaar, dienst: def.dienst, abonnement: def.abonnement,
+        vijf_uur: venster("5u", "gemini:5u"), week: venster("week", "gemini:week"),
+        bron, laatst_gezien: op, betrouwbaar: reden === null, onbetrouwbaar_omdat: reden
+    };
+}
+
+// ---------------------------------------------------------------------------
 // Data access: one GET of the status collection, short timeout, cached on disk.
 
 // SQLite is synchronous: keep all disk access off the HTTP thread. Messages are
 // processed in order, so a history query also waits for previously queued writes.
-function createHistory(historyFile, config, backupMap) {
+function createHistory(historyFile, config, backupMap, koppelingen) {
     const unavailable = () => ({ metingen: [], fout: "geen historie" });
     let worker = null, disabled = !historyFile, nextId = 0;
     let stopping = Promise.resolve();
@@ -92,7 +109,7 @@ function createHistory(historyFile, config, backupMap) {
         if (worker) return true;
         try {
             worker = new Worker(new URL("./historie-worker.mjs", import.meta.url), {
-                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts, zonder }, stderr: true
+                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts, zonder, koppelingen }, stderr: true
             });
             // Failures are reported explicitly; do not forward experimental
             // SQLite warnings or duplicate worker diagnostics to stderr.
@@ -162,14 +179,18 @@ function createHistory(historyFile, config, backupMap) {
     };
 }
 
-export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock } = {}) {
+export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock, meetEen } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const url = sub => `${db}/profiles/${secrets.binId}/${sub}.json`;
     let cache = null; // { profiles, readAt }
     let cacheWriteFailed = false;
     let lastRefreshAsk = 0;
-    const history = createHistory(historyFile, config, backupMap);
-    const meters = createMeters(config.meters, history, { clock });
+    const { lijst: koppelingen, fouten } = leesBronnen(config);
+    for (const fout of fouten) console.error(`usage-api: config: ${fout}`);
+    const opMeter = koppelingen.filter(k => k.bron === "meter");
+    const viaChrome = config.accounts.filter(def => !opMeter.some(k => k.account === def.id));
+    const history = createHistory(historyFile, config, backupMap, koppelingen);
+    const meters = createMeters(config.meters, history, { clock, meetEen });
     if (cacheFile) { try { cache = JSON.parse(fs.readFileSync(cacheFile, "utf8")); } catch (e) { cache = null; } }
 
     async function getJson(u, timeoutMs, headers = {}) {
@@ -182,8 +203,10 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         } finally { clearTimeout(t); }
     }
 
+    let gelezen = null;           // inlog.mjs: which names are in the status, after every read
     async function readProfiles() {
         const { body } = await getJson(url("status"), config.leestijd_ms ?? 1500);
+        gelezen?.(Object.keys(body || {}));
         const profiles = {};
         for (const [pid, node] of Object.entries(body || {})) {
             if (node && node.data) { try { profiles[pid] = JSON.parse(decrypt(node.data, secrets.pairingKey)); } catch (e) { /* unreadable node */ } }
@@ -226,7 +249,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         } catch (e) { /* the next request asks again */ }
     }
 
-    const measurementsOf = profiles => config.accounts.map(def =>
+    const measurementsOf = profiles => viaChrome.map(def =>
         profiles[def.profiel]?.syncStatus?.[def.dienst]?.lastSynced || 0);
 
     // ?ververs=1 (een knop, zoals Ververs in de werklijst): nu meten en kort wachten op de nieuwe meting.
@@ -248,22 +271,46 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         return false;
     }
 
+    // The same button for the accounts on their meter: only those are measured, within the limits of meters.mjs. What takes
+    // longer than the wait goes on and is there at the next question.
+    let laatsteMeting = -Infinity;
+    async function meetNu() {
+        // A failed measurement has no five minutes: the same limit as the button in the app.
+        const nu = (clock ?? Date.now)();
+        if (nu - laatsteMeting < 120000) return false;
+        laatsteMeting = nu;
+        const wacht = new Promise(r => setTimeout(r, (config.ververs_wacht_s ?? 15) * 1000, null).unref());
+        const uit = (await Promise.race([meters.meet(opMeter.map(k => k.meter)), wacht]))?.meters;
+        return !!uit && uit.length === opMeter.length && uit.every(m => m.uitkomst !== "mislukt") && uit.some(m => m.uitkomst === "gemeten");
+    }
+    async function ververs1(now) {
+        const wegen = [...(viaChrome.length || !opMeter.length ? [fresh(now)] : []), ...(opMeter.length ? [meetNu()] : [])];
+        return (await Promise.all(wegen)).every(Boolean);
+    }
+
     async function usage(now = Date.now(), { ververs = false } = {}) {
+        const begonnen = Date.now();
         let readOk = true, ververst = null;
-        if (ververs) { ververst = await fresh(now); }
+        if (ververs) { ververst = await ververs1(now); }
         else if (!cache || now - cache.readAt > (config.cache_s ?? 20) * 1000) {
             try {
                 await readAndStore(now);
             } catch (e) { readOk = false; }
         }
         const result = buildUsage(cache ? cache.profiles : {}, config, { now, readOk, readAt: cache ? cache.readAt : now });
-        if (!readOk) result.fout = cache ? "database niet bereikbaar; laatste bekende waarden" : "database niet bereikbaar; nog geen waarden";
+        if (!readOk && (viaChrome.length || !opMeter.length)) result.fout = cache ? "database niet bereikbaar; laatste bekende waarden" : "database niet bereikbaar; nog geen waarden";
         if (ververst !== null) result.ververst = ververst;
-        const newest = Math.max(0, ...result.accounts.map(a => (a.laatst_gezien ? Date.parse(a.laatst_gezien) : 0)));
-        if (readOk && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
+        const chromeStand = result.accounts.filter(a => viaChrome.some(def => def.id === a.id));
+        for (const { account } of opMeter) {
+            const i = result.accounts.findIndex(a => a.id === account), nu = now + Date.now() - begonnen;
+            const quota = await history.limieten("quota", { now: nu, maxMin: config.betrouwbaar_max_min ?? 15, account, dienst: null, venster: null });
+            result.accounts[i] = buildMeterAccount(config.accounts[i], quota.accounts?.[0], { now: nu, staleMin: config.betrouwbaar_max_min ?? 15 });
+        }
+        const newest = Math.max(0, ...chromeStand.map(a => (a.laatst_gezien ? Date.parse(a.laatst_gezien) : 0)));
+        if (readOk && (viaChrome.length || !opMeter.length) && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: meters.meet, meters, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, bijLezen: fn => { gelezen = fn; }, close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -364,14 +411,17 @@ const utcDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Dat
 // Read-only answers from the limit tables. Returns { fout } for a bad question, else { antwoord }.
 async function limietAntwoord(u, now, store, maxMin) {
     const soort = u.pathname.slice(4), vraag = naam => u.searchParams.get(naam);
-    const toegestaan = { quota: ["account", "dienst", "venster"], pace: ["account", "dienst", "venster"],
-        resets: ["account", "binnen_uren"], trend: ["account", "venster", "van", "tot", "per"] }[soort];
+    const toegestaan = { quota: ["account", "dienst", "venster", "bron"], pace: ["account", "dienst", "venster", "bron"],
+        resets: ["account", "binnen_uren", "bron"], trend: ["account", "venster", "van", "tot", "per", "bron"] }[soort];
     // A misspelled filter would silently give everything.
     const vreemd = [...u.searchParams.keys()].some(naam => !toegestaan.includes(naam));
     if (vreemd) return { fout: `gebruik alleen ${toegestaan.join(", ")}` };
     for (const naam of ["account", "dienst", "venster"]) {
         if (vraag(naam) !== null && !NAAM.test(vraag(naam))) return { fout: `${naam} is ongeldig` };
     }
+    // Without it the leading source of the account; with it the other one can be compared.
+    const bron = vraag("bron");
+    if (bron !== null && !BRONNEN.includes(bron)) return { fout: "bron moet chrome of meter zijn" };
     const account = vraag("account");
     if (soort === "trend") {
         const venster = vraag("venster") ?? "week", per = vraag("per") ?? "dag";
@@ -384,11 +434,11 @@ async function limietAntwoord(u, now, store, maxMin) {
         if (Date.parse(tot) - Date.parse(van) >= 400 * 86400e3) return { fout: "te lange periode; maximaal 400 dagen inclusief" };
         const { begin, eind, vakken } = trendPeriode({ van, tot, per });
         if (vakken > 750) return { fout: "te lange periode; maximaal 750 perioden (31 dagen per uur)" };
-        return { antwoord: await store.limieten("trend", { now, maxMin, account, venster, per, begin, eind }) };
+        return { antwoord: await store.limieten("trend", { now, maxMin, account, venster, per, begin, eind, bron }) };
     }
     const uren = vraag("binnen_uren");
     if (uren !== null && !/^\d{1,5}$/.test(uren)) return { fout: "binnen_uren moet een geheel getal zijn" };
-    return { antwoord: await store.limieten(soort, { now, maxMin, account, dienst: vraag("dienst"), venster: vraag("venster"),
+    return { antwoord: await store.limieten(soort, { now, maxMin, account, bron, dienst: vraag("dienst"), venster: vraag("venster"),
         binnenUren: uren === null ? null : Number(uren) }) };
 }
 
@@ -540,6 +590,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
     // Logging in on request (inlog.mjs decides what is on). Not awaited: inlog.mjs imports this file, so both would wait for each other forever.
-    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters }))
+    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen, bijLezen: store.bijLezen,
+        vraag: (soort, account) => store.limieten(soort, { now: Date.now(), account, dienst: null, venster: null }) }))
         .catch(() => console.error("usage-api: inloggen kon niet starten; meten gaat door"));
 }

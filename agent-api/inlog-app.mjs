@@ -10,6 +10,7 @@ import path from "node:path";
 import { MeterFout, agyOmgeving, draai, geldigeMeters, meetEen, stopEenheden } from "./meters.mjs";
 import { leesSleutel, nieuwId, ontsleutel, versleutel } from "./inlog-geheim.mjs";
 import { NAAM_RE } from "./profielen.mjs";
+import { tegelSleutel } from "./tegels.mjs";
 
 const TIJDSLIMIET_S = 15 * 60;    // as long as a Codex code is valid
 const VRAAG_MAX_MS = 5 * 60000;
@@ -64,8 +65,8 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
 
     const lijst = () => geldigeMeters(leesMeters());
     const beeld = meter => {
-        const account = accounts.find(a => a.id === meter.account);
-        return { account: meter.account, naam: meter.naam ?? account?.naam ?? meter.account, soort: meter.soort, ...(account?.profiel ? { pid: account.profiel } : {}) };
+        const account = accounts.find(a => (a.meter ?? a.id) === meter.account);
+        return { account: meter.account, naam: meter.naam ?? account?.naam ?? meter.account, soort: meter.soort, pid: account?.profiel ?? tegelSleutel(meter.account) };
     };
 
     function leesGebruikt() { try { return { ...JSON.parse(fs.readFileSync(gebruikt, "utf8")) }; } catch { return {}; } }
@@ -176,11 +177,14 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
 
             // Which account is this? The meter itself tells, in the new folder, before it counts.
             antwoord(id, { stap: "controle" });
-            const { hash } = await systeem.meetEen({ ...meter, account: `poging-${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`, profielmap: map, signaal });
+            const meting = await systeem.meetEen({ ...meter, account: `poging-${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`, profielmap: map, signaal }, { eerste: !meter.account_hash });
+            const { hash } = meting, gemeten_op = new Date(clock()).toISOString();
             magDoor(poging);
             if (!hash) mislukt("controle");
             if (meter.account_hash && hash !== meter.account_hash) mislukt("account");
             await neemOver(poging, begin, { ...dienst.velden, profielmap: map, account_hash: hash, ingelogd_op: new Date(clock()).toISOString() });
+            // The login itself is done by now; a figure that cannot be stored does not change that.
+            await meters.neemOp({ ...meting, account: begin.account }, gemeten_op).catch(() => {});
         } finally {
             // Before the write only this attempt knows the folder; from then on the config decides.
             if (poging.schrijft) ruimMap(map);
@@ -405,7 +409,7 @@ export function bewaarInConfig(configPath, meter, keur) {
 }
 
 // Removes what a route that is off left in meta. Nothing waits for it and no stream is needed: tried at the start and,
-// as long as it did not work, after every measurement.
+// as long as it did not work, after every measurement and whenever the caller knows that the database answers.
 export function opruimer(meters, kanaal, velden) {
     if (!velden.length) return;
     let bezig = false, schoon = false;
@@ -424,6 +428,7 @@ export function opruimer(meters, kanaal, velden) {
     }
     meters.bijRonde(wis);
     wis();
+    return wis;
 }
 
 // Without settings, or with settings that are not usable (one line in the log), it is off; the service itself keeps running.
