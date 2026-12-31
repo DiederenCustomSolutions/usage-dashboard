@@ -348,6 +348,9 @@ try {
                 parentPort.postMessage({ id: message.id, result: {
                     nieuw, backup, prijs_bevestigd: [...prijs_bevestigd], prijs_tokenverschil: [...prijs_tokenverschil]
                 } });
+            } else if (message.type === "meterstand") {
+                const rijen = db.prepare("SELECT account, laatst_geprobeerd, laatst_gelukt, foutcode FROM meterstand WHERE pc = ?").all(message.pc);
+                parentPort.postMessage({ id: message.id, result: { rijen } });
             } else if (message.type === "verloop") {
                 const { account = null, sinds = null, max = 500, bron = null } = message;
                 const where = [], args = [];

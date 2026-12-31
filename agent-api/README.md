@@ -144,6 +144,41 @@ Ongeldige parameters geven HTTP 400, een ontbrekend/verkeerd lees-token HTTP 401
 
 De eerste schrijfactie van elke UTC-dag maakt na de transactie een SQLite-back-up, standaard in `~/.local/share/usage-api/backup/usage-JJJJ-MM-DD.sqlite`. `backup_map` kiest een andere map. Relatieve paden voor `backup_map` en `inname_bestand` worden naast de config opgelost; `~` in een ingestelde waarde wordt niet uitgevouwen, dus gebruik een absoluut pad of laat de standaard gelden. `install.sh` maakt de back-upmap (0700) en een leeg `inname.json` (0600) aan als ze ontbreken. Bestaande dagbestanden blijven staan; back-ups met een bestandstijd ouder dan 14 dagen worden opgeruimd. Download via `/v1/backup`; het inname-antwoord noemt de back-updatum (of `null` als er geen is). Een back-upfout wordt één regel op stderr en houdt de inname niet tegen. Nieuwe Codex-regels leveren ook historie met bron `codex` op als hun limietpercentages afwijken van de vorige Codex-meting van dat account, inclusief oudere tijden en een weekreset naar nul.
 
+## Meters
+
+`meters.mjs` vraagt de limieten op bij de officiële programma's `codex` en `agy`, zonder Chrome. `POST /v1/meting` met het lees-token is de enige ingang; er is geen timer. De cijfers komen in `limieten` en `tegoeden` met bron `codex-cli` of `agy-cli`. `/v1/usage` en `/v1/verloop` lezen ze nog niet.
+
+- Meters lopen na elkaar. Een verzoek tijdens een meting krijgt de uitkomst van die meting. Na een geslaagde meting volgt 5 minuten geen nieuwe; een mislukte poging mag meteen opnieuw.
+- Elk programma draait als tijdelijke systemd-eenheid `usage-meter-<account>-<code>` met een kale omgeving, een eigen profielmap, 30 s (`tijdslimiet_s`, hooguit 120) en 1 GB geheugen. systemd ruimt de eenheid op met alles wat erin startte. Zolang er nog een eenheid van dat account bestaat, start er geen nieuwe. De dienst heeft daarom een systemd-gebruikerssessie nodig (versie 254 of nieuwer).
+- Antwoord: `{ "meters": [{ "account", "dienst", "bron", "uitkomst", "foutcode", "laatst_gelukt" }] }`. `uitkomst` is `gemeten`, `recent` of `mislukt`. Zonder historie volgt HTTP 503 en geen meting.
+
+| `foutcode` | Betekenis |
+| --- | --- |
+| `login` | Niet ingelogd |
+| `verkeerd-account` | Een ander account dan `account_hash` |
+| `account-onbekend` | Het programma noemt geen account |
+| `account-niet-ingesteld` | `account_hash` ontbreekt in de config |
+| `timeout` | Tijdslimiet bereikt |
+| `geheugen` | Geheugengrens bereikt |
+| `start` | Programma of systemd-eenheid start niet |
+| `niet-gestopt` | De vorige of huidige eenheid bestaat nog; `systemctl --user status 'usage-meter-*'` |
+| `onleesbaar` | Uitvoer wijkt af van de verwachte vorm |
+| `programma`, `profielmap` | Programma stopt met een fout; map ontbreekt |
+| `opslag` | Gemeten, maar niet bewaard |
+
+Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een deel al bewaard zijn. Accountgegevens en ruwe uitvoer komen niet in het antwoord, de database of het log.
+
+`meters` in `config.json` is standaard leeg. Een wijziging geldt na een herstart van de dienst:
+
+```json
+"meters": [
+  { "account": "account2", "soort": "codex", "programma": "/home/agents/usage-meter/bin/codex", "profielmap": "/home/agents/usage-meter/profielen/codex-kbpro", "account_hash": "<hash>", "aan": true },
+  { "account": "antigravity-rob", "soort": "antigravity", "programma": "/home/agents/usage-meter/bin/agy", "profielmap": "/home/agents/usage-meter/profielen/antigravity-rob", "account_hash": "<hash>", "aan": true }
+]
+```
+
+`node agent-api/meters.mjs proef <config.json>` meet één keer zonder database, ook meters die uit staan, en toont de cijfers, de duur en de `hash` van het ingelogde account. Controleer eerst dat het juiste account is ingelogd (bij Codex ook de juiste werkruimte) en zet die hash dan in `account_hash`.
+
 ## Herstel van de meet-Chromes
 
 `herstel-meetchromes.sh` start één keer per aanleiding, nooit op een timer:
@@ -198,5 +233,6 @@ De tegel "Usage by model" krijgt Codex-cijfers langs deze weg: sessielogs op de 
 
 ```bash
 node --test agent-api/test/agent-api.test.mjs
+node --test agent-api/test/meters.test.mjs      # op Windows alleen de lezers
 bash agent-api/test/test-usage-api-update.sh   # alleen Linux
 ```
