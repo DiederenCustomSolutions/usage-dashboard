@@ -24,6 +24,7 @@ const config = {
 const context = vm.createContext({
     URL,
     URLSearchParams,
+    escapeHtmlSafe: s => String(s),
     DB: { get: (_keys, callback) => callback(config) },
     document: {
         getElementById(id) {
