@@ -97,6 +97,9 @@ test("setting: the source per account, links and mistakes", () => {
         if (over.bron === "meter") assert.deepEqual([lijst[0].bron, lijst[0].meter], ["meter", null], "no fall back to Chrome in silence");
     }
     assert.match(lees([{ ...ANNA, meter: "codex-anna" }, { ...BEN, meter: "codex-anna" }]).fouten[0], /ander account/);
+    assert.deepEqual(lees([{ ...ANNA, bron: "meter", meter: "codex-ana" }]).fouten, ["bron van anna: er is geen meter codex-ana"]);
+    const claude = lees([{ id: "c", dienst: "claude", bron: "meter" }]);
+    assert.ok(/geen meter/.test(claude.fouten[0]) && !claude.lijst.some(k => k.bron === "meter"), "no meter for this service: Chrome in the app and in the API");
     assert.deepEqual([zichtOp([], "x"), zichtOp([], "x", "chrome")], [{ van: "x", meter: null }, { van: "x", meter: false }]);
 });
 
@@ -287,4 +290,56 @@ test("asked to refresh through the API: only the accounts on their meter, within
     f.verzoeken.length = 0;
     const v = await alles.get("/v1/usage?ververs=1");
     assert.deepEqual([v.ververst, v.fout, f.verzoeken], [true, undefined, []]);
+});
+
+test("the meter leads but is off, missing or misnamed: the tile and the API still agree", async t => {
+    const op = { accounts: [{ ...ANNA, bron: "meter", meter: "codex-anna" }] };
+    const f = await opstelling(t, { ...op, meters: [meter("codex-anna")] });
+    f.metingen["codex-anna"] = { pct: 60 };
+    let d = await f.start();
+    await f.meetChrome(d, "pid-a", 20); await d.store.meet(); await d.stop();
+    for (const [anders, week, sleutel] of [[{ meters: [] }, 60, "meter-codex-anna"], [{ meters: [meter("codex-anna", "codex", { aan: false })] }, 60, "meter-codex-anna"],
+        [{ meters: [], accounts: [{ ...ANNA, bron: "meter", meter: "codex-ana" }] }, null, "meter-codex-ana"], [{ accounts: [{ ...ANNA, bron: "meter", meter: "a b" }], meters: [] }, null, tegelSleutel("geen:anna")]]) {
+        d = await f.start(anders); const tegels = f.tegels(d); tegels.begin(); await tegels.publiceer();
+        const [a] = (await d.get("/v1/usage")).accounts, tegel = f.status[sleutel];
+        assert.deepEqual([Object.keys(f.status), tegel.meter.voor, a.week?.gebruikt_pct ?? null, tegel.syncStatus.chatgpt.pctRemainingWeekly ?? null], [[sleutel], "pid-a", week, week && 100 - week], sleutel);
+        await d.stop();
+    }
+});
+
+test("no history: nothing was measured, so the button gets no answer", async t => {
+    const f = await opstelling(t, { meters: [meter("a")] }), d = await f.start(), tegels = f.tegels(d);
+    f.metingen.a = { pct: 1 };
+    const echt = d.store.meters.meet; let stuk = true;
+    d.store.meters.meet = async wie => stuk ? { fout: "historie niet beschikbaar" } : echt(wie);
+    knop(f); await tegels.verwerk();
+    assert.equal(f.meta.meterAntwoordAt, undefined);
+    stuk = false; await tegels.verwerk();
+    assert.deepEqual([f.meta.meterAntwoordAt, f.gemeten], [f.nu, ["a"]]);
+});
+
+test("a login during a measurement: the failure of the old login does not win", async t => {
+    const f = await opstelling(t, { meters: [meter("codex-anna")] }), d = await f.start(), gemeten = iso(f.nu);
+    f.nu += 30000; f.metingen["codex-anna"] = { foutcode: "login" }; await d.store.meet();
+    f.nu += 1000;
+    await d.store.meters.neemOp({ account: "codex-anna", dienst: "chatgpt", bron: "codex-cli", foutcode: null, limieten: [{ venster: "week", gebruikt_pct: 12, reset_op: iso(f.nu + DAG) }] }, gemeten);
+    const [a] = (await d.get("/v1/quota?account=codex-anna")).accounts;
+    assert.deepEqual([a.laatste_poging.foutcode, a.vensters[0].gebruikt_pct, a.vensters[0].gemeten_op, a.vensters[0].betrouwbaar], [null, 12, gemeten, true]);
+});
+
+test("a drop within the window: usage and quota give the same reason", async t => {
+    const f = await opstelling(t, { accounts: [{ ...ANNA, bron: "meter" }], meters: [meter("anna")] }), d = await f.start(), reset = f.nu + DAG;
+    f.metingen.anna = { pct: 50, reset }; await d.store.meet();
+    f.nu += 6 * MIN; f.metingen.anna = { pct: 10, reset }; await d.store.meet();
+    const [a] = (await d.get("/v1/usage")).accounts, v = (await d.get("/v1/quota")).accounts[0].vensters.find(x => x.venster === "week");
+    assert.deepEqual([a.betrouwbaar, a.onbetrouwbaar_omdat], [false, "gedaald binnen het venster"]);
+    assert.deepEqual([v.betrouwbaar, v.onbetrouwbaar_omdat], [a.betrouwbaar, a.onbetrouwbaar_omdat]);
+});
+
+test("asked to refresh through the API while measuring fails: once per two minutes", async t => {
+    const f = await opstelling(t, { accounts: [{ ...ANNA, bron: "meter" }], meters: [meter("anna")] }), d = await f.start();
+    for (let i = 0; i < 5; i++) await d.get("/v1/usage?ververs=1");
+    assert.equal(f.gemeten.length, 1);
+    f.nu += 2 * MIN; await d.get("/v1/usage?ververs=1");
+    assert.equal(f.gemeten.length, 2);
 });

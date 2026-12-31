@@ -212,6 +212,9 @@ Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een de
 - **Bronnen worden nooit gemengd.** Leidt de meter, dan vult Chrome niets aan, ook niet als meten mislukt. Het cijfer is dan niet betrouwbaar; `onbetrouwbaar_omdat` zegt `meten mislukt: <foutcode>`, `meting te oud`, `reset voorbij` of `nog nooit gemeten`. Trend en tempo rekenen binnen één bron, dus omzetten telt niet als verbruik.
 - **Beide bronnen blijven in de historie.** Vergelijken: `?bron=chrome` of `?bron=meter` op quota, pace, resets en trend; bij `/v1/verloop` de naam zelf (`codex-cli`, `agy-cli`, `api`).
 - Een gekoppelde meter staat niet meer als eigen account in de antwoorden, behalve als je er met `account` om vraagt.
+- Staat een account op `meter` terwijl die meter uit staat of niet bestaat, dan tonen tegel en API het laatste cijfer van de meter, of geen cijfer. Voor een dienst zonder meter (zoals Claude) blijft het `chrome`.
+- `?ververs=1` start voor deze accounts hooguit één meting per twee minuten, ook als meten mislukt.
+- **Terug naar 0.48 of ouder:** zet eerst alle accounts op `chrome` en alle meters op `aan: false` en herstart 0.49 één keer; dan verdwijnen de tegels (`status/meter-*`) en de knopvelden uit Firebase. Anders toont een oudere app ze als losse tegels.
 - Een instelling die niet klopt, staat in het log. Zet pas om als alle extensies minstens 0.49.0 hebben: een oudere toont twee tegels.
 
 ### Tegel en verversknop

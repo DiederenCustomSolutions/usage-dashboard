@@ -294,7 +294,7 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
     let meters = geldigeMeters(lijst).filter(meter => meter.aan === true);
     let bezig = null, bezigMet = null, naRonde = [];
 
-    async function bewaar(uitkomst, op) {
+    async function bewaar(uitkomst, op, geprobeerd = op) {
         const { account, dienst, bron, foutcode, limieten, tegoeden } = uitkomst;
         const meting = { account, bron, gemeten_op: op };
         const blokken = foutcode ? [] : [
@@ -302,7 +302,7 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
             ...(tegoeden ? [["tegoeden", [{ ...meting, ...tegoeden }]]] : [])
         ];
         // Last, so a success is only recorded once its figures are stored.
-        blokken.push(["meterstand", [{ account, laatst_geprobeerd: op, laatst_gelukt: foutcode ? null : op, foutcode }]]);
+        blokken.push(["meterstand", [{ account, laatst_geprobeerd: geprobeerd, laatst_gelukt: foutcode ? null : geprobeerd, foutcode }]]);
         for (const [tabel, rijen] of blokken) {
             try {
                 const result = await history.inname({ tabel, pc, rijen });
@@ -358,7 +358,8 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
     async function neemOp(uitkomst, op) {
         const meter = meters.find(m => m.account === uitkomst.account);
         if (!meter) return;                     // off stays off
-        const foutcode = await bewaar(uitkomst, op) ? uitkomst.foutcode : "opslag";
+        // The attempt counts from now: a run with the old login may have failed after this measurement.
+        const foutcode = await bewaar(uitkomst, op, new Date(clock()).toISOString()) ? uitkomst.foutcode : "opslag";
         const { account, dienst, bron } = uitkomst;
         for (const fn of naRonde) fn([{ account, dienst, bron, uitkomst: foutcode ? "mislukt" : "gemeten", foutcode, laatst_gelukt: foutcode ? null : op }]);
     }

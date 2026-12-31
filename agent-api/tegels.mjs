@@ -1,8 +1,9 @@
 // The tile of a meter in the app, and the refresh button that makes the meters measure.
 //
 // Tile: after a measurement or a login, and once at the start, status/meter-<account> gets the figures in the form of an
-// ordinary profile. Only for a meter that leads (bronnen.mjs) or that belongs to no account; the figures of a meter that
-// runs along with Chrome stay in the history.
+// ordinary profile. For every account whose meter leads (bronnen.mjs), also when that meter is off or missing: the app
+// must show what the API gives, never Chrome. And for a meter that belongs to no account, while it is on. The figures of
+// a meter that runs along with Chrome stay in the history.
 // Button: only the button writes meta.meterRefreshAt, and only while meta.meterKnop says that meters are on. Opening the
 // app, the API and the MCP do not. The server reads nothing but that number, and answers in meta.meterAntwoordAt.
 // No timers: the stream on meta is the trigger.
@@ -40,6 +41,7 @@ export function maakTegel({ naam, dienst, voor }, quota, tegoeden, now) {
 // kanaal: { readMeta, update, zetStatus }. vraag(soort, account): an answer for the leading source of that account.
 export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraagMinS = 120, clock = Date.now, herkansing = HERKANSING_MS }) {
     let geschreven = lees(), laatste = new Map(), rij = Promise.resolve(), schoon = false;
+    const leidend = koppelingen.filter(k => k.bron === "meter");
     let bezig = false, nogEens = false, beantwoord = null, laatsteRonde = -Infinity;
 
     function lees() { try { return new Set(JSON.parse(fs.readFileSync(bestand, "utf8"))); } catch { return new Set(); } }
@@ -47,14 +49,13 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
 
     async function gewenst() {
         const tegels = new Map();
-        for (const { account, naam, dienst } of meters.aan()) {
-            const koppeling = koppelingen.find(k => k.meter === account);
-            if (koppeling && koppeling.bron !== "meter") continue;
-            const id = koppeling?.account ?? account;
+        const los = meters.aan().filter(m => !koppelingen.some(k => k.meter === m.account));
+        const alle = [...leidend.map(k => ({ id: k.account, sleutel: tegelSleutel(k.meter ?? `geen:${k.account}`), naam: k.naam, dienst: k.dienst, voor: k.profiel })),
+            ...los.map(m => ({ id: m.account, sleutel: tegelSleutel(m.account), naam: m.naam ?? m.account, dienst: m.dienst }))];
+        for (const { id, sleutel, ...wie } of alle) {
             const [quota, resets] = [await vraag("quota", id), await vraag("resets", id)];
             if (!quota?.accounts || !resets?.tegoeden) throw new Error("historie");   // what is shown stays
-            tegels.set(tegelSleutel(account), maakTegel({ naam: koppeling?.naam ?? naam ?? account, dienst, voor: koppeling?.profiel },
-                quota.accounts[0], resets.tegoeden.find(t => t.account === id), clock()));
+            tegels.set(sleutel, maakTegel(wie, quota.accounts[0], resets.tegoeden.find(t => t.account === id), clock()));
         }
         return tegels;
     }
@@ -95,10 +96,13 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
         if (!Number.isSafeInteger(at) || at === beantwoord || at === meta.meterAntwoordAt || Math.abs(clock() - at) > VRAAG_MAX_MS) return;
         // At most one run per vraagMinS for whatever is in the database; meters.mjs keeps its own five minutes per account.
         if (clock() - laatsteRonde >= vraagMinS * 1000) {
+            const vorige = laatsteRonde;
             laatsteRonde = clock();
-            await meters.meet();
+            // No history: nothing was measured, so it does not count and there is no answer.
+            if ((await meters.meet())?.fout) { laatsteRonde = vorige; throw new Error("historie"); }
         }
         await publiceer();
+        if (!schoon) throw new Error("tegel");      // an answer means that the tiles are up to date
         if (await kanaal.update(m => { m.meterAntwoordAt = at; })) beantwoord = at;
     }
 
@@ -118,7 +122,7 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
     }
 
     meters.bijRonde(() => { publiceer(); });
-    // At the start: the setting of an account may have changed. No meters and never a tile: not a single request.
-    const begin = () => { if (meters.aan().length || geschreven.size) publiceer(); };
+    // At the start: the setting of an account may have changed. No meters, none that leads and never a tile: not a single request.
+    const begin = () => { if (meters.aan().length || leidend.length || geschreven.size) publiceer(); };
     return { begin, verwerk, publiceer };
 }

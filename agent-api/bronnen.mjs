@@ -9,6 +9,7 @@ export const BRONNEN = ["chrome", "meter"];
 // Everything a meter writes; any other name in the history came from Chrome or from the Codex logs.
 export const METERBRONNEN = Object.values(METERSOORTEN).map(s => s.bron);
 
+const DIENSTEN = Object.values(METERSOORTEN).map(s => s.dienst);
 const NAAM = /^[\w:.-]{1,64}$/;
 
 // Only accounts with a meter or with this setting; all others keep every row they have, as before.
@@ -20,15 +21,19 @@ export function leesBronnen({ accounts = [], meters = [] }) {
         const fout = tekst => fouten.push(`bron van ${def.id}: ${tekst}`);
         let bron = def.bron ?? "chrome", meter = def.meter ?? def.id;
         if (!BRONNEN.includes(bron)) { fout("kies chrome of meter; het blijft chrome"); bron = "chrome"; }
+        if (bron === "meter" && !DIENSTEN.includes(def.dienst)) { fout("voor deze dienst is er geen meter; het blijft chrome"); bron = "chrome"; }
         const soort = alle.find(m => m?.account === meter)?.soort;
         const reden = typeof meter !== "string" || !NAAM.test(meter) ? "ongeldige naam"
             : meter !== def.id && ids.has(meter) ? "dat is zelf een account"
             : bezet.has(meter) ? "die hoort al bij een ander account"
             : soort !== undefined && METERSOORTEN[soort]?.dienst !== def.dienst ? "die meet een andere dienst" : null;
         if (reden) { fout(`koppeling met de meter genegeerd: ${reden}`); meter = null; }
-        else bezet.add(meter);
+        else {
+            bezet.add(meter);
+            if (soort === undefined && (bron === "meter" || def.meter !== undefined)) fout(`er is geen meter ${meter}`);
+        }
         if (bron === "meter" || (meter && (def.meter !== undefined || soort !== undefined))) {
-            lijst.push({ account: def.id, meter, bron, profiel: def.profiel ?? null, naam: def.naam ?? def.id });
+            lijst.push({ account: def.id, meter, bron, dienst: def.dienst, profiel: def.profiel ?? null, naam: def.naam ?? def.id });
         }
     }
     return { lijst, fouten };
@@ -53,12 +58,14 @@ export function meterCijfers(account, { now, maxMin = 15 }) {
         const los = v.nieuwer_zonder_reset;
         const pct = los ? los.pct : v.gebruikt_pct ?? v.voor_reset_pct;
         if (pct === undefined || pct === null) continue;
-        vensters[v.venster] = { pct, reset: los ? null : v.reset_op, op: (los ?? v).gemeten_op, bron: (los ?? v).bron };
+        vensters[v.venster] = { pct, reset: los ? null : v.reset_op, op: (los ?? v).gemeten_op, bron: (los ?? v).bron,
+            twijfel: !los && v.reset_op ? v.onbetrouwbaar_omdat ?? null : null };
     }
     const alle = Object.values(vensters), op = alle.map(v => v.op).sort().at(-1) ?? null;
     const reden = poging?.foutcode ? `meten mislukt: ${poging.foutcode}`
         : !alle.length ? "nog nooit gemeten"
         : alle.some(v => v.reset && Date.parse(v.reset) <= now) ? "reset voorbij"
-        : alle.some(v => now - Date.parse(v.op) > maxMin * MIN) ? "meting te oud" : null;
+        : alle.some(v => now - Date.parse(v.op) > maxMin * MIN) ? "meting te oud"
+        : alle.find(v => v.twijfel)?.twijfel ?? null;     // what /v1/quota says about it, such as a drop within the window
     return { vensters, op, bron: alle.find(v => v.op === op)?.bron ?? null, foutcode: poging?.foutcode ?? null, geprobeerd: poging?.op ?? null, reden };
 }

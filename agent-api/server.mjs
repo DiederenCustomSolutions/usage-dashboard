@@ -271,7 +271,12 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     // The same button for the accounts on their meter: only those are measured, within the limits of meters.mjs. What takes
     // longer than the wait goes on and is there at the next question.
+    let laatsteMeting = -Infinity;
     async function meetNu() {
+        // A failed measurement has no five minutes: the same limit as the button in the app.
+        const nu = (clock ?? Date.now)();
+        if (nu - laatsteMeting < 120000) return false;
+        laatsteMeting = nu;
         const wacht = new Promise(r => setTimeout(r, (config.ververs_wacht_s ?? 15) * 1000, null).unref());
         const uit = (await Promise.race([meters.meet(opMeter.map(k => k.meter)), wacht]))?.meters;
         return !!uit && uit.length === opMeter.length && uit.every(m => m.uitkomst !== "mislukt") && uit.some(m => m.uitkomst === "gemeten");
