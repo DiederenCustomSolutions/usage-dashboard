@@ -291,7 +291,7 @@ const MAX_KLOKVERSCHIL_MS = 5 * 60000;
 const tekst = (value, pattern) => typeof value === "string" && pattern.test(value);
 const optioneel = (value, ok) => value === undefined || value === null || ok(value);
 // Not later than the server clock (plus a small margin): one future time would stay "newest" for ever.
-const gemeten = (value, now) => utcTijd(value) !== null && Date.parse(utcTijd(value)) <= now + MAX_KLOKVERSCHIL_MS;
+const gemeten = (value, now) => utcTijd(value) !== null && Date.parse(value) <= now + MAX_KLOKVERSCHIL_MS;
 const NAAM = /^[\w:.-]{1,64}$/;
 // Limit rows straight from a meter; a key, code or name only, never free text.
 const limietTabellen = {

@@ -206,7 +206,7 @@ try {
         ON CONFLICT (pc, account) DO UPDATE SET
             foutcode=CASE WHEN excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd THEN excluded.foutcode ELSE meterstand.foutcode END,
             laatst_geprobeerd=MAX(excluded.laatst_geprobeerd, meterstand.laatst_geprobeerd),
-            laatst_gelukt=NULLIF(MAX(COALESCE(excluded.laatst_gelukt, ''), COALESCE(meterstand.laatst_gelukt, '')), '')
+            laatst_gelukt=MAX(COALESCE(excluded.laatst_gelukt, meterstand.laatst_gelukt), COALESCE(meterstand.laatst_gelukt, excluded.laatst_gelukt))
         WHERE excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd
             OR COALESCE(excluded.laatst_gelukt, '') > COALESCE(meterstand.laatst_gelukt, '')`);
     const saveLimit = (row, receivedAt, pc) => row.gebruikt_pct == null || row.account == null ? 0

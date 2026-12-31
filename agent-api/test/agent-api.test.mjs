@@ -7,6 +7,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { utcTijd } from "../utc-tijd.mjs";
 import { encrypt, decrypt, buildUsage, createStore, createServer, clientAllowed, loadAll } from "../server.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1644,7 +1645,7 @@ test("limits HTTP: late rows are kept, double deliveries do nothing, old answers
     await f.post({ tabel: "codex", rijen: [{ id: "c1", tijd: "2026-10-29T08:00:00Z", account: "account2", week_pct: 33 }] });
     const answers = async () => Promise.all(oldPaths.map(async p => (await f.get(p)).json()));
     const before = await answers();
-    const late = limitRow({ gemeten_op: "2026-10-29T10:00:00+02:00", gebruikt_pct: 12.5 }), week = limitRow({ venster: "week:fable", reset_op: null });
+    const late = limitRow({ gemeten_op: "2026-10-29T08:00:00Z", gebruikt_pct: 12.5 }), week = limitRow({ venster: "week:fable", reset_op: null });
     assert.equal((await send("limieten", [limitRow(), week], { positie: 7 }))[1].nieuw, 2);
     const [status, answer] = await send("limieten", [late, limitRow()]);
     assert.equal(status, 200);
@@ -1706,31 +1707,52 @@ test("limits: meterstand keeps the latest known success apart from the latest at
     assert.deepEqual(await state(), [stored("15"), stored("10"), "timeout"]);
 });
 
-test("limits: every accepted notation is stored completely, impossible dates refuse the block", async t => {
+// Input and what is stored; null = refused.
+const times = [
+    ["2026-10-29T09:01:00Z", "2026-10-29T09:01:00.000000Z"],
+    ["2026-10-29T09:01:00.5Z", "2026-10-29T09:01:00.500000Z"],
+    ["2026-10-29T00:00:00.123Z", "2026-10-29T00:00:00.123000Z"],
+    ["2026-10-29T23:59:59.123456Z", "2026-10-29T23:59:59.123456Z"],
+    ["2024-02-29T09:00:00Z", "2024-02-29T09:00:00.000000Z"],
+    ...["2026-10-29t09:01:00Z", "2026-10-29T09:01:00z", "2026-10-29T24:00:00Z", "2026-10-29T24:00:00.5Z", "2026-10-29T09:01:00.123456789Z",
+        "2026-10-29T09:01:00.1234567Z", "2026-10-29T09:01:00.Z", "2026-10-29T09:01:00+02:00", "2026-10-29T09:01:00", "2026-10-29T09:01Z",
+        "2026-10-29 09:01:00Z", "2026-02-29T09:00:00Z", "2026-02-30T09:00:00Z", "2026-13-01T09:00:00Z", "2026-10-29T09:60:00Z",
+        "2026-10-29T09:00:60Z", " 2026-10-29T09:01:00Z", "2026-10-29T09:01:00Z\n", "", 5].map(value => [value, null])
+];
+
+test("limits: one stored form for every time; any other notation refuses the whole block", async t => {
     const f = await innameFixture(t);
-    const post = async (tabel, row) => (await f.post({ tabel, protocol: 5, rijen: [row] }));
-    const times = ["2026-10-29t09:01:00z", "2026-10-29T09:02:00z", "2026-10-29t11:03:00.5+02:00"];
-    const resets = ["2026-10-29t12:00:00z", "2026-10-29T14:00:00+02:00", "2026-10-29T12:00:00.123456789Z"];
-    for (const [i, gemeten_op] of times.entries()) {
-        assert.equal((await (await post("limieten", limitRow({ gemeten_op, reset_op: resets[i] }))).json()).nieuw, 1, gemeten_op);
-        assert.equal((await (await post("tegoeden", { account: "claude", bron: "x", aantal: 1, gemeten_op })).json()).nieuw, 1, gemeten_op);
+    const good = "2026-10-29T08:00:00Z", credit = { account: "claude", bron: "x", aantal: 1, gemeten_op: good };
+    const attempt = { account: "claude", laatst_geprobeerd: good };
+    await f.store.verloop(); // Barrier: the tables exist.
+    for (const [value, stored] of times) {
+        assert.equal(utcTijd(value), stored, String(value));
+        for (const [tabel, row, field] of [["limieten", limitRow(), "gemeten_op"], ["limieten", limitRow(), "reset_op"],
+            ["tegoeden", credit, "gemeten_op"], ["meterstand", attempt, "laatst_geprobeerd"], ["meterstand", attempt, "laatst_gelukt"]]) {
+            await withDatabase(f.historyFile, db => db.exec("DELETE FROM limieten; DELETE FROM tegoeden; DELETE FROM meterstand"));
+            const response = await f.post({ tabel, protocol: 5, rijen: [{ ...row, [field]: value }] });
+            assert.equal(response.status, stored ? 200 : 400, `${tabel}.${field} ${value}`);
+            const rows = await withDatabase(f.historyFile, db => db.prepare(`SELECT ${field} AS tijd FROM ${tabel}`).all());
+            assert.deepEqual(rows.map(r => r.tijd), stored ? [stored] : []);
+        }
     }
-    assert.equal((await post("meterstand", { account: "claude", laatst_geprobeerd: times[0], laatst_gelukt: times[0] })).status, 200);
-    const stored = ["2026-10-29T09:01:00.000000Z", "2026-10-29T09:02:00.000000Z", "2026-10-29T09:03:00.500000Z"];
-    assert.deepEqual((await limitRows(f.historyFile, "WHERE bron = 'claude-cli'")).map(r => [r.gemeten_op, r.reset_op]), [
-        [stored[0], "2026-10-29T12:00:00.000000Z"], [stored[1], "2026-10-29T12:00:00.000000Z"], [stored[2], "2026-10-29T12:00:00.123456789Z"]]);
-    await withDatabase(f.historyFile, db => {
-        assert.deepEqual(db.prepare("SELECT gemeten_op FROM tegoeden ORDER BY 1").all().map(r => r.gemeten_op), stored);
-        const { laatst_geprobeerd, laatst_gelukt } = db.prepare("SELECT * FROM meterstand").get();
-        assert.deepEqual([laatst_geprobeerd, laatst_gelukt], [stored[0], stored[0]]);
-    });
-    for (const bad of ["2026-02-30T09:00:00Z", "2026-10-29T09:00:60Z", "2026-10-29T09:00:00", "0000-01-01T00:00:00+02:00"]) {
-        assert.equal((await post("limieten", limitRow({ gemeten_op: bad }))).status, 400, bad);
-        assert.equal((await post("limieten", limitRow({ reset_op: bad }))).status, 400, bad);
-        assert.equal((await post("tegoeden", { account: "claude", bron: "x", aantal: 1, gemeten_op: bad })).status, 400, bad);
-        assert.equal((await post("meterstand", { account: "claude", laatst_geprobeerd: times[0], laatst_gelukt: bad })).status, 400, bad);
-        assert.equal((await post("meterstand", { account: "claude", laatst_geprobeerd: bad })).status, 400, bad);
-    }
+    // An attempt one microsecond later wins; the same case in nanoseconds is refused.
+    await f.post({ tabel: "meterstand", protocol: 5, rijen: [{ ...attempt, laatst_geprobeerd: "2026-10-29T09:00:00.123456Z", foutcode: "timeout" }] });
+    const success = tijd => f.post({ tabel: "meterstand", protocol: 5, rijen: [{ ...attempt, laatst_geprobeerd: tijd, laatst_gelukt: tijd }] });
+    assert.equal((await success("2026-10-29T09:00:00.123456789Z")).status, 400);
+    assert.equal((await (await success("2026-10-29T09:00:00.123457Z")).json()).nieuw, 1);
+    await withDatabase(f.historyFile, db => assert.deepEqual({ ...db.prepare("SELECT laatst_geprobeerd, foutcode FROM meterstand").get() },
+        { laatst_geprobeerd: "2026-10-29T09:00:00.123457Z", foutcode: null }));
+});
+
+test("limits: a time that does not fit stays in metingen only, from Codex and from backfill", async t => {
+    const f = historyFixture(t), first = f.makeStore();
+    const odd = ["2026-10-29t09:01:00z", "2026-10-29T24:00:00.5Z", "2026-10-30T00:00:00.5Z"];
+    await first.inname({ tabel: "codex", pc: "test-pc", protocol: 4, rijen: odd.map((tijd, i) => ({ id: `c${i}`, tijd, account: "account2", week_pct: i })) });
+    await first.close();
+    const second = f.makeStore(); f.cleanup();
+    assert.equal((await second.verloop()).metingen.length, 3);
+    assert.deepEqual((await limitRows(f.historyFile)).map(r => [r.gemeten_op, r.gebruikt_pct]), [["2026-10-30T00:00:00.500000Z", 2]]);
 });
 
 test("limits: measurements within one millisecond stay apart, live, delivered and backfilled", async t => {
