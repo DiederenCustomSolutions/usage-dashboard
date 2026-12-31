@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
     <meta name="theme-color" content="#0a0e17">
     <meta name="color-scheme" content="dark light">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.48.0">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.48.1">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,7 +23,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.48.0">
+    <link rel="stylesheet" href="style.css?v=0.48.1">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -1083,9 +1083,17 @@
                                     <input type="text" id="client-device-name" maxlength="40" style="flex:1;min-width:140px;">
                                     <button type="button" id="btn-save-device-name" class="btn-secondary">Save</button>
                                 </div>
+                                <div id="inlog-koppel" class="mt-3" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" hidden>
+                                    <input type="text" id="inlog-plak" aria-label="Login link" placeholder="Paste login link" autocomplete="off" autocapitalize="none" spellcheck="false" style="flex:1;min-width:140px;">
+                                    <button type="button" id="btn-inlog-scan" class="btn-secondary"><i class="fa-solid fa-qrcode"></i> Scan</button>
+                                </div>
                                 <details id="client-pair-phone" class="mt-3">
                                     <summary><i class="fa-solid fa-qrcode"></i> Add a phone</summary>
                                     <div id="client-pair-qr" style="padding:8px;background:#fff;border-radius:4px;display:inline-block;margin-top:8px;"></div>
+                                    <div id="client-login-code" class="mt-3" hidden>
+                                        <p class="section-desc">Then scan this in the app’s Settings</p>
+                                        <div id="client-login-qr" style="padding:8px;background:#fff;border-radius:4px;display:inline-block;"></div>
+                                    </div>
                                 </details>
                             </div>
                             <!-- The Chrome route, moved here from the profile menu while login through the app is on (lib/inloggen.js) -->
@@ -1391,7 +1399,7 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="lib/inloggen.js?v=0.48.0"></script>
-    <script src="app.js?v=0.48.0"></script>
+    <script src="lib/inloggen.js?v=0.48.1"></script>
+    <script src="app.js?v=0.48.1"></script>
 </body>
 </html>

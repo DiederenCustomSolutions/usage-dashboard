@@ -1,12 +1,13 @@
 // Encryption of the login traffic between app and server. The Firebase scheme (repeating XOR) is not enough for a
 // login link or a pasted code, so these messages are AES-256-GCM before they enter meta.
 //
-// Both sides hold one login key of 256 random bits, made here on the server. It reaches a device in the part of the
-// pairing link after the #, which a browser never sends to any server, and never goes through Firebase.
+// Both sides hold one login key of 256 random bits, made here on the server. It reaches a device as text that
+// is pasted or scanned inside the app: never as a web address (browser history) and never through Firebase.
 // Every attempt and direction has its own key: HKDF-SHA256(login key, salt = attempt id, info = direction).
 // The same code for the browser is in lib/inloggen.js.
 //
-//   node agent-api/inlog-geheim.mjs     makes the key if there is none and shows the pairing link (contains the key)
+//   node agent-api/inlog-geheim.mjs            makes the key if there is none; does not show it
+//   node agent-api/inlog-geheim.mjs --link     prints the text to paste (pairing and key); for the shortcut on the pc
 import { randomBytes, webcrypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,7 +16,6 @@ import { fileURLToPath } from "node:url";
 
 const { subtle } = webcrypto;
 const bytes = tekst => new TextEncoder().encode(tekst);
-const APP = "https://diederencustomsolutions.github.io/usage-dashboard/index.html";
 const SLEUTEL_RE = /^[A-Za-z0-9_-]{43}$/;
 export const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 export const nieuwId = () => randomBytes(16).toString("base64url");
@@ -54,7 +54,22 @@ export function leesSleutel(bestand) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
     const configPath = process.env.USAGE_API_CONFIG || path.join(os.homedir(), ".config", "usage-api", "config.json");
-    const bestand = path.resolve(path.dirname(configPath), JSON.parse(fs.readFileSync(configPath, "utf8")).inlog_app?.sleutel_bestand ?? "inlog-sleutel");
-    if (!fs.existsSync(bestand)) fs.writeFileSync(bestand, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
-    console.log(`Open eenmalig op een gekoppeld apparaat (niet doorsturen):\n${APP}#lk=${leesSleutel(bestand)}`);
+    const naast = naam => path.resolve(path.dirname(configPath), naam);
+    try {
+        const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+        if (!config.inlog_app) throw new Error("uit");
+        const bestand = naast(config.inlog_app.sleutel_bestand ?? "inlog-sleutel");
+        if (process.argv[2] === "--link") {
+            const { pairingKey, binId } = JSON.parse(fs.readFileSync(naast(config.sync_bestand || "sync.json"), "utf8"));
+            if (!pairingKey || !binId) throw new Error("koppeling");
+            console.log(`usage-login:?${new URLSearchParams({ key: pairingKey, bin: binId, provider: "firebase" })}#lk=${leesSleutel(bestand)}`);
+        } else {
+            if (!fs.existsSync(bestand)) fs.writeFileSync(bestand, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
+            leesSleutel(bestand);
+            console.log("De inlogsleutel staat klaar.");
+        }
+    } catch {
+        console.error("Controleer inlog_app in config.json, de inlogsleutel en sync.json.");       // no details: they can hold a secret
+        process.exitCode = 1;
+    }
 }

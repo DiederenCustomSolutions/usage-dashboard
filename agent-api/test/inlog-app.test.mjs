@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes, webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createInlogApp, bewaarInConfig, laadInlogApp, metersUit } from "../inlog-app.mjs";
@@ -48,15 +48,39 @@ test("encryption: app and server read each other; another key, direction, id or 
     assert.notEqual(vraag.iv, (await ctx.inlogVersleutel(id, "app", 5, { type: "start" })).iv);
 });
 
-test("app: the key is taken from the part after the #, and only official links are shown", () => {
+test("app: the key is never taken from a web address, and only official links are shown", () => {
     const { ctx, opslag } = browser(null), sleutel = "A".repeat(43);
     const wacht = () => vm.runInContext("inlog.nieuweSleutel", ctx);
-    ctx.inlogNeemSleutel("https://x.invalid/?lk=" + sleutel);
-    assert.equal(wacht(), null, "never from the query");
-    ctx.inlogNeemSleutel("https://x.invalid/index.html?key=a&bin=b#lk=" + sleutel);
+    for (const adres of ["https://x.invalid/?lk=", "https://x.invalid/index.html?key=a&bin=b#lk=", "#lk=", "https://x.invalid/#usage-login:#lk="]) {
+        ctx.inlogNeemSleutel(adres + sleutel);
+        assert.equal(wacht(), null, adres);
+    }
+    ctx.inlogNeemSleutel("usage-login:?key=a&bin=b#lk=" + sleutel);
     assert.deepEqual([wacht(), opslag.get("lt_inlog_sleutel")], [sleutel, null], "not stored before a yes");
     const ok = link => vm.runInContext(`INLOG_LINK_RE.test(${JSON.stringify(link)})`, ctx);
     assert.deepEqual([LINK.codex, LINK.antigravity, "javascript:alert(1)", "https://auth.openai.com.evil.invalid/", "http://auth.openai.com/"].map(ok), [true, true, false, false, false]);
+});
+
+test("login link: the plain command shows no key; --link gives the text to paste and never makes a key", t => {
+    const map = fs.mkdtempSync(path.join(os.tmpdir(), "inloglink-"));
+    t.after(() => fs.rmSync(map, { recursive: true, force: true }));
+    const config = path.join(map, "config.json"), bestand = path.join(map, "inlog-sleutel");
+    const draai = (...args) => spawnSync(process.execPath, [path.join(hier, "..", "inlog-geheim.mjs"), ...args], { encoding: "utf8", env: { ...process.env, HOME: map, USERPROFILE: map, USAGE_API_CONFIG: config } });
+    const zet = inhoud => fs.writeFileSync(config, JSON.stringify(inhoud));
+    fs.writeFileSync(path.join(map, "sync.json"), JSON.stringify({ pairingKey: "LT PROEF&1", binId: "proef", dbUrl: "https://x.invalid" }));
+    zet({ inlog_app: {} });
+    let r = draai("--link");
+    assert.deepEqual([r.status, r.stdout, fs.existsSync(bestand)], [1, "", false]);
+    r = draai();
+    const sleutel = fs.readFileSync(bestand, "utf8");
+    assert.equal(r.status, 0);
+    assert.match(sleutel, /^[\w-]{43}$/);
+    assert.ok(!(r.stdout + r.stderr).includes(sleutel));
+    r = draai("--link");
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, `usage-login:?key=LT+PROEF%261&bin=proef&provider=firebase#lk=${sleutel}\n`, ""]);
+    zet({});
+    r = draai("--link");
+    assert.deepEqual([r.status, r.stdout, r.stderr.includes(sleutel)], [1, "", false], "switched off");
 });
 
 test("app: every reason the server can give has its own short text", () => {

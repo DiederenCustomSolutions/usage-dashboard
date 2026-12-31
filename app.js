@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.48.0";
+const APP_VERSION = "0.48.1";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -999,7 +999,7 @@ function initApp() {
         showExtensionInviteInstallMessage(inviteUrl);
         return;
     }
-    if (accepted || !config) inlogNeemSleutel(inlogBijStart, accepted && otherPairing(current, config), false, accepted);
+    if (accepted || !config) inlogNeemSleutel("", accepted && otherPairing(current, config), false, accepted);
 
     const pendingInviteInstallUrl = getPendingInviteInstallUrl();
     if (pendingInviteInstallUrl && !DB.isExtension && !current && !accepted) {
@@ -7686,11 +7686,17 @@ function applyMobileSyncUI() {
             const cfg = isSyncClient();
             if (!pairPhone.open || !qrEl || !cfg?.pairingKey || !cfg?.binId) {
                 if (qrEl) qrEl.innerHTML = "";
+                document.getElementById("client-login-code").hidden = true;
+                document.getElementById("client-login-qr").innerHTML = "";
                 return;
             }
             const params = new URLSearchParams({ key: cfg.pairingKey, bin: cfg.binId });
             if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}${inlogSleutelDeel()}`);
+            const loginKey = inlogSleutel();
+            // The camera opens the first code as a page, so the login key is in its own code, for the scanner in the app.
+            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}`);
+            document.getElementById("client-login-code").hidden = !loginKey;
+            document.getElementById("client-login-qr").innerHTML = loginKey ? pairingQrSvg(`usage-login:?${params}#lk=${loginKey}`) : "";
         });
     }
     const devicesBox = document.getElementById("sync-devices-box");
@@ -7837,6 +7843,14 @@ function handleQRResult(rawUrl) {
             provider = params.get("provider") || "npoint";
         }
 
+        // Only the login key is new: no reload.
+        const paired = isSyncClient();
+        if (inlogUitLink(rawUrl) && (paired ? !key || samePairing(paired, { pairingKey: key, binId: bin, provider }) : !key)) {
+            if (paired) { inlogNeemSleutel(rawUrl); loadCloudUserData(); }
+            else showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Pair this device first.`);
+            return;
+        }
+
         if (!key || !bin) {
             showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Invalid QR code — not a pairing link.`);
             return;
@@ -7849,7 +7863,7 @@ function handleQRResult(rawUrl) {
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
 
-        showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> QR scanned! Pairing…`);
+        showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Pairing…`);
         setTimeout(() => window.location.reload(), 1000);
     } catch (err) {
         showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Could not process QR code.`);
