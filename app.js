@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.48.1";
+const APP_VERSION = "0.48.2";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -7745,29 +7745,72 @@ function initQRScanner() {
     }
 }
 
+// Reads the QR code in a picture or a camera image: async source => text, or undefined without a code. The browser's own
+// reader, or else (Safari on iPhone) lib/jsQR-1.4.0.js, loaded only then.
+let _qrReader = null;
+function qrReader() {
+    return _qrReader || (_qrReader = (async () => {
+        const own = typeof BarcodeDetector !== "undefined" && await BarcodeDetector.getSupportedFormats().catch(() => []);
+        if (own && own.includes("qr_code")) {
+            const detector = new BarcodeDetector({ formats: ["qr_code"] });
+            return async source => {
+                const texts = (await detector.detect(source)).map(c => c.rawValue);
+                return texts.find(t => inlogUitLink(t)) || texts[0];      // "Add a phone" shows two codes close together
+            };
+        }
+        await new Promise((ok, fail) => {
+            const script = document.createElement("script");
+            script.src = "lib/jsQR-1.4.0.js";
+            script.onload = ok;
+            script.onerror = () => { script.remove(); fail(new Error("reader")); };
+            document.head.appendChild(script);
+        });
+        const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+        // jsQR misses a code at one size and reads it at another (measured), so a photo is tried at every size and the
+        // camera takes the next size with each image.
+        const sizes = [1000, 800, 1280, 640];
+        let turn = 0;
+        return async source => {
+            const video = !!source.videoWidth, w = source.videoWidth || source.naturalWidth, h = source.videoHeight || source.naturalHeight;
+            if (!w || !h) return;
+            for (const size of video ? [sizes[turn++ % sizes.length]] : [...sizes, 2000]) {
+                const scale = size / Math.max(w, h);
+                canvas.width = Math.round(w * scale);
+                canvas.height = Math.round(h * scale);
+                ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+                const code = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
+                if (code && code.data) return code.data;
+            }
+        };
+    })().catch(e => { _qrReader = null; throw e; }));
+}
+
+// The first code of "Add a phone" does nothing on a device that already has that pairing.
+function qrIsOwnPairing(text) {
+    const paired = isSyncClient();
+    if (!paired || inlogUitLink(text)) return false;
+    const params = new URLSearchParams(text.split("#")[0].split("?").pop());
+    if (!samePairing(paired, { pairingKey: params.get("key"), binId: params.get("bin"), provider: params.get("provider") })) return false;
+    setQRScannerMsg("Scan the other code", true);
+    return true;
+}
+
 function openQRScanner() {
     const modal = document.getElementById("qr-scanner-modal");
     if (!modal) return;
     modal.style.display = "flex";
 
-    // Controleer of BarcodeDetector beschikbaar is
-    if (typeof BarcodeDetector === "undefined") {
-        // Geen BarcodeDetector — toon file-fallback
-        document.getElementById("qr-video").style.display = "none";
-        document.getElementById("qr-file-fallback").style.display = "block";
-        document.getElementById("qr-scanner-msg").textContent = "Your browser doesn't support live scanning.";
-        return;
-    }
+    setQRScannerMsg("Point your camera at the QR code shown on your PC.");
 
     // Probeer camera te openen
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+    (navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } }) : Promise.reject(new Error("camera")))
         .then(stream => {
             _qrStream = stream;
             const video = document.getElementById("qr-video");
             video.srcObject = stream;
             video.style.display = "block";
             document.getElementById("qr-file-fallback").style.display = "none";
-            video.addEventListener("loadedmetadata", () => startLiveQRScan(video));
+            video.addEventListener("loadedmetadata", () => startLiveQRScan(video), { once: true });
         })
         .catch(() => {
             // Camera geweigerd of niet beschikbaar — toon file-fallback
@@ -7778,51 +7821,35 @@ function openQRScanner() {
 }
 
 function startLiveQRScan(video) {
-    if (typeof BarcodeDetector === "undefined") return;
-    const detector = new BarcodeDetector({ formats: ["qr_code"] });
-
+    const stream = _qrStream;
+    const next = () => { if (_qrStream === stream) _qrAnimFrame = requestAnimationFrame(scan); };
     const scan = () => {
-        if (!_qrStream) return; // Scanner gesloten
-        detector.detect(video)
-            .then(codes => {
-                if (codes.length > 0) {
-                    handleQRResult(codes[0].rawValue);
-                } else {
-                    _qrAnimFrame = requestAnimationFrame(scan);
-                }
-            })
-            .catch(() => {
-                _qrAnimFrame = requestAnimationFrame(scan);
-            });
+        if (!stream || _qrStream !== stream) return; // Scanner gesloten
+        qrReader().then(read => read(video)).then(text => {
+            if (_qrStream !== stream) return;
+            if (text && !qrIsOwnPairing(text)) handleQRResult(text);
+            else next();
+        }).catch(e => {
+            if (e.message === "reader") setQRScannerMsg("No connection. Try again", true);
+            else next();
+        });
     };
-    _qrAnimFrame = requestAnimationFrame(scan);
+    next();
 }
 
 function handleQRFileInput(e) {
     const file = e.target.files[0];
     if (!file) return;
-
-    if (typeof BarcodeDetector === "undefined") {
-        // Geen BarcodeDetector — probeer URL direct uit de afbeelding te lezen is niet mogelijk;
-        // vraag de gebruiker om de URL te kopiëren.
-        setQRScannerMsg("⚠️ QR decoding not supported on this browser. Please paste the URL manually.", true);
-        return;
-    }
-
-    const detector = new BarcodeDetector({ formats: ["qr_code"] });
-    const img = new Image();
+    const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
-        detector.detect(img)
-            .then(codes => {
-                if (codes.length > 0) {
-                    handleQRResult(codes[0].rawValue);
-                } else {
-                    setQRScannerMsg("⚠️ No QR code found in the photo. Try again with better lighting.", true);
-                }
-            })
-            .catch(() => setQRScannerMsg("⚠️ Could not read the photo. Try again.", true));
+        qrReader().then(read => read(img)).then(text => {
+            if (!text) setQRScannerMsg("⚠️ No QR code found in the photo. Try again with better lighting.", true);
+            else if (!qrIsOwnPairing(text)) handleQRResult(text);
+        }).catch(() => setQRScannerMsg("⚠️ Could not read the photo. Try again.", true)).finally(() => URL.revokeObjectURL(url));
     };
-    img.src = URL.createObjectURL(file);
+    img.onerror = () => { URL.revokeObjectURL(url); setQRScannerMsg("⚠️ Could not read the photo. Try again.", true); };
+    img.src = url;
+    e.target.value = "";    // the same photo can be chosen again
 }
 
 function handleQRResult(rawUrl) {
