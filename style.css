@@ -1954,7 +1954,7 @@ body.auth-view .app-container {
     color: var(--text-muted);
 }
 
-#client-device-name,
+#client-device-name, #inlog-plak,
 .form-group input[type="text"],
 .form-group input[type="password"],
 .form-group input[type="number"],
@@ -3214,6 +3214,7 @@ a.psm-manage-btn { text-decoration: none; }
     width: min(400px, calc(100vw - 32px)); margin: auto; padding: 22px; border-radius: 16px; box-sizing: border-box;
     color: var(--text-main); background: var(--surface-solid, #111827); border: 1px solid var(--border-hover); box-shadow: var(--glow-shadow);
 }
+#inlog-koppel[hidden] { display: none !important; }
 .inlog-chrome { margin-top: 18px; }
 .inlog-chrome .sidebar-add-profile-btn { margin-bottom: 8px; }
 .inlog-venster:focus { outline: none; }

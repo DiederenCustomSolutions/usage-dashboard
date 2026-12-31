@@ -4,6 +4,11 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.48.1] — 2026-12-31
+- De inlogsleutel komt niet meer via een webadres op een apparaat, want een browser bewaart en deelt dat adres. Plak de inloglink in Settings of scan hem daar in de app; de vraag vooraf blijft. Na het plakken maakt de app het klembord leeg.
+- "Add a phone" toont een aparte code voor de inlogsleutel, te scannen in de app.
+- `inlog-geheim.mjs` toont de sleutel niet meer; `--link` geeft de tekst om te plakken.
+
 ## [0.48.0] — 2026-12-31
 - Een nieuwe gebruiker logt in via de app op telefoon of pc, zonder terminal: "Add user" in het profielmenu, naam, Codex of Antigravity, officiële inlogpagina. Een verlopen login gaat vanaf de tegel. Claude volgt later. Staat het aan, dan toont het profielmenu alleen "Add user" en staan de Chrome-knoppen onder Settings. Standaard uit; eerst `inlog_app` instellen (zie `agent-api/README.md`).
 - Inloggen via een meet-Chrome ("Log in" op een tegel, "Add measuring profile") staat standaard uit en is dan niet zichtbaar. Aanzetten: `chrome_inlog` (zie `agent-api/README.md`). De dienst antwoordt er dan ook echt op; hij wachtte bij de start op zichzelf.
