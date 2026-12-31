@@ -2849,7 +2849,7 @@ function measuringSources(cloud = state.cloudProfiles) {
     if (includeLocal) {
         const id = state.myProfileId || "local";
         const remote = sources[id];
-        const syncStatus = cs2NewerSyncStatus(remote?.syncStatus, local);
+        const syncStatus = withMeter(id, cs2NewerSyncStatus(remote?.syncStatus, local));
         sources[id] = {
             ...remote,
             label: viewer ? "Measuring source" : state.myProfileLabel || "This profile",
@@ -4301,7 +4301,7 @@ function refreshAll(fromButton) {
         const metaRead = fromButton && cs2IsFirebase(client) && client.binId && client.pairingKey
             ? cs2ReadEnc(client, "meta") : undefined;
         if (fromButton) loadCloudUserData(true, metaRead);
-        requestRemoteRefresh(metaRead);
+        requestRemoteRefresh(metaRead, fromButton);
     } else {
         triggerSyncNow("claude");
         setTimeout(() => triggerSyncNow("chatgpt"), 1000); // Stagger to prevent browser throttling
@@ -4311,7 +4311,7 @@ function refreshAll(fromButton) {
         if ((hasProviderData("antigravity", state.syncStatus, []) || (state.syncStatus && state.syncStatus.ended && state.syncStatus.ended.antigravity)) && isBlockVisible("antigravity")) {
             setTimeout(() => triggerSyncNow("antigravity"), 2500);
         }
-        requestRefreshFromOtherPcs();
+        requestRefreshFromOtherPcs(fromButton);
     }
 }
 
@@ -4629,7 +4629,8 @@ function mergeNewerProfiles(current, incoming) {
     const out = {};
     for (const pid of Object.keys(incoming || {})) {
         const n = incoming[pid] || {}, o = (current || {})[pid];
-        if (!o) { out[pid] = n; continue; }
+        // Another source leads since then: nothing of the previous one may stay.
+        if (!o || ((o.meter && o.meter.provider) || null) !== ((n.meter && n.meter.provider) || null)) { out[pid] = n; continue; }
         const merged = Object.assign({}, n, { syncStatus: cs2NewerSyncStatus(o.syncStatus, n.syncStatus) });
         if ((o.lastSeen || 0) > (n.lastSeen || 0)) merged.lastSeen = o.lastSeen;
         out[pid] = merged;
@@ -4655,6 +4656,72 @@ function cs2PutEnc(config, sub, obj) {
     return cs2WriteEnc(config, sub, obj, null).then(() => true);
 }
 
+/* A meter on the server (agent-api/tegels.mjs) writes status/meter-<account> in the form of a profile, plus
+   meter: { dienst, fout, voor }. With voor its figures take the place of what the Chrome of that profile measured:
+   same tile, same place, same name, and nothing of Chrome fills in. Without it the meter gets a tile of its own.
+   Only numbers, times and known codes are taken over from the database. */
+const METER_PROVIDERS = ["chatgpt", "antigravity"];
+const METER_KEY_RE = /^meter-[A-Za-z0-9_-]{1,200}$/;
+const meterNumber = v => (typeof v === "number" && Number.isFinite(v) ? v : null);
+function meterLimits(s) {
+    const out = {};
+    if (!s || typeof s !== "object") return out;
+    ["pctRemaining5h", "pctRemainingWeekly"].forEach(k => { const v = meterNumber(s[k]); if (v !== null) out[k] = Math.max(0, Math.min(100, v)); });
+    ["reset5hAbsoluteTs", "resetWeeklyAbsoluteTs"].forEach(k => { const v = meterNumber(s[k]); if (v !== null) out[k] = v; });
+    return out;
+}
+function placeMeterTiles(profiles) {
+    const out = {}, own = pid => Object.prototype.hasOwnProperty.call(profiles, pid);
+    for (const pid of Object.keys(profiles)) if (!pid.startsWith("meter-")) out[pid] = profiles[pid];
+    for (const pid of Object.keys(profiles).filter(p => METER_KEY_RE.test(p))) {
+        const node = profiles[pid], info = node && node.meter, provider = info && info.dienst;
+        if (!METER_PROVIDERS.includes(provider)) continue;
+        const raw = (node.syncStatus && node.syncStatus[provider]) || {};
+        const sync = { ...meterLimits(raw), source: "meter", lastSynced: meterNumber(raw.lastSynced) || 0 };
+        if (raw.thirdParty) sync.thirdParty = meterLimits(raw.thirdParty);
+        const credits = raw.resetCredits;
+        if (credits && Number.isInteger(credits.count) && credits.count > 0) {
+            sync.resetCredits = { count: credits.count, items: (Array.isArray(credits.items) ? credits.items : []).slice(0, 100)
+                .filter(i => i && typeof i === "object").map(i => ({ title: typeof i.title === "string" ? i.title.slice(0, 80) : "", expiresAt: meterNumber(i.expiresAt) })) };
+        }
+        const mark = { provider, failed: !!info.fout, login: info.fout === "login" };
+        const lastSeen = meterNumber(node.lastSeen) || 0;
+        const target = typeof info.voor === "string" && !info.voor.startsWith("meter-") && own(info.voor) ? out[info.voor] : null;
+        if (!target) {
+            out[pid] = { label: typeof node.label === "string" ? node.label.slice(0, 40) : "", lastSeen, syncStatus: { [provider]: sync }, meter: mark };
+            continue;
+        }
+        const syncStatus = { ...(target.syncStatus || {}), [provider]: sync };
+        if (provider === "chatgpt") delete syncStatus.codex;           // the month limit, also measured by Chrome
+        if (syncStatus.ended) { syncStatus.ended = { ...syncStatus.ended }; delete syncStatus.ended[provider]; }
+        const chromeError = target.lastError && (target.lastError.provider === provider || (provider === "chatgpt" && target.lastError.provider === "codex"));
+        out[info.voor] = { ...target, syncStatus, meter: mark, lastSeen: Math.max(target.lastSeen || 0, lastSeen), lastError: chromeError ? undefined : target.lastError };
+    }
+    return out;
+}
+
+// The profile of this extension shows what it measured itself, except for the service whose meter leads.
+function withMeter(pid, syncStatus) {
+    const cloud = (state.cloudProfiles || {})[pid], provider = cloud && cloud.meter && cloud.meter.provider;
+    if (!provider) return syncStatus;
+    const out = { ...syncStatus, [provider]: cloud.syncStatus[provider] };
+    if (provider === "chatgpt") delete out.codex;
+    if (out.ended) { out.ended = { ...out.ended }; delete out.ended[provider]; }
+    return out;
+}
+
+const METER_OLD_MS = 60 * 60000;
+// Pure: what the tile of a meter says. Nothing when all is well. A login that expired gets its button in inlogTegelRegel.
+function meterNote(mark, sync, now) {
+    if (mark.failed) return mark.login ? "Login expired" : "Measuring failed";
+    const passed = [sync, sync.thirdParty].some(s => s && [s.reset5hAbsoluteTs, s.resetWeeklyAbsoluteTs].some(t => t && t <= now));
+    return sync.lastSynced && (passed || now - sync.lastSynced > METER_OLD_MS) ? `Measured ${formatTimeAgo(sync.lastSynced)}` : "";
+}
+function meterNoteHTML(profile, provider, sync, now) {
+    const note = inlogTegelRegel(profile.id, provider) ? "" : meterNote(profile.meter, sync, now);
+    return note ? `<div class="sync-status-indicator mb-2"${profile.meter.failed ? ' style="color:var(--accent-red)"' : ""}><span>${escapeHtmlSafe(note)}</span></div>` : "";
+}
+
 // Lees de hele status-collectie -> {pid: statusObj}.
 function cs2ReadStatusAll(config) {
     return fetch(cs2Url(config.binId, "status") + `?nocache=${Date.now()}`, { cache: "no-store" })
@@ -4665,7 +4732,7 @@ function cs2ReadStatusAll(config) {
                 const node = coll[pid];
                 if (node && node.data) { try { profiles[pid] = JSON.parse(CryptoSync.decrypt(node.data, config.pairingKey)); } catch (e) {} }
             }
-            return profiles;
+            return placeMeterTiles(profiles);
         }).catch(() => ({}));
 }
 
@@ -4713,6 +4780,7 @@ function cs2ReadState(config, metaRead) {
                 refreshRequestedAt: meta.refreshRequestedAt,
                 refreshClaimedBy: meta.refreshClaimedBy,
                 refreshClaimedAt: meta.refreshClaimedAt,
+                meterAnsweredAt: meterNumber(meta.meterAntwoordAt) || 0,
                 clients: meta.clients || {},   // kijk-apparaten (telefoon/browser) + hun versie
                 loginRequests: meta.loginRequests || {},
                 loginLinks: meta.loginLinks || {},
@@ -5211,7 +5279,8 @@ function getAllProfilesForGrid() {
         out.push({
             id: myId,
             label: state.myProfileLabel || "This device",
-            syncStatus: state.syncStatus || {},
+            syncStatus: withMeter(myId, state.syncStatus || {}),
+            meter: cloud[myId] && cloud[myId].meter,
             lastSeen: (cloud[myId] && cloud[myId].lastSeen) || Date.now(),
             isMe: true
         });
@@ -5222,6 +5291,7 @@ function getAllProfilesForGrid() {
             id,
             label: cloud[id].label || id,
             syncStatus: cloud[id].syncStatus || {},
+            meter: cloud[id].meter,
             lastSeen: cloud[id].lastSeen || 0,
             // Only the "not logged in" error reaches the tile (it gets the Log in button, v0.34.0).
             lastError: loginErrorNeedsLogin(cloud[id].lastError) ? cloud[id].lastError : undefined,
@@ -5592,6 +5662,7 @@ function buildSnapshotCard(provider, profile) {
     const usedNum = 100 - pctNum;
     const r = 60, circ = 2 * Math.PI * r;
     const offset = circ - (usedNum / 100) * circ;
+    const byMeter     = !!profile.meter && profile.meter.provider === provider;
     const onlineSt    = profileOnlineStatus(profile.lastSeen);
     const lastSynced  = sync.lastSynced ? formatTimeAgo(sync.lastSynced) : "—";
     const customLabel = getBlockLabel(profile.id, provider);
@@ -5620,6 +5691,7 @@ function buildSnapshotCard(provider, profile) {
         : "";
     const ringIs5h = ringSec?.period === "session";
     const weekHTML = weekOnly ? "" : weekDonutHTML(meta.cls, weekSec);
+    const meterCredits = byMeter && provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : "";
 
     return `
     <div class="glass-panel provider-card ${meta.cls}-card mp-card" data-tile-key="${escapeHtmlSafe(tileKey(profile.id, provider))}">
@@ -5638,7 +5710,7 @@ function buildSnapshotCard(provider, profile) {
                     ${accountLine}
                 </div>
             </div>
-            <span class="badge badge-${meta.cls}">Scraped</span>
+            ${byMeter ? "" : `<span class="badge badge-${meta.cls}">Scraped</span>`}
         </div>
         ${agSwitchHTML}
         <div class="progress-visualization">
@@ -5657,7 +5729,7 @@ function buildSnapshotCard(provider, profile) {
             </div>
         </div>
         <div class="card-stats">
-            <div class="sync-status-indicator mb-2"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${onlineSt.color};margin-right:5px;flex-shrink:0;"></span><span>${profile.isMe ? "Tab sync" : "Last seen"}: ${lastSynced}</span>${provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : ""}</div>
+            ${byMeter ? `${meterNoteHTML(profile, provider, sync, now)}${meterCredits ? `<div class="sync-status-indicator mb-2">${meterCredits}</div>` : ""}` : `<div class="sync-status-indicator mb-2"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${onlineSt.color};margin-right:5px;flex-shrink:0;"></span><span>${profile.isMe ? "Tab sync" : "Last seen"}: ${lastSynced}</span>${provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : ""}</div>`}
             ${errorInfo}
             ${inlogTegelRegel(profile.id, provider)}
             ${sectionsHTML}
@@ -6969,7 +7041,13 @@ function triggerSyncRetry() {
 
 // Phone client: request PC to execute scraping remotely by writing trigger flag to Cloud Bin
 let remoteRefreshInFlight = false;
-function requestRemoteRefresh(metaRead) {
+// The meters on the server measure for the button only: opening the app never starts one.
+function askMeters(m, at, fromButton) {
+    if (fromButton && m.meterKnop === true) m.meterRefreshAt = at;
+    return m;
+}
+
+function requestRemoteRefresh(metaRead, fromButton) {
     const syncClient = isSyncClient();
     if (!syncClient || !syncClient.binId || !syncClient.pairingKey) return;
 
@@ -6982,6 +7060,7 @@ function requestRemoteRefresh(metaRead) {
     }
     remoteRefreshInFlight = true;
     setRefreshStatus("requesting");
+    const askedAt = Date.now();
     showToast(`<i class="fa-solid fa-signal fa-fade"></i> Requesting remote PC sync...`);
 
     // Baseline: laatste sync-timestamps uit de huidige (geaggregeerde) state.
@@ -6990,7 +7069,9 @@ function requestRemoteRefresh(metaRead) {
     const baseline = {
         claude:  state.syncStatus?.claude?.lastSynced  || 0,
         chatgpt: state.syncStatus?.chatgpt?.lastSynced || 0,
-        newest:  newestProfileSync(state.cloudProfiles)
+        newest:  newestProfileSync(state.cloudProfiles),
+        // With the tile of a meter on the screen, the answer of the server decides when the button is done.
+        meterAskedAt: fromButton && Object.values(state.cloudProfiles || {}).some(p => p && p.meter) ? askedAt : 0
     };
 
     const proceed = () => {
@@ -7014,8 +7095,8 @@ function requestRemoteRefresh(metaRead) {
     if (cs2IsFirebase(syncClient)) {
         const writes = [
             cs2UpdateEnc(syncClient, "meta", (m) => {
-                m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = Date.now();
-                m.refreshClaimedBy = null; m.refreshClaimedAt = null; return m;
+                m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = askedAt;
+                m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, askedAt, fromButton);
             }, 5, metaRead)
         ];
         if (CS2_WRITE_LEGACY) {
@@ -7041,7 +7122,7 @@ function requestRemoteRefresh(metaRead) {
 
 // Refresh button on a PC: the overview also shows the cards of other PCs, so ask them to
 // measure as well. This PC just measured itself, so it marks the request as already handled.
-function requestRefreshFromOtherPcs() {
+function requestRefreshFromOtherPcs(fromButton) {
     DB.get(["lt_sync_config"], (res) => {
         const config = res.lt_sync_config;
         if (!config || !config.enabled || !config.binId || !config.pairingKey || !cs2IsFirebase(config)) return;
@@ -7049,7 +7130,7 @@ function requestRefreshFromOtherPcs() {
         DB.set({ lt_last_handled_refresh_at: reqTime });
         cs2UpdateEnc(config, "meta", (m) => {
             m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = reqTime;
-            m.refreshClaimedBy = null; m.refreshClaimedAt = null; return m;
+            m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, reqTime, fromButton);
         }).catch(err => console.error("[USAGE DASHBOARD] Refresh request to other PCs failed:", err));
     });
 }
@@ -7154,7 +7235,8 @@ function startFastPollingForRemoteSync(baseline) {
             setRefreshStatus("scraping");
         }
 
-        if (flagCleared && freshScrape) {
+        const meterAskedAt = (baseline && baseline.meterAskedAt) || 0;
+        if (meterAskedAt ? doc.meterAnsweredAt >= meterAskedAt : (flagCleared && freshScrape)) {
             state.cloudClients = doc.clients || {};
             if (doc.profiles && Object.keys(doc.profiles).length) {
                 state.cloudProfiles = mergeNewerProfiles(state.cloudProfiles, doc.profiles);
@@ -7191,6 +7273,11 @@ function startFastPollingForRemoteSync(baseline) {
             clearInterval(fastPollIntervalId);
             fastPollIntervalId = null;
             stopSpinners();
+            if (baseline && baseline.meterAskedAt) {        // no slow retries: the button asks again
+                setRefreshStatus("idle");
+                showToast(`<i class="fa-solid fa-triangle-exclamation" style="color: var(--accent-yellow);"></i> No answer. Showing older figures`);
+                return;
+            }
             setRefreshStatus("timeout");
             showToast(`<i class="fa-solid fa-triangle-exclamation" style="color: var(--accent-yellow);"></i> PC not responding yet — retrying slowly…`);
 

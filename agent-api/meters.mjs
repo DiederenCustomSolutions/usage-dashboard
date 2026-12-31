@@ -252,8 +252,12 @@ const soorten = {
     }
 };
 
+// What the rest may know of a kind of meter.
+export const METERSOORTEN = Object.fromEntries(Object.entries(soorten).map(([soort, { dienst, bron }]) => [soort, { dienst, bron }]));
+
 // One measurement; never throws. hash is only for the trial and a login, not for storage or answers.
-export async function meetEen(meter) {
+// eerste: at a first login there is no account_hash yet; the account that answers is the one that just logged in.
+export async function meetEen(meter, { eerste = false } = {}) {
     const { dienst, bron, meet } = soorten[meter.soort];
     const basis = { account: meter.account, dienst, bron };
     let hash;
@@ -261,8 +265,8 @@ export async function meetEen(meter) {
         eis(fs.existsSync(meter.profielmap), "profielmap");
         const { identiteit, lees } = await meet(meter);
         hash = accountHash(identiteit);
-        eis(meter.account_hash, "account-niet-ingesteld");
-        eis(hash === meter.account_hash, "verkeerd-account");
+        if (!eerste) eis(meter.account_hash, "account-niet-ingesteld");
+        if (meter.account_hash) eis(hash === meter.account_hash, "verkeerd-account");
         return { ...basis, hash, foutcode: null, ...lees() };
     } catch (error) {
         return { ...basis, hash, foutcode: error instanceof MeterFout ? error.code : "onleesbaar" };
@@ -284,10 +288,11 @@ export function geldigeMeters(lijst) {
     });
 }
 
-// The one entrance: meet() measures every enabled meter in turn. A request during a run joins that run.
-export function createMeters(lijst, history, { clock = Date.now, pc = os.hostname() } = {}) {
+// The one entrance: meet() measures the enabled meters in turn, or only those in wie (a list of accounts). A request
+// during a run that measures the same or more joins that run; otherwise it waits for its turn.
+export function createMeters(lijst, history, { clock = Date.now, pc = os.hostname(), meetEen: meetMeter = meetEen } = {}) {
     let meters = geldigeMeters(lijst).filter(meter => meter.aan === true);
-    let bezig = null, naRonde = [];
+    let bezig = null, bezigMet = null, naRonde = [];
 
     async function bewaar(uitkomst, op) {
         const { account, dienst, bron, foutcode, limieten, tegoeden } = uitkomst;
@@ -307,11 +312,11 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
         return true;
     }
 
-    async function ronde() {
+    async function ronde(wie) {
         const stand = await history.meterstand(pc);
         if (stand.fout) return { fout: "historie niet beschikbaar" };
         const uitkomsten = [];
-        for (const meter of meters) {
+        for (const meter of meters.filter(m => !wie || wie.includes(m.account))) {
             const { dienst, bron } = soorten[meter.soort];
             const vorige = stand.rijen.find(rij => rij.account === meter.account)?.laatst_gelukt ?? null;
             const leeftijd = clock() - Date.parse(vorige);
@@ -319,7 +324,7 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
                 uitkomsten.push({ account: meter.account, dienst, bron, uitkomst: "recent", foutcode: null, laatst_gelukt: vorige });
                 continue;
             }
-            const uitkomst = await meetEen(meter);
+            const uitkomst = await meetMeter(meter);
             const op = new Date(clock()).toISOString();
             const foutcode = await bewaar(uitkomst, op) ? uitkomst.foutcode : "opslag";
             uitkomsten.push({ account: meter.account, dienst, bron, uitkomst: foutcode ? "mislukt" : "gemeten",
@@ -340,8 +345,26 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
         meters = [...meters.filter(m => m.account !== meter.account), ...(meter.aan === true ? [meter] : [])];
     }
 
-    return { meet: () => bezig ??= ronde().finally(() => { bezig = null; }), vervang, bijRonde: fn => { naRonde.push(fn); },
-        stand: () => history.meterstand(pc) };
+    async function meet(wie = null) {
+        while (bezig && bezigMet && !(wie && wie.every(account => bezigMet.includes(account)))) await bezig.catch(() => {});
+        if (!bezig) {
+            bezigMet = wie;
+            bezig = ronde(wie).finally(() => { bezig = null; });
+        }
+        return bezig;
+    }
+
+    // The check at the end of a login already measured: keep that, so the new account has its first figure without another call.
+    async function neemOp(uitkomst, op) {
+        const meter = meters.find(m => m.account === uitkomst.account);
+        if (!meter) return;                     // off stays off
+        const foutcode = await bewaar(uitkomst, op) ? uitkomst.foutcode : "opslag";
+        const { account, dienst, bron } = uitkomst;
+        for (const fn of naRonde) fn([{ account, dienst, bron, uitkomst: foutcode ? "mislukt" : "gemeten", foutcode, laatst_gelukt: foutcode ? null : op }]);
+    }
+
+    return { meet, neemOp, vervang, bijRonde: fn => { naRonde.push(fn); }, stand: () => history.meterstand(pc),
+        aan: () => meters.map(({ account, soort, naam }) => ({ account, naam, ...METERSOORTEN[soort] })) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
