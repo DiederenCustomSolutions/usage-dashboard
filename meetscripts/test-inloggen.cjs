@@ -21,7 +21,7 @@ async function main() {
     const nu = Date.now(), uur = 3600e3;
     const cijfers = (a, b) => ({ lastSynced: nu, pctRemaining: a, pctRemaining5h: a, pctRemainingWeekly: b, resetSessionAbsoluteTs: nu + 2 * uur, reset5hAbsoluteTs: nu + 2 * uur, resetWeeklyAbsoluteTs: nu + 60 * uur });
     const status = { 'pid-a': dicht({ label: 'Voorbeeld A', lastSeen: nu, syncStatus: { claude: cijfers(70, 55) } }), 'pid-b': dicht({ label: 'Voorbeeld B', lastSeen: nu, syncStatus: { chatgpt: cijfers(40, 62) } }) };
-    let meta = { schema: 2 }, nr = 0, offline = false;
+    let meta = { schema: 2 }, nr = 0, offline = false, stuk = false;
     const open = new Set(), geschreven = [];
     const schrijf = m => { meta = m; nr++; geschreven.push(JSON.stringify(m)); for (const r of open) r.write('event: put\ndata: {}\n\n'); };
     const stand = async logins => { const id = nieuwId(); schrijf({ ...meta, inlogStand: { id, ...await versleutel(SLEUTEL, id, 'stand', Date.now(), { logins }) } }); };
@@ -35,6 +35,7 @@ async function main() {
             if (offline) return req.socket.destroy();
             const isMeta = u.pathname.endsWith('/meta.json');
             if (/event-stream/.test(req.headers.accept || '')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('event: put\ndata: {}\n\n'); if (isMeta) { open.add(res); req.on('close', () => open.delete(res)); } return; }
+            if (stuk && isMeta) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end('{"error":"x"}'); }
             if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json', etag: 'e' + nr }); return res.end(JSON.stringify(isMeta ? dicht(meta) : u.pathname.endsWith('/status.json') ? status : null)); }
             let b = ''; req.on('data', c => (b += c)).on('end', () => {
                 if (isMeta && req.headers['if-match'] && req.headers['if-match'] !== 'e' + nr) { res.writeHead(412); return res.end('{}'); }
@@ -189,11 +190,24 @@ async function main() {
         assert.equal((await ontsleutel(SLEUTEL, z.id, 'app', meta.inlogVraag[z.id])).type, 'stop');
         await antwoord(nieuw, { stap: 'fout', fout: 'opslag' }); await toont('Could not save');
         await klik('[data-inlog=sluit]'); await weg();
-        // Switched off: the three old buttons, no tile, no small tile.
-        const uit = { ...meta }; delete uit.inlogStand; schrijf(uit);
+        // An answer from the database that cannot be read is not "switched off": the attempt stays.
+        await klik('[data-inlog-account=x]'); await toont('Starting');
+        await slaap(500); stuk = true;
+        for (const r of open) r.write('event: put\ndata: {}\n\n');
+        await slaap(800); stuk = false;
+        assert.ok(await js("!!document.getElementById('inlog-venster')"), 'window stays'); assert.deepEqual(await menu(), ['Add user']);
+        await klik('[data-inlog=sluit]'); await weg(); await slaap(300);
+        const bekend = Object.keys(meta.inlogVraag);
+        // Switched off during a login: the three old buttons, no window, no tile, no small tile, nothing written.
+        await js("inlogOpen({ account: 'x', naam: 'b', soort: 'codex' })");
+        await tot(async () => { for (const [id, b] of Object.entries(meta.inlogVraag)) if (!bekend.includes(id) && (await ontsleutel(SLEUTEL, id, 'app', b))?.type === 'start') return true; }, 'laatste start');
+        const uit = { ...meta }; delete uit.inlogStand; delete uit.inlogVraag; delete uit.inlogAntwoord; schrijf(uit);
+        await weg();
         await tot(async () => (await menu()).length === 3, 'menu uit na gebruik');
         assert.deepEqual(await menu(), oudMenu);
         await tot(() => js("!document.querySelector('[data-inlog-account]')"), 'geen oude tegels');
+        await slaap(300);
+        assert.deepEqual([meta.inlogVraag, await js("localStorage.getItem('lt_inlog_poging') || localStorage.getItem('lt_inlog_stop')")], [undefined, null]);
         await stand([]);
         // No connection.
         offline = true;

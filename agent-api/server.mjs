@@ -503,7 +503,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         const { loadProfielen } = await import("./profielen.mjs");
         const { laadInlogApp } = await import("./inlog-app.mjs"), { createLoginService } = await import("./inlog.mjs");
         const app = laadInlogApp({ config, configPath: DEFAULT_CONFIG_PATH, meters: store.meters }), login = createLoginService(config, secrets, { app });
-        if (app.aan || loadProfielen().profielen.length) login.startStream({ onState: st => console.log(`login stream ${st}`) });
-        else app.verwerk().catch(() => {});     // once: removes what an earlier start with inlog_app left in meta
+        const stroom = login.startStream({ onState: st => console.log(`login stream ${st}`) });
+        // Nothing to listen for: only until what an earlier start with inlog_app left in meta is gone.
+        if (!app.aan && !loadProfielen().profielen.length) app.schoon.then(stroom.close);
     })();
 }

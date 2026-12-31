@@ -4703,6 +4703,7 @@ function cs2ReadState(config, metaRead) {
                 addResults: meta.addResults || {},
                 inlogAntwoord: meta.inlogAntwoord || {},   // logins through the app: lib/inloggen.js
                 inlogStand: meta.inlogStand,
+                inlogGelezen: Object.keys(meta).length > 0,   // false: meta could not be read
                 _schema: CS2_SCHEMA
             };
         }

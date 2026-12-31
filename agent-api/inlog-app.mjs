@@ -75,7 +75,14 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
         const oud = meta.inlogStand && await ontsleutel(sleutel, meta.inlogStand.id, "stand", meta.inlogStand);
         if (JSON.stringify(oud?.logins) === JSON.stringify(logins)) return;
         const id = nieuwId(), bericht = { id, ...await versleutel(sleutel, id, "stand", clock(), { logins }) };
-        await kanaal.update(m => { m.inlogStand = bericht; });
+        if (!await kanaal.update(m => { m.inlogStand = bericht; })) mislukt("verbinding");
+    }
+
+    async function meldStand() {
+        for (const pauze of HERKANSING_MS) {
+            if (await publiceer().then(() => true, () => false)) return;
+            if (pauze) await slaap(pauze);
+        }
     }
 
     // Answers of one attempt go out in order; each replaces the previous one, so the link disappears at the end.
@@ -94,7 +101,11 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
                 if (await schrijf().catch(() => false)) return;
                 if (pauze) await slaap(pauze);
             }
-            onverstuurd.set(id, schrijf);
+            // In the same queue, and only while no newer answer took its place.
+            const opnieuw = () => p.rij = p.rij.then(async () => {
+                if (onverstuurd.get(id) === opnieuw && await schrijf().catch(() => false)) onverstuurd.delete(id);
+            });
+            onverstuurd.set(id, opnieuw);
         });
     }
 
@@ -212,7 +223,7 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
         klaar.set(id, clock());
         await antwoord(id, einde, true);
         pogingen.delete(id);
-        if (einde.stap === "gelukt") await publiceer().catch(() => {});
+        if (einde.stap === "gelukt") await meldStand();
     }
 
     async function volg(poging, bericht) {
@@ -233,7 +244,7 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
         const meta = (await kanaal.readMeta())?.meta;
         if (!meta) return;
         for (const [id, op] of klaar) if (clock() - op > ANTWOORD_MAX_MS) { klaar.delete(id); onverstuurd.delete(id); }
-        for (const [id, schrijf] of onverstuurd) if (await schrijf().catch(() => false)) onverstuurd.delete(id);
+        for (const opnieuw of [...onverstuurd.values()]) await opnieuw();
         const weg = [];
         const vragen = Object.entries(meta.inlogVraag ?? {});
         // Running attempts first: a cancel must count before the new start that came with it.
@@ -284,7 +295,7 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
         } finally { bezig = false; }
     }
 
-    meters.bijRonde(() => { if (kanaal) publiceer().catch(() => {}); });
+    meters.bijRonde(() => { if (kanaal) meldStand(); });
     return { aan: true, koppel: k => { kanaal = k; }, verwerk, lopend: () => [...pogingen.values()].filter(p => p.account).length, stop: id => breekAf(pogingen.get(id), "geannuleerd") };
 }
 
@@ -302,18 +313,19 @@ export function bewaarInConfig(configPath, meter) {
 // Switched off: the app shows "Add user" as long as inlogStand is there, so remove everything of ours, once.
 function uitgeschakeld() {
     const velden = ["inlogStand", "inlogVraag", "inlogAntwoord"];
-    let kanaal, bezig = null, schoon = false;
+    let kanaal, bezig = null, schoon = false, meld;
+    const klaar = new Promise(r => { meld = r; });
     async function wis() {
         for (const pauze of HERKANSING_MS) {
             try {
                 const meta = (await kanaal.readMeta())?.meta;
-                schoon = !!meta && (!velden.some(v => v in meta) || await kanaal.update(m => { for (const v of velden) delete m[v]; }));
-            } catch { /* no connection */ }
-            if (schoon) return;
+                schoon = !meta || (!velden.some(v => v in meta) || await kanaal.update(m => { for (const v of velden) delete m[v]; }));
+            } catch { /* no connection; again when the stream is back */ }
+            if (schoon) return meld();
             if (pauze) await slaap(pauze);
         }
     }
-    return { aan: false, koppel: k => { kanaal = k; }, verwerk: async () => { if (!schoon) await (bezig ??= wis().finally(() => { bezig = null; })); } };
+    return { aan: false, schoon: klaar, koppel: k => { kanaal = k; }, verwerk: async () => { if (!schoon) await (bezig ??= wis().finally(() => { bezig = null; })); } };
 }
 
 // Without settings, or with settings that are not usable (one line in the log), it is off; the service itself keeps running.

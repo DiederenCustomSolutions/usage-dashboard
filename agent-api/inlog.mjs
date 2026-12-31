@@ -50,7 +50,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
     let busy = false, again = false;
 
     async function readMeta() {
-        const r = await fetchImpl(metaUrl, { headers: { "X-Firebase-ETag": "true" }, cache: "no-store" });
+        const r = await fetchImpl(metaUrl, { headers: { "X-Firebase-ETag": "true" }, cache: "no-store", signal: AbortSignal.timeout(15000) });
         if (!r.ok) throw new Error("http " + r.status);
         const body = await r.json();
         if (!body || !body.data) return null;
@@ -63,7 +63,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
     async function writeMeta(meta, etag) {
         const r = await fetchImpl(metaUrl, {
             method: "PUT", headers: { "Content-Type": "application/json", ...(etag ? { "if-match": etag } : {}) },
-            body: JSON.stringify({ data: encrypt(JSON.stringify(meta), secrets.pairingKey) })
+            body: JSON.stringify({ data: encrypt(JSON.stringify(meta), secrets.pairingKey) }), signal: AbortSignal.timeout(15000)
         });
         if (r.status === 412) return false;
         if (!r.ok) throw new Error("http " + r.status);

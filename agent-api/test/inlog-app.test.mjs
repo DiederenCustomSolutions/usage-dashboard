@@ -69,8 +69,9 @@ test("app: every reason the server can give has its own short text", () => {
 // The real service, with a made-up database: with the feature off (again) nothing of it may stay in meta.
 for (const [wat, profielen] of [["with measuring profiles", [{ naam: "anna", pid: "pid-a", diensten: ["claude"], start: "unit", debugpoort: 9301, webpoort: 6901, extern: false }]], ["without a stream", []]]) {
     test(`switched off: the service removes what an earlier login service left, ${wat}`, { timeout: 30000 }, async t => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-uit-")), db = { nr: 0, meta: { schema: 2, clients: { x: 1 }, inlogStand: { id: "a", n: 1 }, inlogVraag: { a: {} }, inlogAntwoord: { a: {} } } };
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-uit-")), db = { nr: 0, vanaf: Date.now() + 1500, meta: { schema: 2, clients: { x: 1 }, inlogStand: { id: "a", n: 1 }, inlogVraag: { a: {} }, inlogAntwoord: { a: {} } } };
         const server = http.createServer((req, res) => {
+            if (Date.now() < db.vanaf) return req.socket.destroy();
             if (!req.url.includes("/meta.json")) return res.end("null");
             if (req.headers.accept === "text/event-stream") { res.writeHead(200, { "content-type": "text/event-stream" }); return res.write("event: put\ndata: {}\n\n"); }
             if (req.method === "GET") { res.writeHead(200, { etag: "e" + db.nr }); return res.end(JSON.stringify({ data: encrypt(JSON.stringify(db.meta), KOPPEL) })); }
@@ -86,7 +87,7 @@ for (const [wat, profielen] of [["with measuring profiles", [{ naam: "anna", pid
             const uit = new Promise(r => dienst.once("exit", r)); dienst.kill(); await uit;
             server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         });
-        await tot(() => !db.meta.inlogStand, "stand gewist", 8000);
+        await tot(() => !db.meta.inlogStand, "stand gewist", 15000);
         assert.deepEqual(db.meta, { schema: 2, clients: { x: 1 } });
     });
 }
