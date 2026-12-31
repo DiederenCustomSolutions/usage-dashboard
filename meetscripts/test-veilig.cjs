@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const repo = path.join(__dirname, '..'), net = process.argv.includes('--net');
 const KEY = 'LT-PROEF1', HOST = 'agents-controller.tail00aec2.ts.net', VERSIE = require('../manifest.json').version;
 const slaap = ms => new Promise(r => setTimeout(r, ms));
@@ -70,7 +70,13 @@ async function vreemdeTekst() {
 }
 
 async function main() {
-    let versie = VERSIE;
+    // The app as it is live now: main before this branch (on main itself: before the last merge).
+    const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+    const kop = git('rev-parse', 'HEAD'), basisMain = git('merge-base', 'HEAD', 'origin/main'), oudeCommit = basisMain === kop ? git('rev-parse', 'HEAD^1') : basisMain;
+    const oudeApp = fs.mkdtempSync(path.join(os.tmpdir(), 'veilig-oud-'));
+    execFileSync('tar', ['x'], { cwd: oudeApp, input: execFileSync('git', ['archive', oudeCommit], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true }), windowsHide: true });
+    const OUD = JSON.parse(fs.readFileSync(path.join(oudeApp, 'manifest.json'), 'utf8')).version;
+    let bron = repo;
     const geschreven = [];
     const nu = Date.now();
     const cijfers = { lastSynced: nu, pctRemaining: 70, pctRemaining5h: 70, pctRemainingWeekly: 55, resetSessionAbsoluteTs: nu + 72e5, resetWeeklyAbsoluteTs: nu + 2e8 };
@@ -87,11 +93,11 @@ async function main() {
             res.writeHead(200, { 'content-type': 'application/json', etag: 'e' });
             return res.end(JSON.stringify(u.pathname.endsWith('/meta.json') ? dicht({ schema: 2 }) : u.pathname.endsWith('/status.json') ? status : null));
         }
-        const bestand = path.join(repo, path.normalize(u.pathname === '/' ? '/index.html' : u.pathname));
-        if (!bestand.startsWith(repo) || !fs.existsSync(bestand) || !fs.statSync(bestand).isFile()) { res.writeHead(404); return res.end(); }
-        res.writeHead(200, { 'content-type': soorten[path.extname(bestand).slice(1)] || 'application/octet-stream', 'cache-control': 'no-store' });
+        const bestand = path.join(bron, path.normalize(u.pathname === '/' ? '/index.html' : u.pathname));
+        if (!bestand.startsWith(bron) || !fs.existsSync(bestand) || !fs.statSync(bestand).isFile()) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'content-type': soorten[path.extname(bestand).slice(1)] || 'application/octet-stream', 'cache-control': 'max-age=600' });
         let inhoud = fs.readFileSync(bestand);
-        if (/^\/(app\.js|sw\.js|index\.html)?$/.test(u.pathname)) inhoud = inhoud.toString().replaceAll(VERSIE, versie).replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"http://localhost:${server.address().port}"`);
+        if (u.pathname === '/app.js') inhoud = inhoud.toString().replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"http://localhost:${server.address().port}"`);
         res.end(inhoud);
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -109,8 +115,8 @@ async function main() {
     });
     const cdp = (method, params = {}, sessionId) => new Promise((r, x) => { const id = ++volg; wacht.set(id, m => (m.error ? x(new Error(method + ' ' + m.error.message)) : r(m.result))); edge.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0'); });
     const vragen = []; let ja = false; const fouten = [];
-    async function pagina(url, vooraf = '') {
-        const { targetId } = await cdp('Target.createTarget', { url: 'about:blank' });
+    async function pagina(url, vooraf = '', browserContextId) {
+        const { targetId } = await cdp('Target.createTarget', { url: 'about:blank', browserContextId });
         const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
         const doe = (m, p) => cdp(m, p, sessionId);
         luister.push(m => {
@@ -123,7 +129,7 @@ async function main() {
         const js = async expression => { const r = await doe('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression.slice(0, 200) + ': ' + r.exceptionDetails.exception?.description); return r.result.value; };
         const ga = async url => { await doe('Page.navigate', { url }); await tot(async () => { try { return await js("document.readyState === 'complete' && typeof initApp === 'function'"); } catch { return false; } }, 'load ' + url.slice(0, 40)); await slaap(300); };
         await ga(url);
-        return { js, ga, doe, sluit: () => cdp('Target.closeTarget', { targetId }) };
+        return { js, ga, doe, targetId, sluit: () => cdp('Target.closeTarget', { targetId }) };
     }
     const mis = [];
     const proef = async (naam, fn) => { try { await fn(); console.log('ok   ' + naam); } catch (e) { mis.push(naam); console.log('FAIL ' + naam + '\n     ' + String(e.message).split('\n').slice(0, 14).join('\n     ')); } };
@@ -209,20 +215,34 @@ async function main() {
             if (net) assert.ok(await p.js("document.fonts.load('16px Inter').then(f => f.length > 0)") && await p.js("document.fonts.load('900 16px \"Font Awesome 6 Free\"').then(f => f.length > 0)"), 'fonts');
         });
         await p.sluit();
-        await proef('service worker: installs, works offline and updates', async () => {
-            const s = await pagina(basis);
-            const cache = () => s.js('caches.keys()');
-            await tot(async () => (await cache()).includes('usagedashboard-cache-v' + VERSIE) && await s.js('!!navigator.serviceWorker.controller'), 'service worker');
-            versie = '99.0.0';
-            await s.js('navigator.serviceWorker.getRegistration().then(r => { r.update(); })');
-            await tot(async () => { try { return (await cache()).join() === 'usagedashboard-cache-v99.0.0'; } catch { return false; } }, 'update');
-            await slaap(500); await s.ga(basis);
-            assert.equal(await s.js('APP_VERSION'), '99.0.0');
+        await proef('update: an open app of the live version takes over this version when it is resumed', async () => {
+            const { browserContextId } = await cdp('Target.createBrowserContext');
+            bron = oudeApp;
+            const s = await pagina(basis, '', browserContextId);
+            const veilig = async code => { try { return await s.js(code); } catch { return undefined; } };       // the page may be reloading
+            await tot(() => veilig(`caches.keys().then(k => k.join() === 'usagedashboard-cache-v${OUD}' && !!navigator.serviceWorker.controller)`), 'live version');
+            await s.ga(basis); assert.equal(await s.js('APP_VERSION'), OUD);
+            bron = repo;
+            // Away and back again, without any navigation: another tab in front, then this one.
+            await s.js('window.__open = true');
+            const ander = await cdp('Target.createTarget', { url: 'about:blank', browserContextId });
+            await cdp('Target.activateTarget', { targetId: ander.targetId }); await tot(() => veilig("document.visibilityState === 'hidden'"), 'in the background');
+            await cdp('Target.activateTarget', { targetId: s.targetId });
+            await tot(() => veilig("!window.__open && document.readyState === 'complete' && typeof initApp === 'function'"), 'new version after resuming'); await slaap(500);
+            const echt = f => fs.readFileSync(path.join(repo, f), 'utf8').replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"http://localhost:${server.address().port}"`);
+            const klopt = async () => {
+                assert.equal(await s.js('APP_VERSION'), VERSIE);
+                assert.equal(await s.js('caches.keys().then(k => k.join())'), 'usagedashboard-cache-v' + VERSIE);
+                const geladen = await s.js("Promise.all(['index.html', ...[...document.querySelectorAll('script[src], link[rel=stylesheet]')].map(e => e.src || e.href).filter(u => u.startsWith(location.origin))].map(async u => [new URL(u, location.href).pathname.slice(1), await (await fetch(u)).text()]))");
+                assert.ok(geladen.length > 3); for (const [f, tekst] of geladen) assert.ok(tekst === echt(f), f + ' is the new file');
+                assert.deepEqual(await s.js('__csp'), []);
+            };
+            await klopt();
             await s.doe('Network.enable'); await s.doe('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
-            server.closeAllConnections(); await s.ga(basis);
-            assert.deepEqual(await s.js('__csp'), []);
-            await s.sluit(); versie = VERSIE;
+            server.closeAllConnections(); await s.ga(basis); await klopt();
+            await cdp('Target.disposeBrowserContext', { browserContextId });
         });
+        bron = repo;
         await proef('extension: same rule, and an invite asks before it replaces a pairing', async () => {
             const { id } = await cdp('Extensions.loadUnpacked', { path: repo });
             const e = await pagina(`chrome-extension://${id}/index.html`);
@@ -238,6 +258,12 @@ async function main() {
             ja = false; vragen.length = 0; await e.js("joinExistingSync('https://x.nl/?key=k2&bin=nieuw')"); await slaap(200);
             assert.deepEqual([await lees(), vragen.length], ['oud', 1]);
             assert.equal(await neem(', replace: true'), 'nieuw');
+            // The question on an invite page: also for the same database with another key.
+            const { targetInfos } = await cdp('Target.getTargets'), sw = targetInfos.find(t => t.type === 'service_worker' && t.url.includes(id));
+            const { sessionId } = await cdp('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+            const vraagt = async (k, b) => (await cdp('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `new Promise(r => { const echt = chrome.scripting.executeScript; chrome.scripting.executeScript = o => { r(o.args[0].replaces); return Promise.resolve(); };
+                maybeHandleInviteUrl(1, 'https://' + PWA_INVITE_HOST + PWA_INVITE_PATH + '/?join=1&key=${k}&bin=${b}'); setTimeout(() => { chrome.scripting.executeScript = echt; r('no question'); }, 300); })` }, sessionId)).result.value;
+            assert.deepEqual([await vraagt('k2', 'nieuw'), await vraagt('k3', 'nieuw'), await vraagt('k2', 'ander')], ['no question', true, true]);
             await e.js("[...document.querySelectorAll('[data-tab]')].forEach(b => b.click()); renderMobileSyncSettings()"); await slaap(300);
             assert.ok(await e.js("!!document.querySelector('#sync-qrcode svg')"));
             assert.deepEqual(await e.js('__csp'), []);
@@ -247,7 +273,7 @@ async function main() {
         await proef('no errors in the page', () => assert.deepEqual(fouten, []));
     } finally {
         edge.kill(); await klaar; server.closeAllConnections(); server.close();
-        for (let i = 0; i < 20; i++) try { fs.rmSync(profiel, { recursive: true, force: true }); break; } catch { await slaap(200); }
+        for (let i = 0; i < 20; i++) try { for (const m of [profiel, oudeApp]) fs.rmSync(m, { recursive: true, force: true }); break; } catch { await slaap(200); }
     }
     if (mis.length) { console.log(mis.length + ' failed'); process.exitCode = 1; } else console.log('safe app: all checks passed');
 }

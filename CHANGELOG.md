@@ -4,7 +4,7 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
-## Nog niet uitgebracht
+## [0.47.5] — 2026-12-31
 - Namen en andere gegevens uit de gedeelde database worden overal als gewone tekst getoond. De pagina voert alleen nog eigen scriptbestanden uit.
 - Een koppellink of QR-code vraagt eerst om bevestiging als dit apparaat of dit Chrome-profiel al anders gekoppeld is. Zonder ja blijft de oude koppeling staan.
 - "Open login" opent alleen nog adressen van de eigen agents-pc.

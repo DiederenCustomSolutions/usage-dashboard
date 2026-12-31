@@ -186,7 +186,7 @@ function maybeHandleInviteUrl(tabId, rawUrl) {
 
     chrome.storage.local.get(["lt_sync_config"], (res) => {
         const existing = res.lt_sync_config;
-        if (existing && existing.enabled && existing.binId === invite.bin) return;
+        if (existing && existing.enabled && existing.binId === invite.bin && existing.pairingKey === invite.key) return;
         invite.replaces = !!(existing && existing.pairingKey);
 
         chrome.scripting.executeScript({
