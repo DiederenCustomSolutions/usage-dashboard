@@ -17,6 +17,7 @@ const ASSETS = [
   './app.js?v=0.47.4',
   './lib/chart.min.js',
   './lib/qrcode.min.js',
+  './lib/inloggen.js?v=0.47.4',
   './assets/usage-dashboard-logo.svg',
   './assets/icon-small.svg',
   './assets/icon-180.png',

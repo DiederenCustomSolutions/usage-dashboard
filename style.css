@@ -3209,6 +3209,43 @@ a.psm-manage-btn { text-decoration: none; }
 .add-measuring-note { font-size: 0.72rem; color: var(--text-muted); }
 .add-measuring-error { color: var(--accent-red); flex-basis: 100%; }
 
+/* ===== Logging in through the app (lib/inloggen.js) ===== */
+.inlog-venster {
+    width: min(400px, calc(100vw - 32px)); margin: auto; padding: 22px; border-radius: 16px; box-sizing: border-box;
+    color: var(--text-main); background: var(--surface-solid, #111827); border: 1px solid var(--border-hover); box-shadow: var(--glow-shadow);
+}
+.inlog-venster:focus { outline: none; }
+.inlog-venster::backdrop { background: rgba(0, 0, 0, 0.55); }
+.inlog-venster h3 { margin: 0 0 16px; font-size: 1.05rem; }
+.inlog-venster p { margin: 0 0 14px; font-size: 0.88rem; }
+.inlog-venster .inlog-fout { color: var(--accent-red); }
+.inlog-venster input[type="text"] {
+    width: 100%; box-sizing: border-box; min-height: 44px; margin-bottom: 14px; padding: 8px 12px; border-radius: 8px; font-size: 1rem;
+    color: var(--text-main); background: rgba(var(--fg-rgb), 0.05); border: 1px solid var(--border-hover);
+}
+.inlog-diensten { display: grid; gap: 8px; margin: 0 0 18px; padding: 0; border: 0; }
+.inlog-diensten label {
+    display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; box-sizing: border-box; border-radius: 8px;
+    font-size: 0.9rem; border: 1px solid var(--border-color); cursor: pointer;
+}
+.inlog-diensten label:has(:checked) { border-color: var(--color-gemini); background: rgba(var(--color-gemini-rgb), 0.1); }
+.inlog-diensten label:has(:disabled) { cursor: default; color: var(--text-muted); }
+.inlog-diensten small { margin-left: auto; }
+.inlog-code { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 16px; font: 700 1.5rem/1.4 monospace; letter-spacing: 1px; }
+.inlog-knoppen { display: flex; flex-wrap: wrap; gap: 8px; }
+.inlog-knop {
+    flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; box-sizing: border-box;
+    border-radius: 8px; font: inherit; font-size: 0.9rem; font-weight: 600; text-decoration: none; cursor: pointer;
+    color: var(--text-main); background: rgba(var(--fg-rgb), 0.06); border: 1px solid var(--border-hover);
+}
+.inlog-knop.hoofd { color: #fff; background: hsl(245, 66%, 54%); border-color: transparent; }
+.inlog-knop.blok { width: 100%; margin-bottom: 14px; }
+.inlog-code .inlog-knop { flex: none; padding: 0 12px; }
+.inlog-knop:focus-visible, .inlog-diensten label:focus-within { outline: 2px solid var(--color-gemini); outline-offset: 2px; }
+.inlog-tegels { display: grid; gap: 10px; margin-bottom: 1.5rem; }
+.inlog-tegels[hidden] { display: none; }
+.inlog-tegels > div { display: flex; align-items: center; gap: 10px; padding: 14px 18px; font-size: 0.88rem; }
+
 /* ===== ChatGPT-resets (v0.28.0): knop naast "Last seen" + uitklaplijst ===== */
 .mp-card .card-stats { position: relative; }
 .reset-credits-btn {

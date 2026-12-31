@@ -5,6 +5,7 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 ---
 
 ## Nog niet uitgebracht
+- Een nieuwe gebruiker logt in via de app op telefoon of pc, zonder terminal: "Add user" in het profielmenu, naam, Codex of Antigravity, officiële inlogpagina. Een verlopen login gaat vanaf de tegel. Claude volgt later. Standaard uit; eerst `inlog_app` instellen (zie `agent-api/README.md`).
 - De usage-api kan de limieten van Codex en Antigravity zelf meten met de officiële programma's, alleen op verzoek (`POST /v1/meting`). Standaard uit; scherm en bestaande endpoints veranderen niet.
 - De usage-api bewaart limieten ook in lange tabellen (`limieten`, `tegoeden`, `accounts`, `meterstand`; schema 6, WAL). Late metingen gaan niet meer verloren en de bestaande metingen zijn overgenomen. De bestaande endpoints antwoorden hetzelfde.
 - `release.ps1` werkt nu ook de usage-api op de agents-pc bij, controleert het antwoord en zet bij een fout de vorige versie terug. De dienst draaide ongemerkt nog v0.37.0.

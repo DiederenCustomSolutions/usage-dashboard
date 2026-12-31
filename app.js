@@ -3305,12 +3305,13 @@ function setupEventListeners() {
                     bin = url.searchParams.get("bin");
                 } else {
                     // Try parsing as parameters query string directly
-                    const urlParams = new URLSearchParams(urlVal.includes("?") ? urlVal.split("?")[1] : urlVal);
+                    const urlParams = new URLSearchParams(urlVal.split("#")[0].split("?").pop());
                     key = urlParams.get("key");
                     bin = urlParams.get("bin");
                 }
                 
                 if (key && bin) {
+                    inlogBewaarSleutel(urlVal);
                     const config = {
                         pairingKey: key,
                         binId: bin,
@@ -4700,6 +4701,8 @@ function cs2ReadState(config, metaRead) {
                 loginLinks: meta.loginLinks || {},
                 addRequests: meta.addRequests || {},
                 addResults: meta.addResults || {},
+                inlogAntwoord: meta.inlogAntwoord || {},   // logins through the app: lib/inloggen.js
+                inlogStand: meta.inlogStand,
                 _schema: CS2_SCHEMA
             };
         }
@@ -5678,6 +5681,7 @@ function buildSnapshotCard(provider, profile) {
         <div class="card-stats">
             <div class="sync-status-indicator mb-2"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${onlineSt.color};margin-right:5px;flex-shrink:0;"></span><span>${profile.isMe ? "Tab sync" : "Last seen"}: ${lastSynced}</span>${provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : ""}</div>
             ${errorInfo}
+            ${inlogTegelRegel(profile.id, provider)}
             ${sectionsHTML}
         </div>
     </div>`;
@@ -6573,6 +6577,7 @@ function renderMultiProfileCards() {
         renderUsageByModel();
         decorateTilesForArranging(staticGrid);
         renderBlockFabMenu();
+        inlogTekenTegels();
         return;
     }
 
@@ -6611,6 +6616,7 @@ function renderMultiProfileCards() {
     decorateTilesForArranging(multiGrid);
     restoreOpenResetPopover(multiGrid);
     renderBlockFabMenu();
+    inlogTekenTegels();
 
     // Hide-knoppen
     multiGrid.querySelectorAll(".mp-hide").forEach(btn => {
@@ -6864,6 +6870,7 @@ function processNormalizedCloudDoc(doc, syncClient, isManual) {
         state.addRequests   = doc.addRequests || {};
         state.addResults    = doc.addResults || {};
         state.cloudClients  = doc.clients || {};
+        inlogVerwerk(doc);
         if (doc.profiles && Object.keys(doc.profiles).length > 0) {
             state.cloudProfiles = mergeNewerProfiles(state.cloudProfiles, doc.profiles);
             state.syncStatus    = aggregateProfileSyncStatus(state.cloudProfiles);
@@ -7649,6 +7656,7 @@ function applyMobileSyncUI() {
                 localStorage.removeItem("lt_sync_client_config");
                 localStorage.removeItem("lt_users");
                 CookieStorage.remove("lt_sync_client_config");
+                inlogVergeet();
                 window.location.reload();
             }
         });
@@ -7695,7 +7703,7 @@ function applyMobileSyncUI() {
             }
             const params = new URLSearchParams({ key: cfg.pairingKey, bin: cfg.binId });
             if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}`);
+            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}${inlogSleutelDeel()}`);
         });
     }
     const devicesBox = document.getElementById("sync-devices-box");
@@ -7836,7 +7844,7 @@ function handleQRResult(rawUrl) {
             bin = url.searchParams.get("bin");
             provider = url.searchParams.get("provider") || "npoint";
         } else {
-            const params = new URLSearchParams(rawUrl.includes("?") ? rawUrl.split("?")[1] : rawUrl);
+            const params = new URLSearchParams(rawUrl.split("#")[0].split("?").pop());
             key = params.get("key");
             bin = params.get("bin");
             provider = params.get("provider") || "npoint";
@@ -7847,6 +7855,7 @@ function handleQRResult(rawUrl) {
             return;
         }
 
+        inlogBewaarSleutel(rawUrl);
         const config = { pairingKey: key, binId: bin, provider, enabled: true };
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);

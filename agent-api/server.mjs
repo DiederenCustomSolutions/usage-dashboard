@@ -259,7 +259,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, inname: history.inname, meet: meters.meet, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, inname: history.inname, meet: meters.meet, meters, close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -499,8 +499,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
     // Login links on request: one stream on meta (push); nothing runs without a request.
     const { loadProfielen } = await import("./profielen.mjs");
-    if (loadProfielen().profielen.length) {
+    const app = config.inlog_app ? (await import("./inlog-app.mjs")).laadInlogApp({ config, configPath: DEFAULT_CONFIG_PATH, meters: store.meters }) : null;
+    if (app || loadProfielen().profielen.length) {
         const { createLoginService } = await import("./inlog.mjs");
-        createLoginService(config, secrets).startStream({ onState: st => console.log(`login stream ${st}`) });
+        createLoginService(config, secrets, { app }).startStream({ onState: st => console.log(`login stream ${st}`) });
     }
 }

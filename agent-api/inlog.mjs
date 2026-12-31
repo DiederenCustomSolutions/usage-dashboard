@@ -42,7 +42,7 @@ export async function resolvePids(file = defaultFile()) {
 }
 
 export function createLoginService(config, secrets, { fetchImpl = fetch, run = runInlogLink, runAdd = runAddUser, clock = () => Date.now(),
-    profielen = () => loadProfielen(), resolve = () => resolvePids() } = {}) {
+    profielen = () => loadProfielen(), resolve = () => resolvePids(), app = null } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const metaUrl = `${db}/profiles/${secrets.binId}/meta.json`;
     const minutes = config.inlog_min ?? 30;
@@ -117,6 +117,9 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
         });
     }
 
+    // Logins through the app (inlog-app.mjs) have their own pass: a slow request below must not hold up a code.
+    app?.koppel({ readMeta, update });
+
     // One pass over meta: handles every open request. Safe to call on every stream event.
     async function check() {
         if (busy) { again = true; return; }
@@ -157,7 +160,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
                         let i;
                         while ((i = buf.indexOf("\n\n")) >= 0) {
                             const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-                            if (/^event:\s*(put|patch)/m.test(ev)) check().catch(() => {});
+                            if (/^event:\s*(put|patch)/m.test(ev)) { check().catch(() => {}); app?.verwerk().catch(() => {}); }
                         }
                     }
                 } catch (e) { if (ctrl.signal.aborted) return; }
