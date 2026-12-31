@@ -188,7 +188,7 @@ test("codex: new user logs in with link and code; folder, config and meter are r
     assert.deepEqual(f.mappen(), [path.basename(meter.profielmap)]);
     assert.deepEqual((await f.m.meet()).meters.map(m => [m.account, m.uitkomst]), [["codex-anna", "gemeten"]]);
     await tot(f.logins, "stand");
-    assert.deepEqual(await f.logins(), [{ account: "codex-anna", naam: "anna", soort: "codex", verlopen: false }]);
+    assert.deepEqual(await f.logins(), [{ account: "codex-anna", naam: "anna", soort: "codex", pid: "meter-codex-anna", verlopen: false }]);
     assert.deepEqual(f.db.meta.inlogVraag, {});
     assert.deepEqual(f.db.meta.dashboardConfig, { x: 1 });
     const alles = f.db.geschreven.join("") + regels.join("");

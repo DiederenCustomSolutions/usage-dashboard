@@ -37,7 +37,7 @@ async function opstelling(t, { accounts = [], meters = [], meta = { schema: 2 },
             if (req.url.endsWith("/meta.json")) {
                 if (req.headers["if-match"] !== "e" + f.etag) { res.writeHead(412); return res.end("{}"); }
                 f.zetMeta(inhoud);
-            } else { const k = req.url.split("/").at(-1).replace(".json", ""); if (inhoud) f.status[k] = inhoud; else delete f.status[k]; }
+            } else { const k = decodeURIComponent(req.url.split("/").at(-1).replace(".json", "")); if (inhoud) f.status[k] = inhoud; else delete f.status[k]; }
             res.end("{}");
         });
     });
@@ -68,10 +68,11 @@ async function opstelling(t, { accounts = [], meters = [], meta = { schema: 2 },
     // What the service does at its start, without its login part.
     f.tegels = d => {
         const kanaal = { readMeta: async () => { if (f.weg) throw new Error("weg"); return { meta: structuredClone(f.meta) }; }, update: async fn => { const m = structuredClone(f.meta); fn(m); f.zetMeta(m); return true; },
+            leesStatus: async () => { if (f.weg) throw new Error("weg"); return new Map(Object.entries(f.status).map(([k, v]) => [k, JSON.stringify(v)])); },
             zetStatus: async (k, v) => { if (f.weg) throw new Error("weg"); f.verzoeken.push("PUT " + k); if (v) f.status[k] = structuredClone(v); else delete f.status[k]; } };
         return createTegels({ meters: d.store.meters, koppelingen: d.store.koppelingen, vraag: vraag(d.store), kanaal, bestand: path.join(dir, "tegels.json"), clock: () => f.nu, herkansing: [5, 0] });
     };
-    f.inlog = d => { fs.writeFileSync(path.join(dir, "config.json"), "{}"); return startInlog({ config: d.config, configPath: path.join(dir, "config.json"), secrets, meters: d.store.meters, koppelingen: d.store.koppelingen, vraag: vraag(d.store), log: { log() {}, error() {} } }); };
+    f.inlog = d => { fs.writeFileSync(path.join(dir, "config.json"), "{}"); return startInlog({ config: d.config, configPath: path.join(dir, "config.json"), secrets, meters: d.store.meters, koppelingen: d.store.koppelingen, bijLezen: d.store.bijLezen, vraag: vraag(d.store), log: { log() {}, error() {} } }); };
     // What a measuring Chrome wrote, read by the service.
     f.meetChrome = async (d, pid, gebruikt, reset = f.nu + 3 * DAG) => {
         f.chrome[pid] = { label: pid, syncStatus: { chatgpt: { lastSynced: f.nu, pctRemaining5h: 100 - gebruikt, pctRemainingWeekly: 100 - gebruikt, reset5hAbsoluteTs: f.nu + 2 * UUR, resetWeeklyAbsoluteTs: reset, source: "api" } } };
@@ -361,4 +362,85 @@ test("the first start of this version with a meter that is already in use: its t
     assert.equal((await d.get("/v1/usage")).accounts[0].week.gebruikt_pct, 20, "the accounts of Chrome as they were");
     f.metingen.nieuw = { pct: 5 }; knop(f); await tegels.verwerk();
     assert.deepEqual([f.gemeten, f.status["meter-nieuw"].syncStatus.antigravity.pctRemaining5h], [["rol", "nieuw"], 95]);
+});
+
+const VALS = voor => ({ label: "x", lastSeen: NU, syncStatus: { chatgpt: { lastSynced: NU + DAG, pctRemaining5h: 9, pctRemainingWeekly: 9 } }, meter: { dienst: "chatgpt", fout: null, ...(voor ? { voor } : {}) } });
+const meterTegels = f => Object.keys(f.status).filter(k => k.startsWith("meter-")).sort();
+
+test("made-up tiles go at the start and at every write; an overwritten or removed tile comes back within the five minutes", async t => {
+    const f = await opstelling(t, { accounts: [{ ...ANNA, bron: "meter", meter: "codex-anna" }, BEN], meters: [meter("codex-anna"), meter("los")] }), d = await f.start();
+    f.metingen = { "codex-anna": { pct: 30 }, los: { pct: 10 } };
+    f.status = { "pid-b": { label: "Ben" }, "meter-nep": VALS("pid-b"), "meter-nep2": VALS(), "meter-vreemd %é": VALS() };
+    const tegels = f.tegels(d);
+    tegels.begin(); await tegels.verwerk();
+    assert.deepEqual([meterTegels(f), "pid-b" in f.status], [["meter-codex-anna", "meter-los"], true], "at the start, and nothing of Chrome goes");
+    assert.deepEqual(f.meta.meterTegels, { "meter-codex-anna": { dienst: "chatgpt", voor: "pid-a" }, "meter-los": { dienst: "chatgpt" } });
+    knop(f); await tegels.verwerk();
+    const echt = structuredClone(f.status);
+    assert.equal(f.gemeten.length, 2);
+
+    f.nu += 2.5 * MIN; f.status["meter-codex-anna"] = VALS("pid-b"); delete f.status["meter-los"]; f.status["meter-nep"] = VALS("pid-b");
+    knop(f); await tegels.verwerk();
+    assert.deepEqual([f.gemeten.length, f.status, f.meta.meterAntwoordAt], [2, echt, f.nu], "nothing measured, everything as it was");
+
+    // The list itself: put right at the next event, and what is right is not written again.
+    f.meta = { ...f.meta, meterTegels: { ...f.meta.meterTegels, "meter-nep": { dienst: "chatgpt", voor: "pid-b" } } };
+    await tegels.verwerk();
+    assert.deepEqual(Object.keys(f.meta.meterTegels), ["meter-codex-anna", "meter-los"]);
+    f.verzoeken.length = 0; const nr = f.etag;
+    await tegels.verwerk(); await tegels.publiceer();
+    assert.deepEqual([f.verzoeken, f.etag], [[], nr]);
+});
+
+test("back to Chrome with every meter off and the database away at the start: cleaned at the next read, without a stream", { timeout: 40000 }, async t => {
+    const leidt = { accounts: [{ ...ANNA, bron: "meter", meter: "codex-anna" }], meters: [meter("codex-anna")] };
+    const f = await opstelling(t, leidt); f.nu = Date.now();
+    f.metingen["codex-anna"] = { pct: 30 };
+    let d = await f.start(); const stroom = await f.inlog(d);
+    t.after(() => stroom.close());
+    await tot(() => f.meta.meterKnop && meterTegels(f).length === 1, "tegel"); stroom.close(); await d.stop();
+    await tot(() => !f.open.size, "stroom dicht");
+
+    f.weg = true;
+    d = await f.start({ accounts: [ANNA], meters: [meter("codex-anna", "codex", { aan: false })] });
+    assert.equal(await f.inlog(d), undefined);
+    await slaap(8200);                                          // every attempt of the start is over
+    f.weg = false; f.verzoeken.length = 0;
+    await slaap(300);
+    assert.deepEqual([f.verzoeken, meterTegels(f).length], [[], 1], "nothing looks by itself");
+    await f.meetChrome(d, "pid-a", 40);
+    await tot(() => !meterTegels(f).length && !f.meta.meterTegels && !("meterKnop" in f.meta), "opgeruimd");
+    assert.deepEqual(f.verzoeken.filter(v => v.endsWith("stroom")), []);
+
+    // Clean: a question to the API asks nothing extra. A made-up tile goes at the next one.
+    await slaap(200); f.verzoeken.length = 0; f.nu += MIN;
+    await d.store.usage(f.nu); await slaap(200);
+    assert.deepEqual(f.verzoeken, ["GET status.json"]);
+    f.status["meter-nep"] = VALS("pid-a"); f.meta = { ...f.meta, meterTegels: { "meter-nep": { dienst: "chatgpt", voor: "pid-a" } } }; f.nu += MIN;
+    await d.store.usage(f.nu);
+    await tot(() => !meterTegels(f).length && !f.meta.meterTegels, "verzonnen tegel weg");
+    assert.deepEqual([f.gemeten, f.open.size], [[], 0]);
+});
+
+test("every meter off while the stream is open for logging in: an event cleans what the start could not", async t => {
+    const f = await opstelling(t, { accounts: [{ ...ANNA, bron: "meter", meter: "codex-anna" }], meters: [meter("codex-anna")] });
+    let d = await f.start(); await f.tegels(d).publiceer(); await d.stop();
+    d = await f.start({ accounts: [ANNA], meters: [] }); f.weg = true;
+    const tegels = f.tegels(d);
+    tegels.begin(); await slaap(100);
+    assert.equal(meterTegels(f).length, 1);
+    f.weg = false; await tegels.verwerk();
+    assert.deepEqual([f.status, f.meta.meterTegels], [{}, undefined]);
+});
+
+test("the meter leads while every meter is off: a removed list and an altered tile are put right at the next read", async t => {
+    const f = await opstelling(t, { accounts: [{ ...ANNA, bron: "meter", meter: "codex-anna" }], meters: [meter("codex-anna", "codex", { aan: false })] }), d = await f.start();
+    f.nu = Date.now(); f.chrome = { "pid-a": { label: "a", syncStatus: {} } };
+    assert.equal(await f.inlog(d), undefined);
+    await tot(() => f.meta.meterTegels && meterTegels(f).length === 1, "tegel");
+    const lijst = f.meta.meterTegels, echt = structuredClone(f.status);
+    f.zetMeta({ schema: 2 }); f.status["meter-codex-anna"] = VALS("pid-a");
+    await d.store.usage(f.nu, { ververs: false }); await d.get("/v1/usage");
+    await tot(() => f.meta.meterTegels && JSON.stringify(f.status) === JSON.stringify(echt), "hersteld");
+    assert.deepEqual([f.meta.meterTegels, f.gemeten, f.open.size], [lijst, [], 0]);
 });

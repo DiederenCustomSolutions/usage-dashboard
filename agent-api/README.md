@@ -214,14 +214,16 @@ Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een de
 - Een gekoppelde meter staat niet meer als eigen account in de antwoorden, behalve als je er met `account` om vraagt.
 - Staat een account op `meter` terwijl die meter uit staat of niet bestaat, dan tonen tegel en API het laatste cijfer van de meter, of geen cijfer. Voor een dienst zonder meter (zoals Claude) blijft het `chrome`.
 - `?ververs=1` start voor deze accounts hooguit één meting per twee minuten, ook als meten mislukt.
-- **Terug naar 0.48 of ouder:** zet eerst alle accounts op `chrome` en alle meters op `aan: false` en herstart 0.49 één keer; dan verdwijnen de tegels (`status/meter-*`) en de knopvelden uit Firebase. Anders toont een oudere app ze als losse tegels.
+- **Terug naar 0.48 of ouder:** zet eerst alle accounts op `chrome` en alle meters op `aan: false` en herstart 0.49 één keer; dan verdwijnen de tegels (`status/meter-*`) en de knopvelden uit Firebase. Anders toont een oudere app ze als losse tegels, en wacht een app van 0.49 na elke druk op de knop 90 seconden. Is er automatisch teruggezet, dan staan ze er nog: start 0.49 daarvoor één keer met die instelling en ga dan pas terug.
 - Een instelling die niet klopt, staat in het log. Zet pas om als alle extensies minstens 0.49.0 hebben: een oudere toont twee tegels.
 
 ### Tegel en verversknop
 
 `tegels.mjs` schrijft na elke meting of login `status/meter-<account>` in Firebase: naam, dienst, percentages, resettijden, tegoeden, meettijd en foutcode. Een gekoppelde meter krijgt pas een tegel als hij leidt en neemt dan de plaats in van het Chrome-cijfer. `tegels.json` naast `config.json` onthoudt welke tegels er staan, zodat uitzetten ze ook wist.
 
-Alleen de verversknop zet `meta.meterRefreshAt`; de server leest daarvan niets dan het getal en antwoordt in `meta.meterAntwoordAt`. Een verzoek telt twee minuten en één keer, met hooguit één ronde per `ververs_vraag_min_s` (120 s) en de vijf minuten hierboven. Wie in Firebase kan schrijven, kan dus hooguit een meting starten binnen die grenzen, of een tegel vervalsen; de historie en de MCP niet. Staan alle meters uit, dan gaat er geen verbinding open en leest de server het verzoek niet.
+`meta.meterTegels` is de lijst van deze tegels, met dienst en profiel. De app toont een metertegel alleen als hij precies zo in die lijst staat, en anders het Chrome-cijfer. Bij de start, na elke meting en bij elk knopverzoek vergelijkt de server Firebase met zijn eigen instelling: een onbekende `status/meter-*` gaat weg en een gewijzigde eigen tegel wordt hersteld. Was Firebase toen onbereikbaar en staan alle meters uit, dan ruimt hij op zodra een vraag aan de API de status weer heeft gelezen. Daar is geen timer of open verbinding voor. Laat maar één dienst tegelijk op dezelfde database draaien: twee met verschillende meters wissen elkaars tegels.
+
+Alleen de verversknop zet `meta.meterRefreshAt`; de server leest daarvan niets dan het getal en antwoordt in `meta.meterAntwoordAt`. Een verzoek telt twee minuten en één keer, met hooguit één ronde per `ververs_vraag_min_s` (120 s) en de vijf minuten hierboven. Wie in Firebase kan schrijven, kan dus hooguit een meting starten binnen die grenzen, of een tegel met lijst vervalsen tot de server hem herstelt; metercijfers in de historie en de MCP niet. Staan alle meters uit, dan gaat er geen verbinding open en leest de server het verzoek niet.
 
 ## Inloggen via de app
 

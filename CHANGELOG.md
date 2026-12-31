@@ -8,6 +8,7 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 - Een account met een meter op de server heeft een gewone tegel in de app, direct na het inloggen en met een eerste meting. De verversknop meet ook deze accounts; de app openen niet. De tegel toont alleen een afwijking: `Measured 3h ago`, `Login expired`, `Measuring failed` of `Not measured yet`.
 - Per account kiest `bron` in `config.json` wat leidt: `chrome` (standaard) of `meter`. Dat geldt voor de tegel, `/v1/…` en de MCP tegelijk. De andere bron vult nooit aan en blijft op te vragen met `?bron=`. Zolang alles op `chrome` staat, veranderen de antwoorden niet, met één uitzondering: had een meter dezelfde naam als een account, dan telden zijn cijfers daar in quota, pace, resets en trend mee. Dat doen ze nu alleen nog met `bron: meter`.
 - Antwoordt de server niet op de verversknop, dan stopt de app na 90 seconden met wachten en zegt dat. Heeft een nieuwe gebruiker de naam van een bestaande tegel, dan vraagt de app eerst of dat klopt.
+- De app toont alleen metertegels die de server zelf opgeeft en kiest bij twijfel het Chrome-cijfer. De server haalt onbekende metertegels weg en herstelt gewijzigde.
 
 ## [0.48.2] — 2026-12-31
 - Codes scannen werkt nu ook in browsers zonder eigen codelezer, zoals Safari op iPhone, met de camera of een foto. De app laadt daarvoor jsQR 1.4.0 (Apache-2.0) uit de eigen map, en alleen als het nodig is.

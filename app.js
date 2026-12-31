@@ -4640,6 +4640,8 @@ function mergeNewerProfiles(current, incoming) {
         if (!o || METER_PROVIDERS.some(p => (meterMark(o, p) || {}).key !== (meterMark(n, p) || {}).key)) { out[pid] = n; continue; }
         const merged = Object.assign({}, n, { syncStatus: cs2NewerSyncStatus(o.syncStatus, n.syncStatus) });
         if ((o.lastSeen || 0) > (n.lastSeen || 0)) merged.lastSeen = o.lastSeen;
+        // Only the server writes the figure of a meter: what it says now counts, also when it is older.
+        METER_PROVIDERS.filter(p => meterMark(n, p)).forEach(p => { merged.syncStatus[p] = n.syncStatus[p]; });
         out[pid] = merged;
     }
     return out;
@@ -4666,6 +4668,7 @@ function cs2PutEnc(config, sub, obj) {
 /* A meter on the server (agent-api/tegels.mjs) writes status/meter-<account> in the form of a profile, plus
    meter: { dienst, fout, voor }. With voor its figures take the place of what the Chrome of that profile measured:
    same tile, same place, same name, and nothing of Chrome fills in. Without it the meter gets a tile of its own.
+   The server lists its tiles in meta.meterTegels. A tile that is not in it, or says something else, does not count.
    Only numbers, times and known codes are taken over from the database. In the app: profile.meters[provider], a mark for
    each service whose meter leads. */
 const METER_PROVIDERS = ["chatgpt", "antigravity"];
@@ -4686,13 +4689,16 @@ function withChromeExtras(sync, chromeSync) {
     CHROME_EXTRAS.forEach(k => { if (chromeSync && chromeSync[k] !== undefined) out[k] = chromeSync[k]; });
     return out;
 }
-function placeMeterTiles(profiles) {
-    const out = {}, own = pid => Object.prototype.hasOwnProperty.call(profiles, pid);
+function placeMeterTiles(profiles, listed) {
+    const has = (o, k) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
+    const out = {}, own = pid => has(profiles, pid);
     // The marks are made here only, whatever the database says.
     for (const pid of Object.keys(profiles)) if (!pid.startsWith("meter-")) out[pid] = { ...profiles[pid], meters: undefined };
     for (const pid of Object.keys(profiles).filter(p => METER_KEY_RE.test(p))) {
         const node = profiles[pid], info = node && node.meter, provider = info && info.dienst;
         if (!METER_PROVIDERS.includes(provider)) continue;
+        const set = has(listed, pid) ? listed[pid] : null;
+        if (!set || set.dienst !== provider || (set.voor || null) !== (info.voor || null)) continue;
         const raw = (node.syncStatus && node.syncStatus[provider]) || {};
         const sync = { ...meterLimits(raw), source: "meter", lastSynced: meterNumber(raw.lastSynced) || 0 };
         if (raw.thirdParty) sync.thirdParty = meterLimits(raw.thirdParty);
@@ -4771,7 +4777,7 @@ function cs2ReadStatusAll(config) {
                 const node = coll[pid];
                 if (node && node.data) { try { profiles[pid] = JSON.parse(CryptoSync.decrypt(node.data, config.pairingKey)); } catch (e) {} }
             }
-            return placeMeterTiles(profiles);
+            return profiles;
         }).catch(() => ({}));
 }
 
@@ -4813,7 +4819,7 @@ function cs2ReadState(config, metaRead) {
         const hasV2 = meta.schema === CS2_SCHEMA || Object.keys(statusProfiles).length > 0;
         if (hasV2) {
             return {
-                profiles: statusProfiles,
+                profiles: placeMeterTiles(statusProfiles, meta.meterTegels),
                 dashboardConfig: meta.dashboardConfig,
                 refreshRequested: meta.refreshRequested,
                 refreshRequestedAt: meta.refreshRequestedAt,

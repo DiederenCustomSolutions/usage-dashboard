@@ -4,15 +4,18 @@
 // ordinary profile. For every account whose meter leads (bronnen.mjs), also when that meter is off or missing: the app
 // must show what the API gives, never Chrome. And for a meter that belongs to no account, while it is on. The figures of
 // a meter that runs along with Chrome stay in the history.
+// meta.meterTegels lists these tiles: key -> { dienst, voor }. The app shows no other, and Chrome when in doubt. Every
+// write compares the database with what belongs there: anything else named meter-* goes, an altered tile is put right.
 // Button: only the button writes meta.meterRefreshAt, and only while meta.meterKnop says that meters are on. Opening the
 // app, the API and the MCP do not. The server reads nothing but that number, and answers in meta.meterAntwoordAt.
-// No timers: the stream on meta is the trigger.
+// No timers: the stream on meta is the trigger, and without a stream the status that the API reads anyway (gezien).
 import fs from "node:fs";
 import { meterCijfers } from "./bronnen.mjs";
 
 const VRAAG_MAX_MS = 2 * 60000;                // as the measuring Chromes do
 const HERKANSING_MS = [500, 2000, 5000, 0];    // after a short network failure
 export const KNOPVELDEN = ["meterKnop", "meterRefreshAt", "meterAntwoordAt"];
+export const LIJSTVELD = "meterTegels";
 const slaap = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // A key that Firebase allows, unique per account.
@@ -38,10 +41,14 @@ export function maakTegel({ naam, dienst, voor }, quota, tegoeden, now) {
 }
 
 // bestand: which tiles are in the database, so that switching off removes them and nothing is asked when there are none.
-// kanaal: { readMeta, update, zetStatus }. vraag(soort, account): an answer for the leading source of that account.
+// kanaal: { readMeta, update, leesStatus, zetStatus }. vraag(soort, account): an answer for the leading source of that account.
 export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraagMinS = 120, clock = Date.now, herkansing = HERKANSING_MS }) {
-    let geschreven = lees(), laatste = new Map(), rij = Promise.resolve(), schoon = false;
+    let geschreven = lees(), rij = Promise.resolve(), wachtend = 0;
     const leidend = koppelingen.filter(k => k.bron === "meter");
+    // No meters, none that leads and never a tile: nothing to write, so not a single request.
+    let schoon = !(meters.aan().length || leidend.length || geschreven.size);
+    let lijst = "{}";             // the list as last written
+    const lijstVan = meta => JSON.stringify(meta?.[LIJSTVELD] ?? {});
     let bezig = false, nogEens = false, beantwoord = null, laatsteRonde = -Infinity;
 
     function lees() { try { return new Set(JSON.parse(fs.readFileSync(bestand, "utf8"))); } catch { return new Set(); } }
@@ -65,32 +72,43 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
         // Noted before it is written, so a tile can never stay behind unknown.
         const nieuw = [...tegels.keys()].filter(sleutel => !geschreven.has(sleutel));
         if (nieuw.length) { nieuw.forEach(sleutel => geschreven.add(sleutel)); bewaar(); }
-        for (const [sleutel, tegel] of tegels) {
-            const inhoud = JSON.stringify(tegel);
-            if (laatste.get(sleutel) === inhoud) continue;
-            await kanaal.zetStatus(sleutel, tegel);
-            laatste.set(sleutel, inhoud);
-        }
-        for (const sleutel of [...geschreven].filter(s => !tegels.has(s))) {
-            await kanaal.zetStatus(sleutel, null);
-            laatste.delete(sleutel); geschreven.delete(sleutel); bewaar();
-        }
+        const staat = await kanaal.leesStatus();
+        for (const [sleutel, tegel] of tegels) if (staat.get(sleutel) !== JSON.stringify(tegel)) await kanaal.zetStatus(sleutel, tegel);
+        // The list between the two: the app never misses the Chrome figure of a tile that is going away.
+        const nu = Object.fromEntries([...tegels].map(([sleutel, { meter: { fout, ...wie } }]) => [sleutel, wie]));
+        lijst = JSON.stringify(nu);
+        const meta = (await kanaal.readMeta())?.meta;
+        if (lijstVan(meta) !== lijst && !await kanaal.update(m => { if (tegels.size) m[LIJSTVELD] = nu; else delete m[LIJSTVELD]; })) throw new Error("lijst");
+        for (const sleutel of staat.keys()) if (sleutel.startsWith("meter-") && !tegels.has(sleutel)) await kanaal.zetStatus(sleutel, null);
+        if ([...geschreven].some(sleutel => !tegels.has(sleutel))) { geschreven = new Set(tegels.keys()); bewaar(); }
     }
 
-    // One at a time. Not written: again after the next measurement or stream event.
-    const publiceer = () => rij = rij.then(async () => {
-        schoon = false;
-        for (const pauze of herkansing) {
-            if (await schrijf().then(() => true, () => false)) { schoon = true; return; }
-            if (pauze) await slaap(pauze);
-        }
-    });
+    // One at a time. Not written: again after the next measurement, stream event or read of the status.
+    const publiceer = () => {
+        wachtend++;
+        return rij = rij.then(async () => {
+            schoon = false;
+            for (const pauze of herkansing) {
+                if (await schrijf().then(() => true, () => false)) { schoon = true; break; }
+                if (pauze) await slaap(pauze);
+            }
+            wachtend--;
+        });
+    };
+
+    // The names in the status that was just read for a question to the API: the database can be reached.
+    // An account on a meter while none is on: there is no stream, so then every read is also the moment to compare.
+    function gezien(sleutels) {
+        if (!wachtend && (!schoon || (leidend.length && !meters.aan().length) || sleutels.some(s => s.startsWith("meter-") && !geschreven.has(s)))) publiceer();
+    }
 
     async function ronde() {
-        if (!meters.aan().length) return;
+        await rij;                                  // its own write is an event too
         if (!schoon) await publiceer();
+        if (!meters.aan().length) return;
         const meta = (await kanaal.readMeta())?.meta;
         if (!meta) return;
+        if (schoon && lijstVan(meta) !== lijst) await publiceer();
         if (meta.meterKnop !== true) await kanaal.update(m => { m.meterKnop = true; });
         const at = meta.meterRefreshAt;
         if (!Number.isSafeInteger(at) || at === beantwoord || at === meta.meterAntwoordAt || Math.abs(clock() - at) > VRAAG_MAX_MS) return;
@@ -122,7 +140,7 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
     }
 
     meters.bijRonde(() => { publiceer(); });
-    // At the start: the setting of an account may have changed. No meters, none that leads and never a tile: not a single request.
-    const begin = () => { if (meters.aan().length || leidend.length || geschreven.size) publiceer(); };
-    return { begin, verwerk, publiceer };
+    // At the start: the setting of an account may have changed.
+    const begin = () => { if (!schoon) publiceer(); };
+    return { begin, verwerk, publiceer, gezien };
 }

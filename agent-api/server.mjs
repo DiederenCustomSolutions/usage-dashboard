@@ -203,8 +203,10 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         } finally { clearTimeout(t); }
     }
 
+    let gelezen = null;           // inlog.mjs: which names are in the status, after every read
     async function readProfiles() {
         const { body } = await getJson(url("status"), config.leestijd_ms ?? 1500);
+        gelezen?.(Object.keys(body || {}));
         const profiles = {};
         for (const [pid, node] of Object.entries(body || {})) {
             if (node && node.data) { try { profiles[pid] = JSON.parse(decrypt(node.data, secrets.pairingKey)); } catch (e) { /* unreadable node */ } }
@@ -308,7 +310,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && (viaChrome.length || !opMeter.length) && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, bijLezen: fn => { gelezen = fn; }, close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +590,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
     // Logging in on request (inlog.mjs decides what is on). Not awaited: inlog.mjs imports this file, so both would wait for each other forever.
-    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen,
+    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen, bijLezen: store.bijLezen,
         vraag: (soort, account) => store.limieten(soort, { now: Date.now(), account, dienst: null, venster: null }) }))
         .catch(() => console.error("usage-api: inloggen kon niet starten; meten gaat door"));
 }

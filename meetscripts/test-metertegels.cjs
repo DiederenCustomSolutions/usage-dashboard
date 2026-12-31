@@ -22,9 +22,11 @@ async function main() {
     const meter = (label, dienst, sync, extra = {}) => ({ label, lastSeen: nu, syncStatus: { [dienst]: { source: 'meter', lastSynced: nu, reset5hAbsoluteTs: nu + 2 * uur, resetWeeklyAbsoluteTs: nu + 60 * uur, ...sync } }, meter: { dienst, fout: null, ...extra } });
     const chrome = { 'pid-a': { label: 'Voorbeeld A', lastSeen: nu, syncStatus: { claude: cijfers(70, 55) } }, 'pid-b': { label: 'Voorbeeld B', lastSeen: nu, syncStatus: { claude: cijfers(80, 90), chatgpt: cijfers(40, 62) }, lastError: { provider: 'chatgpt', message: 'No data received' } } };
     let status = {};
-    const zetStatus = s => { status = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, dicht(v)])); for (const r of open) r.write('event: put\ndata: {}\n\n'); };
-    zetStatus(chrome);
+    // The list of the server goes along, unless a list is given.
+    const lijst = s => Object.fromEntries(Object.entries(s).filter(([k, v]) => k.startsWith('meter-') && v.meter).map(([k, v]) => [k, { dienst: v.meter.dienst, ...(v.meter.voor ? { voor: v.meter.voor } : {}) }]));
+    const zetStatus = (s, tegels = lijst(s)) => { meta = { ...meta, meterTegels: tegels }; nr++; status = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, dicht(v)])); for (const r of open) r.write('event: put\ndata: {}\n\n'); };
     let meta = { schema: 2 }, nr = 0;
+    zetStatus(chrome);
     const schrijf = m => { meta = m; nr++; for (const r of open) r.write('event: put\ndata: {}\n\n'); };
     const soorten = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
     const server = http.createServer((req, res) => {
@@ -160,6 +162,19 @@ async function main() {
         await js('state.myProfileId = null; state.cloudProfiles = {}'); zetStatus(leidt); await wordt(b, x => /91%/.test(x), 'terug op het raster');
         chrome['pid-b'].syncStatus.chatgpt.lastSynced = nu - 20 * 60e3;
         zetStatus(chrome); await wordt(b, x => /60%/.test(x) && /Last seen/.test(x), 'terug');
+
+        // Only a tile that the server lists, for the same service and the same profile. Any doubt: Chrome.
+        const nep = { ...chrome, 'meter-nep': meter('Nep', 'chatgpt', { lastSynced: nu + 24 * uur, pctRemaining5h: 9, pctRemainingWeekly: 9 }, { voor: 'pid-b' }) };
+        for (const [wat, tegels] of [['no list', undefined], ['not in it', {}], ['null', null], ['text', 'meter-nep'], ['true', { 'meter-nep': true }], ['a tile of its own', { 'meter-nep': { dienst: 'chatgpt' } }], ['another profile', { 'meter-nep': { dienst: 'chatgpt', voor: 'pid-a' } }], ['another service', { 'meter-nep': { dienst: 'antigravity', voor: 'pid-b' } }]]) {
+            await js('state.cloudProfiles = {}'); zetStatus(nep, tegels === undefined ? null : tegels); if (tegels === undefined) { const { meterTegels, ...rest } = meta; schrijf(rest); }
+            await tot(() => js("!!state.cloudProfiles['pid-b']"), wat); await slaap(250);
+            assert.match(await tegel(b), /60%/, wat); assert.equal((await sleutels()).length, 3, wat);
+        }
+        // A tile that says less than the list: no place of its own either.
+        zetStatus({ ...chrome, 'meter-nep': meter('Nep', 'chatgpt', {}) }, { 'meter-nep': { dienst: 'chatgpt', voor: 'pid-b' } }); await slaap(400); assert.equal((await sleutels()).length, 3);
+        // A made-up figure in the tile of a real meter, newer than the real one: gone as soon as the server has put it right.
+        zetStatus({ ...leidt, 'meter-codex-b': meter('Voorbeeld B', 'chatgpt', { lastSynced: nu + 24 * uur, pctRemaining5h: 50, pctRemainingWeekly: 50 }, { voor: 'pid-b' }) }); await wordt(b, x => /50%/.test(x), 'vals');
+        zetStatus(leidt); await wordt(b, x => /91%/.test(x), 'hersteld'); zetStatus(chrome); await wordt(b, x => /60%/.test(x), 'chrome');
 
         // Text out of the database is never code, and unknown things are left out.
         const kwaad = '<img src=x onerror="window.__kwaad=1">';

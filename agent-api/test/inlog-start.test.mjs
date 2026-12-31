@@ -25,10 +25,11 @@ const BEN = { ...ANNA, naam: "ben", pid: "pid-b", debugpoort: 9302, webpoort: 69
 // One folder with everything the service needs, and a database that can be away.
 async function opstelling(t, { meta = {}, profielen = [], meters = [] } = {}) {
     const dir = fs.mkdtempSync(path.join(process.platform === "linux" ? path.join(os.homedir(), ".cache") : os.tmpdir(), "inlog-start-"));
-    const db = { nr: 0, weg: false, stromen: 0, meta: { schema: 2, clients: { x: 1 }, ...meta } }, open = new Set();
+    const db = { nr: 0, weg: false, stromen: 0, status: {}, meta: { schema: 2, clients: { x: 1 }, ...meta } }, open = new Set();
     const server = http.createServer((req, res) => {
         if (db.weg) return req.socket.destroy();
-        if (!req.url.includes("/meta.json")) return res.end("null");
+        if (req.url.endsWith("/status.json")) return res.end(JSON.stringify(db.status));
+        if (!req.url.includes("/meta.json")) { if (req.method === "PUT") delete db.status[req.url.split("/").at(-1).replace(".json", "")]; return res.end("null"); }
         if (req.headers.accept === "text/event-stream") {
             db.stromen++;
             res.writeHead(200, { "content-type": "text/event-stream" });
@@ -105,6 +106,16 @@ test("switched off while the database is away at the start: cleaned as soon as i
     f.db.weg = false;
     await tot(() => !f.db.meta.inlogStand, "stand gewist");
     assert.deepEqual(f.db.meta, { schema: 2, clients: { x: 1 } });
+});
+
+test("everything off: a question to the API reads the tiles, and one that is not of a meter goes", { timeout: 40000 }, async t => {
+    const f = await opstelling(t);
+    await f.start(); await slaap(300);
+    const tegel = { data: encrypt(JSON.stringify({ syncStatus: {} }), KOPPEL) };
+    f.db.status = { "pid-a": tegel, "meter-nep": tegel }; f.schrijf({ ...f.db.meta, meterTegels: { "meter-nep": { dienst: "chatgpt" } } });
+    await fetch(`http://127.0.0.1:${f.config().poort}/v1/usage`, { headers: { authorization: "Bearer x" } });
+    await tot(() => !f.db.status["meter-nep"] && !f.db.meta.meterTegels, "opgeruimd", 5000);
+    assert.deepEqual([Object.keys(f.db.status), f.db.stromen], [["pid-a"], 0]);
 });
 
 test("a list of measuring profiles that cannot be read does not stop the service", { timeout: 40000 }, async t => {

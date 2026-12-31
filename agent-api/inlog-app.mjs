@@ -409,7 +409,7 @@ export function bewaarInConfig(configPath, meter, keur) {
 }
 
 // Removes what a route that is off left in meta. Nothing waits for it and no stream is needed: tried at the start and,
-// as long as it did not work, after every measurement.
+// as long as it did not work, after every measurement and whenever the caller knows that the database answers.
 export function opruimer(meters, kanaal, velden) {
     if (!velden.length) return;
     let bezig = false, schoon = false;
@@ -428,6 +428,7 @@ export function opruimer(meters, kanaal, velden) {
     }
     meters.bijRonde(wis);
     wis();
+    return wis;
 }
 
 // Without settings, or with settings that are not usable (one line in the log), it is off; the service itself keeps running.
