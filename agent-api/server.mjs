@@ -497,14 +497,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     // the service does not depend on Tailscale being up before it starts.
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
-    // Login links on request: one stream on meta (push); nothing runs without a request.
-    // Not awaited at the top level: inlog.mjs imports this file, so both would wait for each other forever.
-    (async () => {
-        const { loadProfielen } = await import("./profielen.mjs");
-        const { laadInlogApp } = await import("./inlog-app.mjs"), { createLoginService } = await import("./inlog.mjs");
-        const app = laadInlogApp({ config, configPath: DEFAULT_CONFIG_PATH, meters: store.meters }), login = createLoginService(config, secrets, { app });
-        const stroom = login.startStream({ onState: st => console.log(`login stream ${st}`) });
-        // Nothing to listen for: only until what an earlier start with inlog_app left in meta is gone.
-        if (!app.aan && !loadProfielen().profielen.length) app.schoon.then(stroom.close);
-    })();
+    // Logging in on request (inlog.mjs decides what is on). Not awaited: inlog.mjs imports this file, so both would wait for each other forever.
+    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters }))
+        .catch(() => console.error("usage-api: inloggen kon niet starten; meten gaat door"));
 }

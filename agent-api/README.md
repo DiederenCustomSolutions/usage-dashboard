@@ -203,7 +203,9 @@ Optioneel: `sleutel_bestand` en `tijdslimiet_s` (standaard 900).
 - Wie de sleutel later in handen krijgt, kan bewaarde oude berichten lezen; de codes daarin zijn dan verlopen.
 - Links, codes en accountgegevens komen niet in het log.
 
-**Bestaande login blijft heel.** De login draait in een nieuwe map `.poging-<code>` als systemd-eenheid `usage-inlog-<account>-<code>`. Pas als het programma daar het juiste account meldt, komt die map op de plaats van de oude en wordt `config.json` bijgewerkt; mislukt dat, dan komt de oude map terug. Een nieuw account krijgt een meter met `aan: true`, zonder herstart.
+**Bestaande login blijft heel.** Elke login draait in een eigen nieuwe map `login-<code>` als systemd-eenheid `usage-inlog-<account>-<code>` en die map verhuist nooit. Welke map geldt, staat op één plek: `profielmap` van de meter in `config.json`. Meldt het programma het juiste account, dan wordt dat bestand in één keer vervangen. Een onderbreking laat dus altijd de oude of de nieuwe login werkend achter; er is niets te herstellen. Daarna gaat de oude map weg (`oude_map` onthoudt hem tot dat gelukt is), alleen als hij in `profielen` staat. Een meter die nooit via de app is ingelogd, blijft zoals hij is. Een nieuw account krijgt een meter met `aan: true`, zonder herstart.
+
+**Starten.** De dienst bepaalt eerst zonder database wat aan staat en opent alleen dan een verbinding voor verzoeken. Inloggen via Chrome vraagt minstens één meetprofiel. Meten hangt hier niet van af.
 
 **Antigravity** bewaart zijn login normaal in de sleutelhanger van de Linux-gebruiker, één voor alle accounts. Een login via de app krijgt daarom `bestandslogin: true` in de config en blijft in zijn eigen map (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`; staat in het programma, niet in de documentatie). Meters zonder dat veld gebruiken de sleutelhanger, precies zoals eerst.
 

@@ -7,18 +7,18 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomBytes, webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createInlogApp, bewaarInConfig, laadInlogApp } from "../inlog-app.mjs";
 import { nieuwId, ontsleutel, versleutel } from "../inlog-geheim.mjs";
 import { createLoginService } from "../inlog.mjs";
-import { accountHash, createMeters, geldigeMeters } from "../meters.mjs";
+import { accountHash, createMeters } from "../meters.mjs";
 import { decrypt, encrypt } from "../server.mjs";
+import { CODE, LINK, NEP, PLAKCODE } from "./nep-inlog.mjs";
 
 const linux = { skip: process.platform !== "linux" && "start echte systemd-eenheden; dat kan alleen op Linux", timeout: 60000 };
-const KOPPEL = "LT-PROEF1", CODE = "AAAA-BBBBB", PLAKCODE = "verzonnen/plakcode";
-const LINK = { codex: "https://auth.openai.com/verzonnen", antigravity: "https://accounts.google.com/verzonnen?proef=1" };
+const KOPPEL = "LT-PROEF1";
 const hier = path.dirname(fileURLToPath(import.meta.url));
 const slaap = ms => new Promise(r => setTimeout(r, ms));
 async function tot(fn, wat, ms = 15000) { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error("duurt te lang: " + wat); await slaap(25); } }
@@ -66,68 +66,12 @@ test("app: every reason the server can give has its own short text", () => {
     assert.equal(new Set(Object.values(teksten)).size, Object.keys(teksten).length);
 });
 
-// The real service, with a made-up database: with the feature off (again) nothing of it may stay in meta.
-for (const [wat, profielen] of [["with measuring profiles", [{ naam: "anna", pid: "pid-a", diensten: ["claude"], start: "unit", debugpoort: 9301, webpoort: 6901, extern: false }]], ["without a stream", []]]) {
-    test(`switched off: the service removes what an earlier login service left, ${wat}`, { timeout: 30000 }, async t => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-uit-")), db = { nr: 0, vanaf: Date.now() + 1500, meta: { schema: 2, clients: { x: 1 }, inlogStand: { id: "a", n: 1 }, inlogVraag: { a: {} }, inlogAntwoord: { a: {} } } };
-        const server = http.createServer((req, res) => {
-            if (Date.now() < db.vanaf) return req.socket.destroy();
-            if (!req.url.includes("/meta.json")) return res.end("null");
-            if (req.headers.accept === "text/event-stream") { res.writeHead(200, { "content-type": "text/event-stream" }); return res.write("event: put\ndata: {}\n\n"); }
-            if (req.method === "GET") { res.writeHead(200, { etag: "e" + db.nr }); return res.end(JSON.stringify({ data: encrypt(JSON.stringify(db.meta), KOPPEL) })); }
-            let b = ""; req.on("data", c => (b += c)).on("end", () => { db.meta = JSON.parse(decrypt(JSON.parse(b).data, KOPPEL)); db.nr++; res.end("{}"); });
-        });
-        await new Promise(r => server.listen(0, "127.0.0.1", r));
-        const zet = (naam, inhoud) => fs.writeFileSync(path.join(dir, naam), typeof inhoud === "string" ? inhoud : JSON.stringify(inhoud));
-        zet("config.json", { poort: 20000 + Math.floor(Math.random() * 10000), accounts: [], backup_map: path.join(dir, "backup") });
-        zet("sync.json", { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "b", pairingKey: KOPPEL });
-        zet("token", "x"); zet("profielen.json", { profielen });
-        const dienst = spawn(process.execPath, [path.join(hier, "..", "server.mjs")], { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, USAGE_API_CONFIG: path.join(dir, "config.json"), USAGE_PROFIELEN: path.join(dir, "profielen.json") } });
-        t.after(async () => {
-            const uit = new Promise(r => dienst.once("exit", r)); dienst.kill(); await uit;
-            server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-        });
-        await tot(() => !db.meta.inlogStand, "stand gewist", 15000);
-        assert.deepEqual(db.meta, { schema: 2, clients: { x: 1 } });
-    });
-}
-
 test("settings: a broken or missing login key switches the feature off without details in the log", t => {
     const regels = [];
     t.mock.method(console, "error", r => regels.push(r));
-    assert.equal(laadInlogApp({ config: { inlog_app: { profielen: os.tmpdir(), sleutel_bestand: "/bestaat/niet" } }, configPath: path.resolve("config.json"), meters: {} }).aan, false);
+    assert.equal(laadInlogApp({ config: { inlog_app: { profielen: os.tmpdir(), sleutel_bestand: "/bestaat/niet" } }, configPath: path.resolve("config.json"), meters: { bijRonde() {} } }).aan, false);
     assert.deepEqual(regels, ["usage-api: inlog_app is niet goed ingesteld en staat uit"]);
 });
-
-// Fake codex and agy in one. Behaviour in gedrag.json next to the program; the login is a file in the profile folder.
-const NEP = `#!${process.execPath}
-const fs = require("fs"), path = require("path"), [a, b] = process.argv.slice(2);
-const g = JSON.parse(fs.readFileSync(path.join(__dirname, "gedrag.json"), "utf8")), codex = !!process.env.CODEX_HOME;
-const wie = () => { try { return fs.readFileSync("login", "utf8"); } catch { return null; } };
-if (a === "login" && b !== "--status") {
-    fs.appendFileSync(path.join(__dirname, "log"), "start\\n");
-    if (codex) {
-        if (!fs.readFileSync("config.toml", "utf8").includes('"file"')) process.exit(9);
-        if (g.uit) { console.error("Error: device code login is not enabled for this Codex server."); process.exit(1); }
-        console.log("Open this link\\n   \\x1b[94m${LINK.codex}\\x1b[0m\\n\\nEnter this code\\n   \\x1b[94m${CODE}\\x1b[0m");
-        const kijk = setInterval(() => { if (fs.existsSync(path.join(__dirname, "akkoord"))) { clearInterval(kijk); fs.writeFileSync("login", g.wie); } }, 20);
-    } else {
-        if (process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1" || !process.env.DBUS_SESSION_BUS_ADDRESS.endsWith("/dev/null")) process.exit(9);
-        console.log("Open this URL\\n\\n  ${LINK.antigravity}\\n\\nPaste the code:");
-        require("readline").createInterface({ input: process.stdin }).once("line", r => {
-            if (r !== "${PLAKCODE}") { console.error("Error: token exchange failed"); process.exit(1); }
-            fs.writeFileSync("login", g.wie); process.exit(0);
-        });
-    }
-} else if (a === "login") { console.log("Signed in as " + wie() + " (Google OAuth)."); process.exit(wie() ? 0 : 1); }
-else if (a === "usage") console.log(JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ buckets: ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"].map(id => ({ id, remaining_fraction: 1 })) }] } } }));
-else require("readline").createInterface({ input: process.stdin }).on("line", r => {
-    const { id } = JSON.parse(r);
-    if (id === 1) console.log('{"id":1,"result":{}}');
-    if (id === 2) console.log(JSON.stringify({ id, result: { account: wie() ? { type: "chatgpt" } : null } }));
-    if (id === 3) console.log(JSON.stringify({ id, result: { accountId: wie(), rateLimitResetCredits: null, rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null }, secondary: null } } }));
-});
-`;
 
 let volgnr = 0;
 async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {}, meta = {}, accounts = [] } = {}) {
@@ -171,7 +115,7 @@ async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {},
     const m = createMeters(meters, { inname: async () => ({}), meterstand: async () => ({ rijen: stand }) });
     const app = createInlogApp({ meters: m, sleutel, eenheid, accounts, clock: () => Date.now() + db.later,
         instelling: { profielen, programmas: { codex: programma, antigravity: programma }, ...instelling },
-        lijst: () => geldigeMeters(config().meters), bewaarMeter: meter => { if (db.schijfVol) throw new Error("ENOSPC"); bewaarInConfig(configPath, meter); } });
+        leesMeters: () => config().meters, bewaarMeter: meter => { if (db.schijfVol) throw new Error("ENOSPC"); bewaarInConfig(configPath, meter); } });
     const dienst = createLoginService({}, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "b", pairingKey: KOPPEL }, { app, profielen: () => ({ profielen: [] }) });
     const stroom = dienst.startStream();
     t.after(async () => {
@@ -215,7 +159,7 @@ test("codex: new user logs in with link and code; folder, config and meter are r
     assert.equal(meter.account_hash, accountHash("nieuw@example.invalid"));
     assert.equal(f.config().poort, 1);
     assert.equal(fs.statSync(meter.profielmap).mode & 0o777, 0o700);
-    assert.deepEqual(f.mappen(), ["codex-anna"]);
+    assert.deepEqual(f.mappen(), [path.basename(meter.profielmap)]);
     assert.deepEqual((await f.m.meet()).meters.map(m => [m.account, m.uitkomst]), [["codex-anna", "gemeten"]]);
     await tot(f.logins, "stand");
     assert.deepEqual(await f.logins(), [{ account: "codex-anna", naam: "anna", soort: "codex", verlopen: false }]);
@@ -245,8 +189,10 @@ test("antigravity: the pasted code reaches the program; a wrong code leaves the 
     await goed.start({ account: "antigravity-ben" });
     await goed.stuur({ type: "code", code: PLAKCODE });
     await goed.stap("gelukt");
-    assert.deepEqual(f.mappen(), ["antigravity-ben"]);
-    assert.ok(!fs.existsSync(path.join(f.profielen, "antigravity-ben", "oud")), "replaced by the new folder");
+    const [meter] = f.config().meters;
+    assert.deepEqual(f.mappen(), [path.basename(meter.profielmap)], "the old folder is gone");
+    assert.notEqual(path.basename(meter.profielmap), "antigravity-ben");
+    assert.equal(meter.oude_map, undefined);
     assert.ok(!f.db.geschreven.join("").includes("plakcode"));
     assert.equal(f.config().meters[0].bestandslogin, true);
 });
@@ -428,15 +374,32 @@ test("an expired login is reported with its tile, and gone after logging in agai
 
 test("restart of the service: a leftover attempt is closed and its folder removed", linux, async t => {
     const f = await opstelling(t), id = nieuwId();
-    fs.mkdirSync(path.join(f.profielen, ".poging-0123456789abcdef"));
-    fs.mkdirSync(path.join(f.profielen, "codex-anna.vorige-1700000000000"));     // stopped halfway through the swap
-    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: f.sleutel, eenheid: f.eenheid + "x", lijst: () => [{ account: "codex-anna", soort: "codex", profielmap: path.join(f.profielen, "codex-anna"), account_hash: "x" }], bewaarMeter() {},
+    await f.app.begin();         // that service has nothing in its config: it must not clean up what follows
+    // Left behind: a broken login, the login in use, one of a meter with a mistake in it, and folders that are not ours.
+    const [weg, gebruikt, kapot, oudeMap] = ["login-0123456789abcdef", "login-1111111111111111", "login-2222222222222222", "codex-anna"];
+    for (const naam of [weg, gebruikt, kapot, oudeMap, "eigen-map"]) fs.mkdirSync(path.join(f.profielen, naam));
+    const buiten = path.join(f.dir, "buiten"); fs.mkdirSync(buiten);
+    const in_ = naam => path.join(f.profielen, naam), basis = { soort: "codex", programma: "/x", account_hash: "a".repeat(64) }, bewaard = [];
+    const meters = [{ ...basis, account: "codex-anna", profielmap: in_(gebruikt), oude_map: in_(oudeMap) }, { account: "fout", profielmap: in_(kapot) }, { ...basis, account: "codex-b", profielmap: "/y", oude_map: buiten }];
+    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: f.sleutel, eenheid: f.eenheid + "x", leesMeters: () => meters, bewaarMeter: m => bewaard.push(m),
         instelling: { profielen: f.profielen, programmas: {} } });
     const oud = nieuwId();
     let meta = { inlogVraag: { [oud]: await versleutel(f.sleutel, oud, "app", Date.now() - 2000, { type: "start", ...ANNA }) }, inlogAntwoord: { [id]: await versleutel(f.sleutel, id, "server", Date.now() - 1000, { stap: "inloggen", link: LINK.codex }) } };
     app.koppel({ readMeta: async () => ({ meta: structuredClone(meta) }), update: async fn => { const m = structuredClone(meta); fn(m); meta = m; return true; } });
     await app.verwerk();
     await tot(async () => (await ontsleutel(f.sleutel, id, "server", meta.inlogAntwoord[id]))?.fout === "afgebroken", "afgebroken");
-    assert.deepEqual(f.mappen(), ["codex-anna"]);
+    assert.deepEqual(f.mappen(), ["eigen-map", gebruikt, kapot].sort());
+    assert.ok(fs.existsSync(buiten), "nothing outside our own folder is removed");
+    assert.deepEqual(bewaard, ["codex-anna", "codex-b"].map(account => ({ account, oude_map: undefined })));
     assert.deepEqual([meta.inlogVraag, app.lopend()], [{}, 0], "a request from before the restart does not start again");
+});
+
+test("one failed read at the first publication does not hide Add user until the next measurement", { timeout: 20000 }, async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-stand-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    let meta = { schema: 2 }, gelezen = 0;
+    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: randomBytes(32).toString("base64url"), eenheid: "inlog-proef-stand", leesMeters: () => [], bewaarMeter() {}, instelling: { profielen: dir } });
+    app.koppel({ readMeta: async () => { if (!gelezen++) throw new Error("http 500"); return { meta: structuredClone(meta) }; }, update: async fn => { const m = structuredClone(meta); fn(m); meta = m; return true; } });
+    await app.verwerk();
+    await tot(() => meta.inlogStand, "stand", 5000);
 });

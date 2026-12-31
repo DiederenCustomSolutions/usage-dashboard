@@ -11,6 +11,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decrypt, encrypt } from "./server.mjs";
+import { laadInlogApp } from "./inlog-app.mjs";
 import { loadProfielen, byPid, setField, defaultFile, NAAM_RE } from "./profielen.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,7 @@ export async function resolvePids(file = defaultFile()) {
 }
 
 export function createLoginService(config, secrets, { fetchImpl = fetch, run = runInlogLink, runAdd = runAddUser, clock = () => Date.now(),
-    profielen = () => loadProfielen(), resolve = () => resolvePids(), app = null } = {}) {
+    profielen = () => loadProfielen(), resolve = () => resolvePids(), app = null, chrome = true } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const metaUrl = `${db}/profiles/${secrets.binId}/meta.json`;
     const minutes = config.inlog_min ?? 30;
@@ -160,7 +161,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
                         let i;
                         while ((i = buf.indexOf("\n\n")) >= 0) {
                             const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-                            if (/^event:\s*(put|patch)/m.test(ev)) { check().catch(() => {}); app?.verwerk().catch(() => {}); }
+                            if (/^event:\s*(put|patch)/m.test(ev)) { if (chrome) check().catch(() => {}); app?.verwerk().catch(() => {}); }
                         }
                     }
                 } catch (e) { if (ctrl.signal.aborted) return; }
@@ -173,4 +174,15 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
     }
 
     return { check, startStream };
+}
+
+// Called once when the service starts. Fixed order: first decide here, without the database, what is allowed; only then
+// open the stream, and only when something is. A request is never read before that. Measuring does not depend on any of this.
+export async function startInlog({ config, configPath, secrets, meters, log = console }) {
+    let chrome = false;           // the Chrome routes (loginRequests, addRequests)
+    try { chrome = loadProfielen().profielen.length > 0; } catch { log.error("usage-api: profielen.json is niet leesbaar; inloggen via Chrome staat uit"); }
+    const app = laadInlogApp({ config, configPath, meters });
+    const dienst = createLoginService(config, secrets, { app, chrome });
+    await app.begin();
+    if (chrome || app.aan) dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
 }
