@@ -2,8 +2,8 @@
 // A measurement only runs on request (meet); no timers. Raw output holds account data: it never leaves
 // this file, callers get rows or an error code.
 // Trial without a database: node agent-api/meters.mjs proef <config.json>
-import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,8 @@ import { utcTijd } from "./utc-tijd.mjs";
 
 const NIET_OPNIEUW_MS = 5 * 60000;
 const TIJDSLIMIET_S = 30;
-const NETJES_STOPPEN_MS = 2000;
+const STOPTIJD_S = 2;
+const GEHEUGEN = "1G"; // twice the measured peak of about 0.5 GB
 const MAX_UITVOER = 1024 * 1024;
 
 class MeterFout extends Error {
@@ -105,92 +106,96 @@ export function leesAgy({ code, stdout, stderr }, nu) {
 }
 
 // ---------------------------------------------------------------------------
-// Runner: bare environment, hard time limit, and nothing stays behind.
+// Runner: every program is a transient systemd unit of the user. All its children stay in its own cgroup,
+// however they detach, and systemd stops that cgroup and nothing else.
 
-const lees = (functie, ...args) => { try { return functie(...args); } catch { return null; } };
-// The output channels of a program as Linux names them, such as "socket:[123]".
-const uitvoerkanalen = pid => [1, 2].map(fd => lees(fs.readlinkSync, `/proc/${pid}/fd/${fd}`)).filter(naam => /^(socket|pipe):/.test(naam ?? ""));
+const systemctl = (...args) => new Promise((resolve, reject) => execFile("/usr/bin/systemctl", ["--user", ...args],
+    { timeout: (STOPTIJD_S * 2 + 2) * 1000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
+// A unit exists until its cgroup is empty (--collect). Also finds one from before a restart of the service.
+const bestaat = async meter => !!(await systemctl("list-units", "--all", "--plain", "--no-legend", `usage-meter-${meter.account}-????????.service`)).trim();
 
-// A child may leave the process group (setsid). The marker in its environment still finds it, or else the
-// output channel it holds open. Linux only.
-function stopAchterblijvers(merk, kanalen) {
-    for (let ronde = 0; ronde < 5; ronde++) {
-        let gevonden = false, pids;
-        try { pids = fs.readdirSync("/proc").filter(naam => /^\d+$/.test(naam)); } catch { return; }
-        for (const pid of pids) {
-            try {
-                if (Number(pid) === process.pid) continue;
-                if (!lees(fs.readFileSync, `/proc/${pid}/environ`, "latin1")?.includes(merk)
-                    && !lees(fs.readdirSync, `/proc/${pid}/fd`)?.some(fd => kanalen.includes(lees(fs.readlinkSync, `/proc/${pid}/fd/${fd}`)))) continue;
-                process.kill(Number(pid), "SIGKILL");
-                gevonden = true;
-            } catch { /* gone, or not ours */ }
+async function isOpgeruimd(meter, eenheid) {
+    try {
+        for (let poging = 0; poging < 10; poging++) {
+            if (!await bestaat(meter)) return true;
+            if (!poging) await systemctl("stop", eenheid).catch(() => { /* already gone, or the next check tells */ });
+            else await new Promise(resolve => setTimeout(resolve, 200));
         }
-        if (!gevonden) return;
-    }
+    } catch { /* unknown counts as not stopped */ }
+    return false;
 }
 
 // gesprek(regel, schrijf) handles one output line and returns true when the conversation is complete.
-// Always settles, exactly once: every wait below has a limit, also the one for the output to close.
-function draai(meter, args, { omgeving = {}, gesprek, begin = [] } = {}) {
+async function draai(meter, args, opties = {}) {
+    let bezet;
+    try {
+        fs.accessSync(meter.programma, fs.constants.X_OK);
+        bezet = await bestaat(meter);
+    } catch { throw new MeterFout("start"); }
+    eis(!bezet, "niet-gestopt");
+    const eenheid = `usage-meter-${meter.account}-${randomBytes(4).toString("hex")}.service`;
+    const uitkomst = await voerUit(meter, eenheid, args, opties).catch(error => error instanceof MeterFout ? error : new MeterFout("start"));
+    eis(await isOpgeruimd(meter, eenheid), "niet-gestopt");
+    if (uitkomst instanceof MeterFout) throw uitkomst;
+    return uitkomst;
+}
+
+function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
     return new Promise((resolve, reject) => {
-        const id = randomUUID(), merk = `USAGE_METER_ID=${id}`;
-        const child = spawn(meter.programma, args, {
-            cwd: meter.profielmap, detached: true, stdio: [gesprek ? "pipe" : "ignore", "pipe", "pipe"],
-            env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: meter.profielmap, ...omgeving, USAGE_METER_ID: id }
-        });
-        let stdout = "", stderr = "", rest = "", grootte = 0, reden = null, compleet = false, klaar = false, wacht;
-        const limiet = setTimeout(() => breekAf("timeout"), (meter.tijdslimiet_s ?? TIJDSLIMIET_S) * 1000);
-        const rondAf = (fout, code) => {
-            if (klaar) return;
-            klaar = true;
-            clearTimeout(limiet); clearTimeout(wacht);
-            for (const stroom of [child.stdin, child.stdout, child.stderr]) stroom?.destroy();
-            if (fout) reject(new MeterFout(fout));
-            else resolve({ code, stdout, stderr });
-        };
+        const tijdslimiet = meter.tijdslimiet_s ?? TIJDSLIMIET_S;
+        const kaal = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: meter.profielmap, ...omgeving };
+        const child = spawn("/usr/bin/systemd-run", ["--user", "--pipe", "--wait", "--collect", `--unit=${eenheid}`,
+            `--description=Usage meter ${meter.account}`, "--service-type=exec", "--expand-environment=no",
+            ...["KillMode=control-group", `RuntimeMaxSec=${tijdslimiet}`, `TimeoutStopSec=${STOPTIJD_S}`,
+                `MemoryMax=${GEHEUGEN}`, "MemorySwapMax=0", `WorkingDirectory=${meter.profielmap}`].map(p => `--property=${p}`),
+            "--", "/usr/bin/env", "-i", ...Object.entries(kaal).map(([naam, waarde]) => `${naam}=${waarde}`), meter.programma, ...args
+        ], { stdio: [gesprek ? "pipe" : "ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
         // Before anything else: without a listener a failed start would end the whole service.
-        child.on("error", () => rondAf("programma"));
+        child.on("error", () => reject(new MeterFout("start")));
         if (!child.pid) return;
 
-        const kanalen = uitvoerkanalen(child.pid);
-        const groep = signaal => { try { process.kill(-child.pid, signaal); } catch { /* already gone */ } };
-        const ruimOp = () => {
-            groep("SIGKILL");
-            stopAchterblijvers(merk, kanalen);
-            // Whatever still holds the output open could not be found or stopped: do not wait for it.
-            clearTimeout(wacht);
-            wacht = setTimeout(() => rondAf(reden ?? "timeout"), NETJES_STOPPEN_MS);
-        };
-        const stop = () => {
-            groep("SIGTERM");
-            clearTimeout(wacht);
-            wacht = setTimeout(ruimOp, NETJES_STOPPEN_MS);
-        };
-        function breekAf(code) { if (!compleet && !reden && !klaar) { reden = code; stop(); } }
+        let stdout = "", stderr = "", rest = "", grootte = 0, reden = null, compleet = false, netjes;
+        const stop = () => systemctl("stop", eenheid).catch(() => { /* isOpgeruimd checks */ });
+        // Only if systemd-run itself hangs; systemd guards the time limit of the program.
+        const vangnet = setTimeout(() => { reden ??= "timeout"; child.kill("SIGKILL"); }, (tijdslimiet + STOPTIJD_S * 2 + 2) * 1000);
         const schrijf = bericht => child.stdin.write(JSON.stringify(bericht) + "\n");
         const ontvang = (deel, isFout) => {
+            if (reden) return;
             grootte += deel.length;
-            if (grootte > MAX_UITVOER) return breekAf("onleesbaar");
+            if (grootte > MAX_UITVOER) { reden = "onleesbaar"; stop(); return; }
             if (isFout) { stderr += deel; return; }
             stdout += deel;
-            if (!gesprek || reden || compleet) return;
+            if (!gesprek || compleet) return;
             const regels = (rest + deel).split("\n");
             rest = regels.pop();
             for (const regel of regels) {
                 if (!gesprek(regel, schrijf)) continue;
                 compleet = true;
-                clearTimeout(limiet);
                 child.stdin.end();
-                wacht = setTimeout(stop, NETJES_STOPPEN_MS);
+                netjes = setTimeout(stop, STOPTIJD_S * 1000);
                 return;
             }
         };
         child.stdout.setEncoding("utf8").on("data", deel => ontvang(deel, false));
         child.stderr.setEncoding("utf8").on("data", deel => ontvang(deel, true));
         child.stdin?.on("error", () => { /* the program stopped early; exit handles it */ });
-        child.on("exit", () => { clearTimeout(limiet); if (!klaar) ruimOp(); });
-        child.on("close", code => rondAf(reden ?? (gesprek && !compleet ? "programma" : null), code));
+        const rondAf = code => {
+            for (const stroom of child.stdio) stroom?.destroy();
+            const resultaat = /^Finished with result: (\S+)$/m.exec(stderr)?.[1];
+            if (reden) reject(new MeterFout(reden));
+            else if (compleet) resolve({ code, stdout, stderr });
+            else if (!/^Running as unit: /m.test(stderr) || code === 126 || code === 127) reject(new MeterFout("start"));
+            else if (resultaat === "timeout") reject(new MeterFout("timeout"));
+            else if (resultaat === "oom-kill") reject(new MeterFout("geheugen"));
+            else if (gesprek) reject(new MeterFout("programma"));
+            else resolve({ code, stdout, stderr });
+        };
+        child.on("exit", code => {
+            clearTimeout(vangnet); clearTimeout(netjes);
+            // A process outside the unit may still hold the output open: read what is there and do not wait for it.
+            const laatste = setTimeout(() => rondAf(code), 500);
+            child.on("close", () => { clearTimeout(laatste); rondAf(code); });
+        });
         if (gesprek) begin.forEach(schrijf);
     });
 }
@@ -278,8 +283,10 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
         // Last, so a success is only recorded once its figures are stored.
         blokken.push(["meterstand", [{ account, laatst_geprobeerd: op, laatst_gelukt: foutcode ? null : op, foutcode }]]);
         for (const [tabel, rijen] of blokken) {
-            const result = await Promise.resolve(history.inname({ tabel, pc, rijen })).catch(() => null);
-            if (!result || result.fout) return false;
+            try {
+                const result = await history.inname({ tabel, pc, rijen });
+                if (!result || result.fout) return false;
+            } catch { return false; }
         }
         return true;
     }

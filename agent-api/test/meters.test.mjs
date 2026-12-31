@@ -1,15 +1,18 @@
 // node --test agent-api/test/meters.test.mjs
-// Made-up output only. The tests that start programs need Linux (process groups, /proc).
+// Made-up output only. The tests that start programs need Linux with a systemd user session.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { accountHash, createMeters, geldigeMeters, leesAgy, leesAgyAccount, leesCodex } from "../meters.mjs";
 import { createServer, createStore } from "../server.mjs";
 
 const NU = Date.parse("2026-12-31T12:00:00Z"), SEC = NU / 1000;
-const linux = { skip: process.platform !== "linux" && "alleen Linux" };
+const linux = { skip: process.platform !== "linux" && "start echte systemd-eenheden; dat kan alleen op Linux" };
+// Own account names, so the units of a live service on the same machine are never touched.
+const ACC = `proef${process.pid}a`, AGY = `proef${process.pid}b`;
 const TOKEN = "lees-token", MAIL = "iemand@example.invalid", WERKRUIMTE = "werkruimte-1";
 const code = verwacht => error => error.code === verwacht;
 
@@ -101,14 +104,20 @@ fs.writeFileSync("omgeving.json", JSON.stringify(process.env));
 log("start");
 process.on("exit", () => log("eind"));
 if (g.kind) {
-    // kaal: no marker in the environment. verborgen: also unreadable in /proc, so it cannot be found.
-    const [programma, args] = g.kind === "verborgen"
-        ? ["/usr/bin/python3", ["-c", "import ctypes,time; ctypes.CDLL(None).prctl(4,0,0,0,0); open('klaar','w').close(); time.sleep(60)"]]
-        : [process.execPath, ["-e", "setTimeout(() => {}, 60000)"]];
-    const kind = spawn(programma, args, { detached: true, stdio: ["ignore", "inherit", "inherit"], env: g.kind === "erft" ? process.env : {} });
+    // Leaves the session, clears its environment, hides itself in /proc and keeps the output open.
+    const kind = spawn("/usr/bin/python3", ["-c", "import ctypes,time; ctypes.CDLL(None).prctl(4,0,0,0,0); open('klaar','w').close(); time.sleep(60)"],
+        { detached: true, stdio: ["ignore", "inherit", "inherit"], env: {} });
     fs.writeFileSync("kind.pid", String(kind.pid)); kind.unref();
-    while (g.kind === "verborgen" && !fs.existsSync("klaar"));
+    while (!fs.existsSync("klaar"));
 }
+if (g.eenheid) {
+    // A process of someone else, in its own unit, that shares this output channel.
+    spawn("/usr/bin/systemd-run", ["--user", "--pipe", "--collect", "--expand-environment=no", "--unit=" + g.eenheid, "--working-directory=" + process.cwd(),
+        "/bin/sh", "-c", "echo $$ > kind.pid.deel; mv kind.pid.deel kind.pid; exec sleep 60"],
+        { detached: true, stdio: ["ignore", "inherit", "inherit"], env: { XDG_RUNTIME_DIR: "/run/user/" + process.getuid() } }).unref();
+    while (!fs.existsSync("kind.pid"));
+}
+if (g.geheugen) Buffer.alloc(1200 * 2 ** 20, 1);
 if (g.vloed) { const vol = () => { while (process.stdout.write("x".repeat(65536))); process.stdout.once("drain", vol); }; vol(); return; }
 if (g.stopt) process.exit(3);
 if (g.hangt) { process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); }
@@ -137,8 +146,8 @@ async function opstelling(t, { codex = {}, agy = {}, meter = {}, aan = true } = 
         JSON.stringify(Object.assign(gedrag[naam], wijziging, { naam, log })));
     for (const naam of ["codex", "agy"]) { fs.mkdirSync(path.join(dir, naam)); zet(naam, {}); }
     const meters = [
-        { account: "account2", soort: "codex", programma, profielmap: path.join(dir, "codex"), account_hash: accountHash(WERKRUIMTE), aan, ...meter },
-        { account: "antigravity-rob", soort: "antigravity", programma, profielmap: path.join(dir, "agy"), account_hash: accountHash(MAIL), aan, ...meter }];
+        { account: ACC, soort: "codex", programma, profielmap: path.join(dir, "codex"), account_hash: accountHash(WERKRUIMTE), aan, ...meter },
+        { account: AGY, soort: "antigravity", programma, profielmap: path.join(dir, "agy"), account_hash: accountHash(MAIL), aan, ...meter }];
     const klok = { nu: NU }, historyFile = path.join(dir, "historie.sqlite");
     const config = { accounts: [], backup_map: path.join(dir, "backup"), toegestaan: ["127.0.0.1"], meters };
     const store = createStore(config, { dbUrl: "https://fake.invalid", binId: "b", pairingKey: "k" },
@@ -146,7 +155,6 @@ async function opstelling(t, { codex = {}, agy = {}, meter = {}, aan = true } = 
     const server = createServer({ config, token: TOKEN, store });
     const port = await new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
     t.after(async () => {
-        for (const naam of ["codex", "agy"]) try { process.kill(kindPid({ dir }, naam), "SIGKILL"); } catch { /* none, or gone */ }
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));
         await store.close();
@@ -166,7 +174,9 @@ const leeft = pid => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(f
 const kindPid = (f, naam) => Number(fs.readFileSync(path.join(f.dir, naam, "kind.pid"), "utf8"));
 // A slot that stays taken must fail the test, not hang it.
 const binnen = (belofte, ms) => { let klok; return Promise.race([belofte, new Promise((_, nee) => { klok = setTimeout(() => nee(new Error("meetslot blijft bezet")), ms); })]).finally(() => clearTimeout(klok)); };
-const GEMETEN = [["account2", "gemeten", null], ["antigravity-rob", "gemeten", null]];
+const systemctl = (...args) => execFileSync("systemctl", ["--user", ...args], { encoding: "utf8" });
+const eenheden = () => systemctl("list-units", "--all", "--plain", "--no-legend", `usage-meter-proef${process.pid}*`);
+const GEMETEN = [[ACC, "gemeten", null], [AGY, "gemeten", null]];
 
 test("measurement: both meters fill the tables under their own source, in a bare environment", linux, async t => {
     process.env.METERS_TEST_GEHEIM = "x";
@@ -175,17 +185,17 @@ test("measurement: both meters fill the tables under their own source, in a bare
     assert.deepEqual(await f.meet(), GEMETEN);
     const op = "2026-12-31T12:00:00.000000Z";
     assert.deepEqual(await f.rijen("SELECT account, dienst, venster, gebruikt_pct, gemeten_op, pc, bron FROM limieten ORDER BY account, venster"), [
-        ["account2", "chatgpt", "week", 77, "codex-cli"], ["antigravity-rob", "antigravity", "3p:5u", 0, "agy-cli"],
-        ["antigravity-rob", "antigravity", "3p:week", 100, "agy-cli"], ["antigravity-rob", "antigravity", "gemini:5u", 4.35, "agy-cli"],
-        ["antigravity-rob", "antigravity", "gemini:week", 78.76, "agy-cli"]
+        [ACC, "chatgpt", "week", 77, "codex-cli"], [AGY, "antigravity", "3p:5u", 0, "agy-cli"],
+        [AGY, "antigravity", "3p:week", 100, "agy-cli"], [AGY, "antigravity", "gemini:5u", 4.35, "agy-cli"],
+        [AGY, "antigravity", "gemini:week", 78.76, "agy-cli"]
     ].map(([account, dienst, venster, gebruikt_pct, bron]) => ({ account, dienst, venster, gebruikt_pct, gemeten_op: op, pc: os.hostname(), bron })));
-    assert.deepEqual(await f.rijen("SELECT account, aantal, items_json, bron FROM tegoeden"), [{ account: "account2", aantal: 0, items_json: "[]", bron: "codex-cli" }]);
+    assert.deepEqual(await f.rijen("SELECT account, aantal, items_json, bron FROM tegoeden"), [{ account: ACC, aantal: 0, items_json: "[]", bron: "codex-cli" }]);
     assert.deepEqual(await f.rijen("SELECT laatst_geprobeerd AS p, laatst_gelukt AS g, foutcode AS f FROM meterstand"), [{ p: op, g: op, f: null }, { p: op, g: op, f: null }]);
     // The old route does not see them.
     assert.deepEqual((await f.store.verloop()).metingen, []);
     assert.deepEqual((await f.store.usage()).accounts, []);
     const omgeving = JSON.parse(fs.readFileSync(path.join(f.dir, "codex", "omgeving.json"), "utf8"));
-    assert.deepEqual(Object.keys(omgeving).sort(), ["CODEX_HOME", "HOME", "LANG", "PATH", "USAGE_METER_ID"]);
+    assert.deepEqual(Object.keys(omgeving).sort(), ["CODEX_HOME", "HOME", "LANG", "PATH"]);
     assert.equal(omgeving.HOME, path.join(f.dir, "codex"));
 });
 
@@ -195,7 +205,7 @@ test("measurement: not signed in, wrong account and unreadable output store a co
         agy: { login: { code: 1, stdout: "", stderr: "Error: not signed in; run 'agy login' to sign in" } } });
     const stap = async (codexUit, agyUit) => {
         f.klok.nu += 1000;
-        assert.deepEqual(await f.meet(), [["account2", "mislukt", codexUit], ["antigravity-rob", "mislukt", agyUit]]);
+        assert.deepEqual(await f.meet(), [[ACC, "mislukt", codexUit], [AGY, "mislukt", agyUit]]);
         assert.deepEqual(await f.rijen("SELECT foutcode, laatst_gelukt FROM meterstand ORDER BY account"),
             [codexUit, agyUit].map(foutcode => ({ foutcode, laatst_gelukt: null })));
         assert.deepEqual(await f.rijen("SELECT account FROM limieten UNION ALL SELECT account FROM tegoeden"), []);
@@ -210,22 +220,23 @@ test("measurement: not signed in, wrong account and unreadable output store a co
 });
 
 test("measurement: without an expected account, folder or program nothing is stored", linux, async t => {
-    for (const [meter, foutcode] of [[{ account_hash: undefined }, "account-niet-ingesteld"], [{ programma: "/bestaat/niet" }, "programma"]]) {
+    for (const [meter, foutcode] of [[{ account_hash: undefined }, "account-niet-ingesteld"], [{ programma: "/bestaat/niet" }, "start"]]) {
         const f = await opstelling(t, { meter });
         assert.deepEqual(await f.meet(), GEMETEN.map(([account]) => [account, "mislukt", foutcode]));
         assert.deepEqual(await f.rijen("SELECT * FROM limieten"), []);
     }
     const f = await opstelling(t);
     fs.rmSync(path.join(f.dir, "codex"), { recursive: true });
-    assert.deepEqual((await f.meet())[0], ["account2", "mislukt", "profielmap"]);
+    assert.deepEqual((await f.meet())[0], [ACC, "mislukt", "profielmap"]);
 });
 
 test("measurement: a hanging program is stopped, children included, and the next meter still runs", linux, async t => {
-    const f = await opstelling(t, { codex: { hangt: true, kind: "erft" }, agy: { kind: "erft" }, meter: { tijdslimiet_s: 1 } });
-    assert.deepEqual(await f.meet(), [["account2", "mislukt", "timeout"], GEMETEN[1]]);
+    const f = await opstelling(t, { codex: { hangt: true, kind: true }, agy: { kind: true }, meter: { tijdslimiet_s: 1 } });
+    assert.deepEqual(await f.meet(), [[ACC, "mislukt", "timeout"], GEMETEN[1]]);
     const pids = [...f.log().map(r => Number(r[2])), ...["codex", "agy"].map(n => kindPid(f, n))];
     assert.ok(pids.length >= 5);
     assert.deepEqual(pids.filter(leeft), [], "no process left");
+    assert.equal(eenheden(), "", "no unit left");
 });
 
 test("measurement: two requests share one run, programs run one by one, and 5 minutes without a repeat", linux, async t => {
@@ -243,10 +254,10 @@ test("measurement: two requests share one run, programs run one by one, and 5 mi
     // A failed attempt is no measurement: the next request tries again.
     f.klok.nu += 6 * 60000;
     f.zet("codex", { antwoorden: { 2: codexAccount(null), 3: { id: 3, error: {} } } });
-    assert.deepEqual((await f.meet())[0], ["account2", "mislukt", "login"]);
+    assert.deepEqual((await f.meet())[0], [ACC, "mislukt", "login"]);
     f.zet("codex", { antwoorden: { 2: codexAccount(), 3: codexLimiet() } });
     f.klok.nu += 1000;
-    assert.deepEqual(await f.meet(), [GEMETEN[0], ["antigravity-rob", "recent", null]]);
+    assert.deepEqual(await f.meet(), [GEMETEN[0], [AGY, "recent", null]]);
 });
 
 test("HTTP meting: only on POST with the read token, no account data in the answer, off means off", linux, async t => {
@@ -263,17 +274,37 @@ test("HTTP meting: only on POST with the read token, no account data in the answ
     assert.deepEqual(uit.log(), []);
 });
 
-test("measurement: a child without marker that keeps the output open is found and stopped", linux, async t => {
-    const f = await opstelling(t, { codex: { kind: "kaal" }, agy: { kind: "kaal" } });
+test("measurement: a detached, hidden child disappears with its unit", linux, async t => {
+    const f = await opstelling(t, { codex: { kind: true }, agy: { kind: true } });
     assert.deepEqual(await binnen(f.meet(), 8000), GEMETEN);
     assert.deepEqual(["codex", "agy"].map(n => kindPid(f, n)).filter(leeft), []);
 });
 
-test("measurement: even an untraceable child cannot keep the slot", linux, async t => {
-    const f = await opstelling(t, { codex: { kind: "verborgen" } });
-    assert.deepEqual(await binnen(f.meet(), 8000), [["account2", "mislukt", "timeout"], GEMETEN[1]]);
-    process.kill(kindPid(f, "codex"), "SIGKILL");
-    f.zet("codex", { kind: null });
+test("measurement: a process of someone else on the same output channel stays alive and does not hold the slot", linux, async t => {
+    const eenheid = `vreemd-proef${process.pid}.service`;
+    t.after(() => systemctl("stop", eenheid));
+    const f = await opstelling(t, { codex: { eenheid } });
+    assert.deepEqual(await binnen(f.meet(), 8000), GEMETEN);
+    assert.ok(leeft(kindPid(f, "codex")));
+    assert.equal(eenheden(), "");
+});
+
+test("measurement: while a unit of the account exists there is no figure and no new start; the rest goes on", linux, async t => {
+    // Same name pattern as the meter, so for the service this is a unit of its own that does not stop.
+    const eenheid = `usage-meter-${ACC}-deadbeef.service`;
+    t.after(() => { try { systemctl("stop", eenheid); } catch { /* stopped below */ } });
+    const f = await opstelling(t, { codex: { eenheid } });
+    const vast = [[ACC, "mislukt", "niet-gestopt"], GEMETEN[1]];
+    const lopend = binnen(f.meet(), 12000);
+    assert.deepEqual((await f.store.usage()).accounts, [], "the service answers meanwhile");
+    assert.deepEqual(await lopend, vast);
+    assert.deepEqual(await f.rijen(`SELECT * FROM limieten WHERE account = '${ACC}'`), []);
+    const starts = f.log().length;
+    f.klok.nu += 1000;
+    assert.deepEqual(await binnen(f.meet(), 8000), [vast[0], [AGY, "recent", null]]);
+    assert.equal(f.log().length, starts, "not started again");
+    systemctl("stop", eenheid);
+    f.zet("codex", { eenheid: null });
     f.klok.nu += 1000;
     assert.deepEqual((await binnen(f.meet(), 8000))[0], GEMETEN[0]);
 });
@@ -281,15 +312,20 @@ test("measurement: even an untraceable child cannot keep the slot", linux, async
 test("measurement: every failed ending frees the slot and leaves no process", linux, async t => {
     const f = await opstelling(t);
     const goed = path.join(f.dir, "nep.cjs");
-    for (const [gedrag, foutcode] of [[{ vloed: true }, "onleesbaar"], [{ vloed: false, stopt: true }, "programma"]]) {
+    for (const [gedrag, foutcode] of [[{ vloed: true }, "onleesbaar"], [{ vloed: false, geheugen: true }, "geheugen"],
+        [{ geheugen: false, stopt: true }, "programma"]]) {
         f.zet("codex", gedrag);
-        assert.deepEqual((await binnen(f.meet(), 8000))[0], ["account2", "mislukt", foutcode]);
+        assert.deepEqual((await binnen(f.meet(), 8000))[0], [ACC, "mislukt", foutcode]);
         f.klok.nu += 1000;
     }
     f.zet("codex", { stopt: false });
     fs.chmodSync(goed, 0o644);
-    assert.deepEqual((await binnen(f.meet(), 8000))[0], ["account2", "mislukt", "programma"]);
+    assert.deepEqual((await binnen(f.meet(), 8000))[0], [ACC, "mislukt", "start"]);
+    f.klok.nu += 1000;
+    fs.writeFileSync(goed, "#!/bestaat/niet\n");
     fs.chmodSync(goed, 0o755);
+    assert.deepEqual((await binnen(f.meet(), 8000))[0], [ACC, "mislukt", "start"]);
+    fs.writeFileSync(goed, NEP);
     f.klok.nu += 1000;
     assert.deepEqual((await binnen(f.meet(), 8000))[0], GEMETEN[0]);
     assert.deepEqual(f.log().map(r => Number(r[2])).filter(leeft), []);
@@ -304,7 +340,7 @@ test("measurement: a program that cannot be started for lack of file handles doe
     try { for (;;) open.push(fs.openSync("/dev/null")); } catch (error) { assert.equal(error.code, "EMFILE"); }
     let uit;
     try { uit = await binnen(f.store.meet(), 8000); } finally { open.forEach(fd => fs.closeSync(fd)); }
-    assert.ok(uit.fout || uit.meters.every(m => m.uitkomst === "mislukt"), JSON.stringify(uit));
+    assert.ok(uit.fout || uit.meters.every(m => m.foutcode === "start"), JSON.stringify(uit));
     f.klok.nu += 1000;
     const later = await binnen(f.store.meet(), 8000);
     assert.ok(later.fout || later.meters.every(m => m.foutcode === null));
@@ -319,8 +355,8 @@ test("measurement: a failed save is reported, stores no success and frees the sl
         login: { code: 0, stdout: `Signed in as ${MAIL} (Google OAuth).`, stderr: "" }, usage: agyUsage() }));
     let stuk = () => ({ fout: "geen historie" });
     const tabellen = [];
-    const { meet } = createMeters([{ account: "a", soort: "antigravity", programma, profielmap, account_hash: accountHash(MAIL), aan: true }],
-        { meterstand: async () => ({ rijen: [] }), inname: async ({ tabel }) => { tabellen.push(tabel); return stuk(); } }, { clock: () => NU });
+    const { meet } = createMeters([{ account: AGY, soort: "antigravity", programma, profielmap, account_hash: accountHash(MAIL), aan: true }],
+        { meterstand: async () => ({ rijen: [] }), inname: ({ tabel }) => { tabellen.push(tabel); return stuk(); } }, { clock: () => NU });
     assert.equal((await binnen(meet(), 8000)).meters[0].foutcode, "opslag");
     assert.deepEqual(tabellen, ["limieten"], "no meterstand after a failed save");
     stuk = () => { throw new Error("weg"); };

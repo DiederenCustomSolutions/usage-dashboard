@@ -149,7 +149,7 @@ De eerste schrijfactie van elke UTC-dag maakt na de transactie een SQLite-back-u
 `meters.mjs` vraagt de limieten op bij de officiële programma's `codex` en `agy`, zonder Chrome. `POST /v1/meting` met het lees-token is de enige ingang; er is geen timer. De cijfers komen in `limieten` en `tegoeden` met bron `codex-cli` of `agy-cli`. `/v1/usage` en `/v1/verloop` lezen ze nog niet.
 
 - Meters lopen na elkaar. Een verzoek tijdens een meting krijgt de uitkomst van die meting. Na een geslaagde meting volgt 5 minuten geen nieuwe; een mislukte poging mag meteen opnieuw.
-- Elk programma krijgt een kale omgeving, een eigen profielmap en 30 s (`tijdslimiet_s`, hooguit 120). Daarna stopt de dienst het, met de kindprocessen die hij kan vinden. Houdt een onvindbaar kind de uitvoer open, dan eindigt de meting na hooguit enkele seconden met `timeout`.
+- Elk programma draait als tijdelijke systemd-eenheid `usage-meter-<account>-<code>` met een kale omgeving, een eigen profielmap, 30 s (`tijdslimiet_s`, hooguit 120) en 1 GB geheugen. systemd ruimt de eenheid op met alles wat erin startte. Zolang er nog een eenheid van dat account bestaat, start er geen nieuwe. De dienst heeft daarom een systemd-gebruikerssessie nodig (versie 254 of nieuwer).
 - Antwoord: `{ "meters": [{ "account", "dienst", "bron", "uitkomst", "foutcode", "laatst_gelukt" }] }`. `uitkomst` is `gemeten`, `recent` of `mislukt`. Zonder historie volgt HTTP 503 en geen meting.
 
 | `foutcode` | Betekenis |
@@ -158,9 +158,12 @@ De eerste schrijfactie van elke UTC-dag maakt na de transactie een SQLite-back-u
 | `verkeerd-account` | Een ander account dan `account_hash` |
 | `account-onbekend` | Het programma noemt geen account |
 | `account-niet-ingesteld` | `account_hash` ontbreekt in de config |
-| `timeout` | Tijdslimiet bereikt, of de uitvoer sloot niet |
+| `timeout` | Tijdslimiet bereikt |
+| `geheugen` | Geheugengrens bereikt |
+| `start` | Programma of systemd-eenheid start niet |
+| `niet-gestopt` | De vorige of huidige eenheid bestaat nog; `systemctl --user status 'usage-meter-*'` |
 | `onleesbaar` | Uitvoer wijkt af van de verwachte vorm |
-| `programma`, `profielmap` | Programma start niet of stopt met een fout; map ontbreekt |
+| `programma`, `profielmap` | Programma stopt met een fout; map ontbreekt |
 | `opslag` | Gemeten, maar niet bewaard |
 
 Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een deel al bewaard zijn. Accountgegevens en ruwe uitvoer komen niet in het antwoord, de database of het log.
