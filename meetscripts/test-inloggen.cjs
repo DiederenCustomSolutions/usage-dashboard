@@ -80,14 +80,26 @@ async function main() {
                 if (foto) fs.writeFileSync(path.join(foto, `${naam}-${wat}-${thema === 'dark' ? 'donker' : 'licht'}.png`), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
             }
         }
+        const menu = () => js("[...document.querySelectorAll('.sidebar-body > button')].filter(b => b.style.display !== 'none').map(b => b.innerText.trim() || b.textContent.trim())");
         await cdp('Runtime.enable'); await cdp('Page.enable');
         await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `delete Navigator.prototype.serviceWorker;
             document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '#refresh-status-bar, .toast-notification { display: none !important; }'; document.head.append(s); });` });
-        await stand([]);
         const laad = async url => { await cdp('Page.navigate', { url }); await tot(() => js("document.readyState === 'complete' && typeof inlogOpen === 'function'"), 'laden'); };
 
         // A paired device without the login key: a hint, nothing sent.
+        // Off: the menu as it always was. On: only "Add user"; the rest works from Settings. And back.
+        const oudMenu = ['Add profile', 'Guided setup', 'Add measuring profile'];
         await laad(`${basis}?key=${KEY}&bin=proef&provider=firebase`);
+        await tot(async () => (await menu()).length === 3, 'menu uit');
+        assert.deepEqual(await menu(), oudMenu);
+        const volgorde = () => js("[...document.querySelector('.sidebar-body').children].map(e => e.id)"), eerst = await volgorde();
+        await stand([]);
+        await tot(async () => (await menu()).length === 1, 'menu aan');
+        assert.deepEqual(await menu(), ['Add user']);
+        schrijf({ ...meta, inlogStand: null });
+        await tot(async () => (await menu()).length === 3, 'menu weer uit');
+        assert.deepEqual([await volgorde(), await js("document.getElementById('settings-chrome').hidden")], [eerst, true]);
+        await stand([]);
         await tot(() => js("document.getElementById('btn-inlog-nieuw').style.display === ''"), 'knop');
         await klik('#btn-inlog-nieuw'); await toont('Scan the pairing code again'); await klik('[data-inlog=sluit]'); await weg();
         assert.equal(meta.inlogVraag, undefined);
@@ -100,7 +112,15 @@ async function main() {
         // New user, Codex.
         await js("document.getElementById('profiles-sidebar').classList.add('open'); document.getElementById('profiles-sidebar-overlay').classList.add('open')");
         await leg('0-menu', 'btn-inlog-nieuw');
-        await klik('#btn-close-sidebar'); await klik('#btn-inlog-nieuw'); await toont('Add user');
+        await klik('#btn-close-sidebar');
+        await klik('[data-tab=tab-settings]'); await js("document.getElementById('settings-chrome').scrollIntoView({ block: 'center' })");
+        await leg('7-settings', 'settings-chrome');
+        await klik('#btn-open-add-measuring'); await klik('#btn-open-add-profile');
+        assert.ok(await js("['add-measuring-name', 'add-profile-panel'].every(id => document.getElementById(id).offsetParent)"), 'panels open in Settings');
+        await klik('#btn-open-onboarding-sidebar'); assert.ok(await js("document.getElementById('onboarding-modal').style.display === 'flex'"));
+        await klik('#btn-close-onboarding'); await klik('#btn-open-add-measuring'); await klik('#btn-open-add-profile');
+        await klik('[data-tab=tab-dashboard]');
+        await klik('#btn-inlog-nieuw'); await toont('Add user');
         assert.ok(await js("document.querySelector('#inlog-venster [value=claude]').disabled")); await toont('Not available yet');
         await js("document.getElementById('inlog-naam').value = 'Anna'");
         await leg('1-gebruiker-toevoegen');
