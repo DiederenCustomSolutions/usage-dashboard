@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
+import { utcTijd } from "./utc-tijd.mjs";
 
 // The order is also the canonical fingerprint order for a job snapshot.
 const columns = {
@@ -15,8 +16,6 @@ const columns = {
 };
 const backupMap = workerData.backupMap ?? path.join(os.homedir(), ".local", "share", "usage-api", "backup");
 const backupPattern = /^usage-(\d{4}-\d{2}-\d{2})\.sqlite$/;
-// One notation for every limit time (UTC, milliseconds): sources deliver whole seconds, ms and microseconds.
-const utcMs = value => `strftime('%Y-%m-%dT%H:%M:%fZ', ${value})`;
 const sqlValue = value => typeof value === "boolean" ? Number(value) : value ?? null;
 let backup = null, attemptedDay = null;
 
@@ -50,6 +49,7 @@ function fail() {
 try {
     const { DatabaseSync } = await import("node:sqlite");
     db = new DatabaseSync(workerData.bestand, { timeout: 5000 });
+    db.function("utc_tijd", { deterministic: true }, utcTijd);
     db.function("klusnaam", { deterministic: true }, werkmap => werkmap === null ? null
         : String(werkmap).replace(/[\\/]+$/, "").split(/[\\/]/).at(-1));
     // WAL: readers no longer block a delivery. Without it (file in use) everything still works.
@@ -138,13 +138,13 @@ try {
     // rows an older version wrote after a rollback. Unknown resets stay NULL; metingen is only read.
     for (const [venster, pct, reset] of [["5u", "vijf_uur_pct", "vijf_uur_reset"], ["week", "week_pct", "week_reset"]]) {
         db.exec(`INSERT OR IGNORE INTO limieten (account, dienst, venster, gebruikt_pct, reset_op, gemeten_op, ontvangen_op, bron)
-            SELECT account, dienst, '${venster}', ${pct}, ${utcMs(reset)}, ${utcMs("laatst_gezien")}, gelezen_op, COALESCE(bron, 'onbekend')
-            FROM metingen WHERE account IS NOT NULL AND ${pct} IS NOT NULL AND ${utcMs("laatst_gezien")} IS NOT NULL ORDER BY id`);
+            SELECT account, dienst, '${venster}', ${pct}, utc_tijd(${reset}), utc_tijd(laatst_gezien), gelezen_op, COALESCE(bron, 'onbekend')
+            FROM metingen WHERE account IS NOT NULL AND ${pct} IS NOT NULL AND utc_tijd(laatst_gezien) IS NOT NULL ORDER BY id`);
     }
     db.exec(`INSERT OR IGNORE INTO tegoeden (account, aantal, items_json, gemeten_op, ontvangen_op, bron)
-        SELECT account, reset_tegoeden, reset_tegoeden_json, ${utcMs("laatst_gezien")}, gelezen_op, COALESCE(bron, 'onbekend')
+        SELECT account, reset_tegoeden, reset_tegoeden_json, utc_tijd(laatst_gezien), gelezen_op, COALESCE(bron, 'onbekend')
         FROM metingen WHERE account IS NOT NULL AND (reset_tegoeden IS NOT NULL OR reset_tegoeden_json IS NOT NULL)
-            AND ${utcMs("laatst_gezien")} IS NOT NULL ORDER BY id`);
+            AND utc_tijd(laatst_gezien) IS NOT NULL ORDER BY id`);
     // actief = listed in the config. Accounts that left the config keep their history.
     db.exec("UPDATE accounts SET actief = 0");
     const configAccount = db.prepare(`INSERT INTO accounts (id, dienst, naam, persoon, abonnement, actief) VALUES (?, ?, ?, ?, ?, 1)
@@ -194,17 +194,21 @@ try {
         VALUES (?, ?, 'chatgpt', ?, ?, ?, 'codex')`);
     const insertLimit = db.prepare(`INSERT OR IGNORE INTO limieten
         (account, dienst, venster, gebruikt_pct, reset_op, gemeten_op, ontvangen_op, pc, bron)
-        SELECT ?, ?, ?, ?, ${utcMs("?")}, t, ?, ?, ? FROM (SELECT ${utcMs("?")} AS t) WHERE t IS NOT NULL`);
+        SELECT ?, ?, ?, ?, utc_tijd(?), t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
     const insertCredits = db.prepare(`INSERT OR IGNORE INTO tegoeden
         (account, aantal, items_json, gemeten_op, ontvangen_op, pc, bron)
-        SELECT ?, ?, ?, t, ?, ?, ? FROM (SELECT ${utcMs("?")} AS t) WHERE t IS NOT NULL`);
+        SELECT ?, ?, ?, t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
     const insertAccount = db.prepare("INSERT OR IGNORE INTO accounts (id, dienst) VALUES (?, ?)");
     const setEnded = db.prepare("UPDATE accounts SET beeindigd_op = ? WHERE id = ? AND beeindigd_op IS NOT ?");
+    // The latest attempt (with its error) and the latest success are independent: deliveries may arrive late.
     const upsertMeter = db.prepare(`INSERT INTO meterstand (pc, account, laatst_geprobeerd, laatst_gelukt, foutcode)
-        VALUES (?, ?, ${utcMs("?")}, ${utcMs("?")}, ?)
-        ON CONFLICT (pc, account) DO UPDATE SET laatst_geprobeerd=excluded.laatst_geprobeerd,
-            laatst_gelukt=COALESCE(excluded.laatst_gelukt, laatst_gelukt), foutcode=excluded.foutcode
-        WHERE excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd`);
+        VALUES (?, ?, utc_tijd(?), utc_tijd(?), ?)
+        ON CONFLICT (pc, account) DO UPDATE SET
+            foutcode=CASE WHEN excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd THEN excluded.foutcode ELSE meterstand.foutcode END,
+            laatst_geprobeerd=MAX(excluded.laatst_geprobeerd, meterstand.laatst_geprobeerd),
+            laatst_gelukt=NULLIF(MAX(COALESCE(excluded.laatst_gelukt, ''), COALESCE(meterstand.laatst_gelukt, '')), '')
+        WHERE excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd
+            OR COALESCE(excluded.laatst_gelukt, '') > COALESCE(meterstand.laatst_gelukt, '')`);
     const saveLimit = (row, receivedAt, pc) => row.gebruikt_pct == null || row.account == null ? 0
         : Number(insertLimit.run(row.account, row.dienst ?? null, row.venster, row.gebruikt_pct, row.reset_op ?? null,
             receivedAt, pc, row.bron ?? "onbekend", row.gemeten_op).changes);

@@ -1586,11 +1586,11 @@ test("limits: backfill keeps counts, values and missing resets, repeats without 
     await second.verloop(); await second.close();
     const rows = await limitRows(f.historyFile);
     assert.deepEqual(rows.map(r => [r.account, r.venster, r.gebruikt_pct, r.reset_op, r.gemeten_op, r.bron]), [
-        ["account1", "5u", 10, "2026-11-14T12:00:00.000Z", "2026-11-14T10:00:00.000Z", "api"],
-        ["account1", "5u", 11, null, "2026-11-14T10:01:00.123Z", "codex"],
-        ["account1", "week", 20, "2026-11-20T00:00:00.000Z", "2026-11-14T10:00:00.000Z", "api"],
-        ["account1", "week", 21, null, "2026-11-14T10:01:00.123Z", "codex"],
-        ["account2", "week", 0, null, "2026-11-14T10:02:00.000Z", "api"]
+        ["account1", "5u", 10, "2026-11-14T12:00:00.000000Z", "2026-11-14T10:00:00.000000Z", "api"],
+        ["account1", "5u", 11, null, "2026-11-14T10:01:00.123456Z", "codex"],
+        ["account1", "week", 20, "2026-11-20T00:00:00.000000Z", "2026-11-14T10:00:00.000000Z", "api"],
+        ["account1", "week", 21, null, "2026-11-14T10:01:00.123456Z", "codex"],
+        ["account2", "week", 0, null, "2026-11-14T10:02:00.000000Z", "api"]
     ]);
     // An older version after a rollback only writes metingen; the next start picks that up.
     await withDatabase(f.historyFile, db => db.exec(`INSERT INTO metingen (account, dienst, laatst_gezien, week_pct, bron)
@@ -1622,10 +1622,10 @@ test("limits: the dashboard and Codex paths fill both tables, also a late dashbo
     const old = (await store.verloop({ account: "claude" })).metingen;
     assert.equal(old.length, 1, "metingen keeps its rule");
     assert.deepEqual((await limitRows(f.historyFile, "WHERE account = 'claude' AND venster = '5u'")).map(r => [r.gemeten_op, r.gebruikt_pct]),
-        [[new Date(NOW - 3600e3).toISOString(), 55], [new Date(NOW - 60000).toISOString(), 30]]);
+        [["2026-10-29T09:00:00.000000Z", 55], ["2026-10-29T09:59:00.000000Z", 30]]);
     const [codex] = await limitRows(f.historyFile, "WHERE bron = 'codex'");
     assert.deepEqual([codex.account, codex.venster, codex.gebruikt_pct, codex.gemeten_op, codex.reset_op, codex.pc],
-        ["account2", "week", 33, "2026-10-29T08:00:00.123Z", null, "test-pc"]);
+        ["account2", "week", 33, "2026-10-29T08:00:00.123456Z", null, "test-pc"]);
     const ended = () => withDatabase(f.historyFile, db => db.prepare("SELECT beeindigd_op FROM accounts WHERE id = 'account1'").get().beeindigd_op);
     assert.equal(await ended(), new Date(NOW).toISOString());
     f.state.profiles = profiles({ seen: NOW + 3000 });
@@ -1652,9 +1652,9 @@ test("limits HTTP: late rows are kept, double deliveries do nothing, old answers
     assert.equal((await send("limieten", [late, limitRow({ gemeten_op: "2026-10-29T09:00:00.000Z", gebruikt_pct: 99 })]))[1].nieuw, 0);
     const rows = await limitRows(f.historyFile, "WHERE bron = 'claude-cli'");
     assert.deepEqual(rows.map(r => [r.venster, r.gemeten_op, r.gebruikt_pct, r.reset_op, r.pc]), [
-        ["5u", "2026-10-29T08:00:00.000Z", 12.5, "2026-10-29T12:00:00.000Z", "test-pc"],
-        ["5u", "2026-10-29T09:00:00.000Z", 40, "2026-10-29T12:00:00.000Z", "test-pc"],
-        ["week:fable", "2026-10-29T09:00:00.000Z", 40, null, "test-pc"]
+        ["5u", "2026-10-29T08:00:00.000000Z", 12.5, "2026-10-29T12:00:00.000000Z", "test-pc"],
+        ["5u", "2026-10-29T09:00:00.000000Z", 40, "2026-10-29T12:00:00.000000Z", "test-pc"],
+        ["week:fable", "2026-10-29T09:00:00.000000Z", 40, null, "test-pc"]
     ]);
     const credit = { account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ expiresAt: 1 }] };
     assert.equal((await send("tegoeden", [credit, credit]))[1].nieuw, 1);
@@ -1663,8 +1663,8 @@ test("limits HTTP: late rows are kept, double deliveries do nothing, old answers
     assert.equal((await send("meterstand", [stand("2026-10-29T09:05:00Z", { foutcode: "niet-ingelogd" })]))[1].nieuw, 1);
     assert.equal((await send("meterstand", [stand("2026-10-29T08:00:00Z")]))[1].nieuw, 0, "an older state never replaces a newer one");
     await withDatabase(f.historyFile, db => assert.deepEqual({ ...db.prepare("SELECT * FROM meterstand").get() }, {
-        pc: "test-pc", account: "claude", laatst_geprobeerd: "2026-10-29T09:05:00.000Z",
-        laatst_gelukt: "2026-10-29T09:00:00.000Z", foutcode: "niet-ingelogd" }));
+        pc: "test-pc", account: "claude", laatst_geprobeerd: "2026-10-29T09:05:00.000000Z",
+        laatst_gelukt: "2026-10-29T09:00:00.000000Z", foutcode: "niet-ingelogd" }));
     assert.deepEqual(await answers(), before);
 });
 
@@ -1685,4 +1685,74 @@ test("limits HTTP: protocol 5 is required and probed, invalid rows refuse the wh
     assert.equal(await status({ tabel: "meterstand", protocol: 5, rijen: [{ account: "claude", laatst_geprobeerd: "2026-10-29T09:00:00Z", foutcode: "vrije tekst met spaties" }] }), 400);
     assert.equal(await status({ tabel: "tegoeden", protocol: 5, rijen: [{ account: "claude", bron: "x", gemeten_op: "2026-10-29T09:00:00Z", aantal: -1 }] }), 400);
     assert.deepEqual(await limitRows(f.historyFile, "WHERE bron = 'claude-cli'"), []);
+});
+
+test("limits: meterstand keeps the latest known success apart from the latest attempt and error", async t => {
+    const f = await innameFixture(t);
+    const at = minute => `2026-10-29T09:${minute}:00Z`, stored = minute => `2026-10-29T09:${minute}:00.000000Z`;
+    const send = async row => (await (await f.post({ tabel: "meterstand", protocol: 5, rijen: [{ account: "claude", ...row }] })).json()).nieuw;
+    const state = () => withDatabase(f.historyFile, db => {
+        const { laatst_geprobeerd, laatst_gelukt, foutcode } = db.prepare("SELECT * FROM meterstand").get();
+        return [laatst_geprobeerd, laatst_gelukt, foutcode];
+    });
+    assert.equal(await send({ laatst_geprobeerd: at("05"), foutcode: "timeout" }), 1);
+    assert.equal(await send({ laatst_geprobeerd: at("00"), laatst_gelukt: at("00") }), 1, "a late success counts");
+    assert.deepEqual(await state(), [stored("05"), stored("00"), "timeout"]);
+    assert.equal(await send({ laatst_geprobeerd: at("00"), laatst_gelukt: at("00") }), 0, "a repeat changes nothing");
+    await send({ laatst_geprobeerd: at("10"), laatst_gelukt: at("10") });
+    await send({ laatst_geprobeerd: at("15"), laatst_gelukt: at("02"), foutcode: "timeout" });
+    assert.deepEqual(await state(), [stored("15"), stored("10"), "timeout"], "a newer attempt never lowers the success");
+    assert.equal(await send({ laatst_geprobeerd: at("12"), foutcode: "oud" }), 0);
+    assert.deepEqual(await state(), [stored("15"), stored("10"), "timeout"]);
+});
+
+test("limits: every accepted notation is stored completely, impossible dates refuse the block", async t => {
+    const f = await innameFixture(t);
+    const post = async (tabel, row) => (await f.post({ tabel, protocol: 5, rijen: [row] }));
+    const times = ["2026-10-29t09:01:00z", "2026-10-29T09:02:00z", "2026-10-29t11:03:00.5+02:00"];
+    const resets = ["2026-10-29t12:00:00z", "2026-10-29T14:00:00+02:00", "2026-10-29T12:00:00.123456789Z"];
+    for (const [i, gemeten_op] of times.entries()) {
+        assert.equal((await (await post("limieten", limitRow({ gemeten_op, reset_op: resets[i] }))).json()).nieuw, 1, gemeten_op);
+        assert.equal((await (await post("tegoeden", { account: "claude", bron: "x", aantal: 1, gemeten_op })).json()).nieuw, 1, gemeten_op);
+    }
+    assert.equal((await post("meterstand", { account: "claude", laatst_geprobeerd: times[0], laatst_gelukt: times[0] })).status, 200);
+    const stored = ["2026-10-29T09:01:00.000000Z", "2026-10-29T09:02:00.000000Z", "2026-10-29T09:03:00.500000Z"];
+    assert.deepEqual((await limitRows(f.historyFile, "WHERE bron = 'claude-cli'")).map(r => [r.gemeten_op, r.reset_op]), [
+        [stored[0], "2026-10-29T12:00:00.000000Z"], [stored[1], "2026-10-29T12:00:00.000000Z"], [stored[2], "2026-10-29T12:00:00.123456789Z"]]);
+    await withDatabase(f.historyFile, db => {
+        assert.deepEqual(db.prepare("SELECT gemeten_op FROM tegoeden ORDER BY 1").all().map(r => r.gemeten_op), stored);
+        const { laatst_geprobeerd, laatst_gelukt } = db.prepare("SELECT * FROM meterstand").get();
+        assert.deepEqual([laatst_geprobeerd, laatst_gelukt], [stored[0], stored[0]]);
+    });
+    for (const bad of ["2026-02-30T09:00:00Z", "2026-10-29T09:00:60Z", "2026-10-29T09:00:00", "0000-01-01T00:00:00+02:00"]) {
+        assert.equal((await post("limieten", limitRow({ gemeten_op: bad }))).status, 400, bad);
+        assert.equal((await post("limieten", limitRow({ reset_op: bad }))).status, 400, bad);
+        assert.equal((await post("tegoeden", { account: "claude", bron: "x", aantal: 1, gemeten_op: bad })).status, 400, bad);
+        assert.equal((await post("meterstand", { account: "claude", laatst_geprobeerd: times[0], laatst_gelukt: bad })).status, 400, bad);
+        assert.equal((await post("meterstand", { account: "claude", laatst_geprobeerd: bad })).status, 400, bad);
+    }
+});
+
+test("limits: measurements within one millisecond stay apart, live, delivered and backfilled", async t => {
+    const f = historyFixture(t), first = f.makeStore();
+    const time = digits => `2026-10-29T08:00:00.${digits}Z`;
+    await first.inname({ tabel: "codex", pc: "test-pc", rijen: [
+        { id: "a", tijd: time("123100"), account: "account2", week_pct: 10 }, { id: "b", tijd: time("123400"), account: "account2", week_pct: 20 }] });
+    const deliver = rijen => first.inname({ tabel: "limieten", pc: "test-pc", protocol: 5, rijen });
+    const meter = [limitRow({ gemeten_op: time("1231"), gebruikt_pct: 1 }), limitRow({ gemeten_op: time("1234"), gebruikt_pct: 2 })];
+    assert.equal((await deliver(meter)).nieuw, 2);
+    assert.equal((await deliver([limitRow({ gemeten_op: time("123100"), gebruikt_pct: 1 })])).nieuw, 0, "same instant, other notation");
+    const credits = ["1231", "1234"].map(digits => ({ account: "account2", bron: "codex-cli", aantal: 1, gemeten_op: time(digits) }));
+    assert.equal((await first.inname({ tabel: "tegoeden", pc: "test-pc", protocol: 5, rijen: credits })).nieuw, 2);
+    const weeks = async () => (await limitRows(f.historyFile, "WHERE bron = 'codex'")).map(r => [r.gemeten_op, r.gebruikt_pct]);
+    const expected = [[time("123100"), 10], [time("123400"), 20]];
+    assert.deepEqual(await weeks(), expected, "live");
+    await first.close();
+    await withDatabase(f.historyFile, db => db.exec(`DELETE FROM limieten; DELETE FROM tegoeden;
+        UPDATE metingen SET reset_tegoeden = 1`));
+    const second = f.makeStore(); await second.verloop(); await second.close();
+    const third = f.makeStore(); f.cleanup(); await third.verloop();
+    assert.deepEqual(await weeks(), expected, "backfilled, two starts");
+    await withDatabase(f.historyFile, db => assert.deepEqual(
+        db.prepare("SELECT gemeten_op FROM tegoeden ORDER BY 1").all().map(r => r.gemeten_op), [time("123100"), time("123400")]));
 });

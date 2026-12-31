@@ -16,6 +16,7 @@ import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import { pcVoorToken } from "./inname-token.mjs";
+import { utcTijd } from "./utc-tijd.mjs";
 
 const HOME = os.homedir();
 const DEFAULT_BACKUP_MAP = path.join(HOME, ".local", "share", "usage-api", "backup");
@@ -290,13 +291,13 @@ const MAX_KLOKVERSCHIL_MS = 5 * 60000;
 const tekst = (value, pattern) => typeof value === "string" && pattern.test(value);
 const optioneel = (value, ok) => value === undefined || value === null || ok(value);
 // Not later than the server clock (plus a small margin): one future time would stay "newest" for ever.
-const gemeten = (value, now) => typeof value === "string" && isoTimestamp(value) && Date.parse(value) <= now + MAX_KLOKVERSCHIL_MS;
+const gemeten = (value, now) => utcTijd(value) !== null && Date.parse(utcTijd(value)) <= now + MAX_KLOKVERSCHIL_MS;
 const NAAM = /^[\w:.-]{1,64}$/;
 // Limit rows straight from a meter; a key, code or name only, never free text.
 const limietTabellen = {
     limieten: (row, now) => tekst(row.dienst, NAAM) && tekst(row.venster, NAAM) && tekst(row.bron, NAAM)
         && Number.isFinite(row.gebruikt_pct) && row.gebruikt_pct >= 0 && row.gebruikt_pct <= 100
-        && gemeten(row.gemeten_op, now) && optioneel(row.reset_op, value => typeof value === "string" && isoTimestamp(value)),
+        && gemeten(row.gemeten_op, now) && optioneel(row.reset_op, value => utcTijd(value) !== null),
     tegoeden: (row, now) => tekst(row.bron, NAAM) && gemeten(row.gemeten_op, now)
         && Number.isSafeInteger(row.aantal) && row.aantal >= 0
         && optioneel(row.items, value => Array.isArray(value) && value.length <= 100),
