@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { deelIn, pace, paceOordeel, quota, resets, trend, trendPeriode, vensterLengte } from "../stand.mjs";
+import { deelIn, leesNietInAbonnement, pace, paceOordeel, quota, resets, trend, trendPeriode, vensterLengte } from "../stand.mjs";
 
 const NOW = Date.parse("2026-12-31T12:00:00Z"), MIN = 60000, UUR = 60 * MIN, DAG = 24 * UUR;
 const op = ms => new Date(NOW + ms).toISOString().replace("Z", "000Z");
@@ -129,7 +129,7 @@ test("one current state: a passed reset gives no figure and keeps the error code
 });
 
 test("one current state: use just after a reset counts", () => {
-    const uur5 = (...args) => rij(...args, { venster: "5u" });
+    const uur5 = (pct, gemeten, reset = null) => rij(pct, gemeten, reset, { venster: "5u" });
     for (const v of alle([uur5(3, -10 * MIN, -8 * MIN), uur5(0, -7 * MIN, 292 * MIN), uur5(2, -MIN, 292 * MIN)])) assert.deepEqual(kern(v), [2, undefined, "11:59", "api", true, null]);
 });
 
@@ -152,7 +152,7 @@ test("one current state: an early reset, mixed sources and seconds of difference
     // One source already knows the new window, the other still reports the old one.
     for (const v of alle([rij(90, -9 * MIN, DAG), cli(0, -8 * MIN, 7 * DAG - 8 * MIN), rij(90, -7 * MIN, DAG), cli(1, -6 * MIN, 7 * DAG - 8 * MIN), rij(90, -MIN, DAG)])) assert.deepEqual([...kern(v), v.onbetrouwbaar_omdat], [1, undefined, "11:54", "codex-cli", false, null, "bronnen oneens over de reset"]);
     // A source that still sees an unused window must not make a too low figure certain.
-    const uur5 = (...args) => rij(...args, { venster: "5u" });
+    const uur5 = (pct, gemeten, reset = null) => rij(pct, gemeten, reset, { venster: "5u" });
     for (const v of alle([uur5(2, -10 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(10, -MIN, 290 * MIN)])) assert.equal(v.betrouwbaar, false);
     // Also when that source reports last, or at the same moment.
     for (const v of alle([uur5(2, -10 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(10, -3 * MIN, 290 * MIN), uur5(0, -MIN, 299 * MIN)])) assert.equal(v.onbetrouwbaar_omdat, "bronnen oneens over de reset");
@@ -162,7 +162,7 @@ test("one current state: an early reset, mixed sources and seconds of difference
 });
 
 test("one current state: sources that contradict each other at the same moment", () => {
-    const uur5 = (...args) => rij(...args, { venster: "5u" }), punten = rijen => alleEen(rijen)[4][0].verbruikt_punten;
+    const uur5 = (pct, gemeten, reset = null) => rij(pct, gemeten, reset, { venster: "5u" }), punten = rijen => alleEen(rijen)[4][0].verbruikt_punten;
     const geval = (rijen, pct, reden) => { for (const v of alle(rijen)) assert.deepEqual([v.gebruikt_pct, v.betrouwbaar, v.onbetrouwbaar_omdat], [pct, reden === null, reden]); };
     const RESET = "bronnen oneens over de reset", PCT = "bronnen oneens over het percentage";
     const begin = uur5(2, -10 * MIN, 290 * MIN), vol = uur5(10, -MIN, 290 * MIN), leeg = uur5(0, -MIN, 299 * MIN);
@@ -204,81 +204,45 @@ test("one current state: a drop with the same reset time is shown, but not as ce
     for (const v of alle([...rijen, rij(2, -MIN, DAG)])) assert.deepEqual(kern(v), [2, undefined, "11:59", "api", true, null]);
 });
 
-test("a 5-hour window that is no longer reported: only on proof from a source that would report it", () => {
-    const week = (gemeten, extra) => rij(20, gemeten, DAG, extra), uur5 = (...args) => rij(...args, { venster: "5u" });
-    const reden = (vijf, weken, { bronnen = [{ dienst: "chatgpt", bron: "api" }], meterstand = [] } = {}) => {
-        const data = { ...stand(null, { meterstand }), bronnen, vensters: [vijf, weken] }, opties = { now: NOW };
-        const v = quota(data, opties).accounts[0].vensters[0], r = resets(data, opties);
-        const verloop = trend({ rijen: vijf, huidig: vijf, week: weken, bronnen: bronnen.map(b => b.bron), meterstand }, { ...vraag("2026-12-31", "2026-12-31", "dag"), venster: "5u" }).stand;
-        for (const ander of [pace(data, opties).accounts[0].vensters[0], [...r.resets, ...r.nog_niet_gemeten, ...r.reset_onbekend].find(x => x.venster === "5u"), verloop])
-            assert.deepEqual([ander.onbetrouwbaar_omdat, ander.gemeten_op, ander.betrouwbaar], [v.onbetrouwbaar_omdat, v.gemeten_op, v.betrouwbaar]);
-        return v.onbetrouwbaar_omdat;
+test("a window the subscription does not have: own reason in all four answers, any later measurement brings it back", () => {
+    const week = [rij(20, -MIN, DAG)], uur5 = (pct, gemeten, reset = null) => rij(pct, gemeten, reset, { venster: "5u" });
+    const vier = (vijf, laatst, extra = {}) => {
+        const zonder = laatst === undefined ? [] : [{ account: "a", venster: "5u", vastgesteld_op: "2026-12-30", laatst }];
+        const data = { ...stand(null, extra), zonder, vensters: [vijf, week].filter(r => r.length) }, opties = { now: NOW }, r = resets(data, opties);
+        const t = trend({ rijen: vijf, huidig: vijf, zonder, meterstand: [] }, { ...vraag("2026-12-31", "2026-12-31", "dag"), venster: "5u" });
+        return [quota(data, opties).accounts[0].vensters[0], pace(data, opties).accounts[0].vensters[0],
+            Object.values(r).filter(Array.isArray).flat().find(v => v.venster === "5u"), t.stand];
     };
-    const oud = [uur5(0, -20 * DAG, null)], twee = [week(-9 * MIN), week(-MIN)], WEG = "niet meer gemeld";
-    assert.equal(reden(oud, twee), WEG);
-    assert.equal(reden([uur5(30, -20 * UUR, -16 * UUR)], twee), WEG);
-    // It stays visible, with the last time it was reported and without a figure.
-    const v = quota({ ...stand(), bronnen: [{ dienst: "chatgpt", bron: "api" }], vensters: [oud, twee] }, { now: NOW }).accounts[0].vensters[0];
-    assert.deepEqual([v.venster, v.gebruikt_pct, v.betrouwbaar, v.gemeten_op, v.bron], ["5u", null, false, "2026-12-11T12:00:00.000Z", "codex"]);
-    // Half a measurement: once without the window is no proof, nor when the one before it lacks a reset time.
-    assert.equal(reden(oud, [week(-MIN)]), "reset onbekend");
-    assert.equal(reden([uur5(30, -9 * MIN, UUR)], twee), null);
-    assert.equal(reden(oud, [week(-20 * MIN), rij(20, -9 * MIN, null, { bron: "api" }), week(-MIN)]), "reset onbekend");
-    // Two sources that each left it out once.
-    assert.equal(reden(oud, [week(-9 * MIN, { bron: "codex-cli" }), week(-MIN)]), "reset onbekend");
-    // The first of the two must come more than five hours after the last time the window was seen.
-    assert.equal(reden([uur5(30, -6 * UUR, -UUR)], [week(-5 * UUR), week(-MIN)]), "reset voorbij");
-    // A source that never reports the window proves nothing, nor does one that only does so for another service.
-    for (const bronnen of [[], [{ dienst: "chatgpt", bron: "codex-cli" }]]) assert.equal(reden(oud, twee, { bronnen }), "reset onbekend");
-    assert.equal(quota({ ...stand(), bronnen: [{ dienst: "claude", bron: "api" }], vensters: [oud, twee] }, { now: NOW }).accounts[0].vensters[0].onbetrouwbaar_omdat, "reset onbekend");
-    // Reading the screen can miss the card, so it is never proof; neither are two readings within a minute.
-    const scherm = { bron: "scraped" };
-    assert.equal(reden(oud, [week(-9 * MIN, scherm), week(-MIN, scherm)], { bronnen: [{ dienst: "chatgpt", bron: "scraped" }] }), "reset onbekend");
-    assert.equal(reden(oud, [week(-MIN - 1000), week(-MIN)]), "reset onbekend");
-    // With readings every half minute the one before that counts.
-    assert.equal(reden(oud, [week(-2 * MIN), week(-1.5 * MIN), week(-MIN)]), WEG);
-    // Two sources at the same moment: whichever proves it, whatever its name.
-    for (const bron of ["api", "codex-cli"]) assert.equal(reden(oud, ["api", "codex-cli"].flatMap(b => [week(-9 * MIN, { bron: b }), week(-MIN, { bron: b })]), { bronnen: [{ dienst: "chatgpt", bron }] }), WEG);
-    // The figure before the reset belongs to another row than the last time it was seen: left out.
-    const later = quota({ ...stand(), bronnen: [{ dienst: "chatgpt", bron: "api" }], vensters: [[uur5(80, -20 * UUR, -16 * UUR), uur5(0, -15 * UUR, null)], twee] }, { now: NOW }).accounts[0].vensters[0];
-    assert.deepEqual([later.onbetrouwbaar_omdat, later.gemeten_op, later.bron, "voor_reset_pct" in later], [WEG, "2026-12-30T21:00:00.000Z", "codex", false]);
-    // An uncertain week or a failed last attempt proves nothing.
-    assert.equal(reden(oud, [week(-40 * MIN), week(-20 * MIN)]), "reset onbekend");
-    assert.equal(reden(oud, twee, { meterstand: login }), "reset onbekend");
-    // Reported again: it counts at once, with or without a reset time.
-    assert.equal(reden([...oud, uur5(5, -MIN, 4 * UUR)], twee), null);
-    assert.equal(reden([...oud, uur5(5, -MIN, null)], twee), "reset onbekend");
+    const reden = (...args) => vier(...args).map(v => v?.onbetrouwbaar_omdat), oud = [uur5(0, -20 * DAG)];
+    assert.deepEqual(reden(oud), Array(4).fill("reset onbekend"), "without a setting nothing changes");
+    for (const [vijf, laatst] of [[oud, op(-20 * DAG)], [[], null], [oud, "2026-12-29T23:59:59.999999Z"]]) assert.deepEqual(reden(vijf, laatst), Array(4).fill("niet in abonnement"));
+    for (const v of vier(oud, op(-20 * DAG))) assert.deepEqual([v.toestand, v.gebruikt_pct, v.reset_op, v.betrouwbaar, v.vastgesteld_op, v.gemeten_op, v.bron],
+        ["niet in abonnement", null, null, false, "2026-12-30", "2026-12-11T12:00:00.000Z", "codex"]);
+    assert.equal(vier(oud, null)[1].reden, "niet in abonnement");
+    // Back from that day on, at once: certain, uncertain or only known by its time.
+    assert.deepEqual(reden([...oud, uur5(5, -MIN, 4 * UUR)], op(-MIN)), Array(4).fill(null));
+    assert.deepEqual(reden([...oud, uur5(5, -MIN)], op(-MIN)), Array(4).fill("reset onbekend"));
+    for (const laatst of [op(-MIN), "2026-12-30T00:00:00.000000Z"]) assert.deepEqual(reden(oud, laatst), Array(4).fill("reset onbekend"));
+    // Only this window of this account; an account with nothing else still has no figure.
+    const data = { ...stand([oud[0]]), zonder: [{ account: "b", venster: "5u", vastgesteld_op: "2026-12-30", laatst: null }, { account: "a", venster: "week", vastgesteld_op: "2026-12-30", laatst: null }] };
+    assert.deepEqual(quota(data, { now: NOW }).accounts[0].vensters.map(v => [v.venster, v.onbetrouwbaar_omdat]), [["5u", "reset onbekend"], ["week", "niet in abonnement"]]);
+    const leeg = { ...stand(null), zonder: [{ account: "a", venster: "5u", vastgesteld_op: "2026-12-30", laatst: null }] };
+    assert.equal(quota(leeg, { now: NOW }).accounts[0].melding, "nog nooit gemeten");
+    assert.deepEqual(resets(leeg, { now: NOW }).zonder_cijfer.map(a => a.account), ["a"]);
 });
 
-test("a 5-hour window that is no longer reported: anything unusable from that source starts the count again", () => {
-    const week = (gemeten, reset = 5 * DAG, extra = {}) => rij(20, gemeten, reset, { bron: "api", ...extra });
-    const oud = [rij(5, -400 * MIN, -100 * MIN, { venster: "5u" })], bronnen = [{ dienst: "chatgpt", bron: "api" }];
-    const vier = (weken, { gebroken = [], meterstand = [] } = {}) => {
-        const data = { ...stand(null, { meterstand }), bronnen, gebroken, vensters: [oud, weken] }, opties = { now: NOW }, r = resets(data, opties);
-        const t = trend({ rijen: oud, huidig: oud, week: weken, bronnen: ["api"], gebroken, meterstand }, { ...vraag("2026-12-31", "2026-12-31", "dag"), venster: "5u" });
-        return [quota(data, opties).accounts[0].vensters[0], pace(data, opties).accounts[0].vensters[0],
-            [...r.resets, ...r.nog_niet_gemeten, ...r.reset_onbekend].find(v => v.venster === "5u"), t.stand].map(v => v.onbetrouwbaar_omdat);
-    };
-    const WEG = Array(4).fill("niet meer gemeld"), TELT = Array(4).fill("reset voorbij"), goed = [week(-9 * MIN), week(-MIN)];
-    assert.deepEqual(vier(goed), WEG);
-    // The two reported cases.
-    assert.deepEqual(vier([goed[0], week(-1.5 * MIN, null), goed[1]]), TELT, "without a reset in between");
-    assert.deepEqual(vier([week(-9 * MIN, 8 * DAG), goed[1]]), TELT, "a reset further away than the window is long");
-    // Every kind of unusable measurement: before the two it changes nothing, between or after them it does.
-    const rijen = { "no reset": m => week(m, null), "reset too far": m => week(m, 8 * DAG), "reset already passed": m => week(m, m - MIN),
-        "reset of an earlier window": m => week(m, 3 * DAG), "another percentage at the same moment": m => [week(m), rij(10, m, 5 * DAG, { bron: "scraped" })],
-        "another reset at the same moment": m => [week(m), week(m, 4 * DAG, { bron: "scraped" })] };
-    for (const [naam, maak] of Object.entries(rijen)) for (const [plek, min, uit] of [["before", -40, WEG], ["between", -5, TELT], ["after", -0.5, TELT]])
-        assert.deepEqual(vier([...goed, maak(min * MIN)].flat().sort((a, b) => a.gemeten_op < b.gemeten_op ? -1 : 1)), uit, `${naam} ${plek}`);
-    const los = { "empty field": m => ({ gebroken: [{ account: "a", bron: "api", op: op(m) }] }),
-        "error code": m => ({ meterstand: [{ pc: "pc1", account: "a", laatst_geprobeerd: op(0), laatst_gelukt: op(0), foutcode: null, laatst_mislukt: op(m) }] }) };
-    for (const [naam, maak] of Object.entries(los)) for (const [plek, min, uit] of [["before", -40, WEG], ["between", -5, TELT], ["after", -0.5, TELT]])
-        assert.deepEqual(vier(goed, maak(min * MIN)), uit, `${naam} ${plek}`);
-    // Of another source, or a codex log in between: says nothing about this source.
-    assert.deepEqual(vier(goed, { gebroken: [{ account: "a", bron: "scraped", op: op(-5 * MIN) }] }), WEG);
-    assert.deepEqual(vier([goed[0], week(-5 * MIN, null, { bron: "codex" }), goed[1]]), WEG);
-    // Two good ones after it: proof again.
-    assert.deepEqual(vier([week(-9 * MIN), week(-7 * MIN, null), week(-5 * MIN), week(-MIN)]), WEG);
+test("niet_in_abonnement: a broken or unknown value is reported and counts as no setting", () => {
+    const lees = waarde => leesNietInAbonnement([{ id: "a", niet_in_abonnement: waarde }, { id: "b" }], NOW);
+    assert.deepEqual(lees({ "5u": "2026-12-31" }), { zonder: [{ account: "a", venster: "5u", vastgesteld_op: "2026-12-31" }], fouten: [] });
+    for (const niets of [undefined, null, {}]) assert.deepEqual(lees(niets), { zonder: [], fouten: [] });
+    for (const kapot of ["5u", ["5u"], true, 5, { "5h": "2026-12-31" }, { "5u:x": "2026-12-31" }, { toString: "2026-12-31" }, { "5u": true }, { "5u": null }, { "5u": "" }, { "5u": "31-12-2026" },
+        { "5u": "2026-02-30" }, { "5u": "2026-13-01" }, { "5u": "2026-12-31T00:00:00Z" }, { "5u": 20261231 }, { "5u": "2027-01-01" }]) {
+        const { zonder, fouten } = lees(kapot);
+        assert.deepEqual([zonder, fouten.length], [[], 1], JSON.stringify(kapot));
+        assert.match(fouten[0], /^niet_in_abonnement van a genegeerd: /);
+    }
+    // One broken part does not take the good one along.
+    assert.deepEqual([lees({ "5u": "2026-12-01", jaar: "2026-12-01" })].map(l => [l.zonder.length, l.fouten.length]), [[1, 1]]);
 });
 
 test("trend: the peak carries its own time and source", () => {

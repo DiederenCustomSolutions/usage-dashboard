@@ -129,18 +129,12 @@ try {
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS meterstand (
             pc TEXT NOT NULL, account TEXT NOT NULL, laatst_geprobeerd TEXT NOT NULL,
-            laatst_gelukt TEXT, foutcode TEXT, laatst_mislukt TEXT, PRIMARY KEY (pc, account)
+            laatst_gelukt TEXT, foutcode TEXT, PRIMARY KEY (pc, account)
         );
     `);
     if (!db.prepare("PRAGMA table_info(klussen)").all().some(column => column.name === "effort")) {
         db.exec("ALTER TABLE klussen ADD COLUMN effort TEXT");
     }
-    if (!db.prepare("PRAGMA table_info(meterstand)").all().some(column => column.name === "laatst_mislukt")) {
-        db.exec("ALTER TABLE meterstand ADD COLUMN laatst_mislukt TEXT");
-    }
-    // Also at every start: an older version after a rollback does not fill it.
-    db.exec(`UPDATE meterstand SET laatst_mislukt = laatst_geprobeerd
-        WHERE foutcode IS NOT NULL AND laatst_geprobeerd > COALESCE(laatst_mislukt, '')`);
     // Fill the long tables from metingen. At every start: repeating adds nothing, and it also picks up
     // rows an older version wrote after a rollback. Unknown resets stay NULL; metingen is only read.
     for (const [venster, pct, reset] of [["5u", "vijf_uur_pct", "vijf_uur_reset"], ["week", "week_pct", "week_reset"]]) {
@@ -213,12 +207,13 @@ try {
         (SELECT MAX(gemeten_op) FROM limieten WHERE account = ?1 AND venster = ?2 AND gemeten_op < ?3 AND reset_op IS NOT NULL)`);
     const newestLimit = db.prepare(`SELECT COALESCE(MAX(gemeten_op) FILTER (WHERE reset_op IS NOT NULL), MAX(gemeten_op)) AS op
         FROM limieten WHERE account = ? AND venster = ?`);
-    // Sources that have shown they report a 5-hour window, per service.
-    const fiveHourSources = db.prepare("SELECT DISTINCT dienst, bron FROM limieten WHERE venster = '5u' AND reset_op IS NOT NULL");
-    // Readings without a week figure, or with half a 5-hour window, leave no complete rows in limieten.
-    const brokenReadings = db.prepare(`SELECT account, COALESCE(bron, 'onbekend') AS bron, MAX(utc_tijd(laatst_gezien)) AS op FROM metingen
-        WHERE (?1 IS NULL OR account = ?1) AND (week_pct IS NULL OR (vijf_uur_pct IS NULL AND vijf_uur_reset IS NOT NULL)) GROUP BY 1, 2`);
-    const serviceOf = db.prepare("SELECT dienst FROM accounts WHERE id = ?");
+    // Windows that a subscription does not have (config), each with its last measurement from any source. Also from the
+    // Codex lines themselves: one with the same figures as the line before it adds no row to limieten.
+    const lastLimit = db.prepare("SELECT MAX(gemeten_op) AS op FROM limieten WHERE account = ? AND venster = ?");
+    const lastCodex = Object.fromEntries([["5u", "vijf_uur_pct"], ["week", "week_pct"]].map(([venster, pct]) => [venster,
+        db.prepare(`SELECT MAX(utc_tijd(tijd)) AS op FROM codex WHERE account = ? AND ${pct} IS NOT NULL AND tijd >= ?`)]));
+    const withoutWindow = () => (workerData.zonder ?? []).map(z => ({ ...z, laatst: [lastLimit.get(z.account, z.venster).op,
+        lastCodex[z.venster]?.get(z.account, z.vastgesteld_op).op].filter(Boolean).sort().at(-1) ?? null }));
     const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
     const currentRows = (account, venster) => {
         const { op } = newestLimit.get(account, venster);
@@ -226,17 +221,15 @@ try {
     };
     const insertAccount = db.prepare("INSERT OR IGNORE INTO accounts (id, dienst) VALUES (?, ?)");
     const setEnded = db.prepare("UPDATE accounts SET beeindigd_op = ? WHERE id = ? AND beeindigd_op IS NOT ?");
-    // The latest attempt (with its error), success and failure are independent: deliveries may arrive late.
-    const upsertMeter = db.prepare(`INSERT INTO meterstand (pc, account, laatst_geprobeerd, laatst_gelukt, foutcode, laatst_mislukt)
-        VALUES (?1, ?2, utc_tijd(?3), utc_tijd(?4), ?5, CASE WHEN ?5 IS NOT NULL THEN utc_tijd(?3) END)
+    // The latest attempt (with its error) and the latest success are independent: deliveries may arrive late.
+    const upsertMeter = db.prepare(`INSERT INTO meterstand (pc, account, laatst_geprobeerd, laatst_gelukt, foutcode)
+        VALUES (?, ?, utc_tijd(?), utc_tijd(?), ?)
         ON CONFLICT (pc, account) DO UPDATE SET
             foutcode=CASE WHEN excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd THEN excluded.foutcode ELSE meterstand.foutcode END,
             laatst_geprobeerd=MAX(excluded.laatst_geprobeerd, meterstand.laatst_geprobeerd),
-            laatst_gelukt=MAX(COALESCE(excluded.laatst_gelukt, meterstand.laatst_gelukt), COALESCE(meterstand.laatst_gelukt, excluded.laatst_gelukt)),
-            laatst_mislukt=MAX(COALESCE(excluded.laatst_mislukt, meterstand.laatst_mislukt), COALESCE(meterstand.laatst_mislukt, excluded.laatst_mislukt))
+            laatst_gelukt=MAX(COALESCE(excluded.laatst_gelukt, meterstand.laatst_gelukt), COALESCE(meterstand.laatst_gelukt, excluded.laatst_gelukt))
         WHERE excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd
-            OR COALESCE(excluded.laatst_gelukt, '') > COALESCE(meterstand.laatst_gelukt, '')
-            OR COALESCE(excluded.laatst_mislukt, '') > COALESCE(meterstand.laatst_mislukt, '')`);
+            OR COALESCE(excluded.laatst_gelukt, '') > COALESCE(meterstand.laatst_gelukt, '')`);
     const saveLimit = (row, receivedAt, pc) => row.gebruikt_pct == null || row.account == null ? 0
         : Number(insertLimit.run(row.account, row.dienst ?? null, row.venster, row.gebruikt_pct, row.reset_op ?? null,
             receivedAt, pc, row.bron ?? "onbekend", row.gemeten_op).changes);
@@ -388,15 +381,13 @@ try {
                     const begin = grens(opties.begin - terugkijk(venster)), ervoor = limitBefore.all(account, venster, begin);
                     const data = {
                         rijen: [...ervoor, ...limitRange.all(account, venster, begin, grens(opties.eind))],
-                        huidig: currentRows(account, venster),
-                        ...(venster === "5u" ? { week: currentRows(account, "week"),
-                            bronnen: fiveHourSources.all().filter(b => b.dienst === serviceOf.get(account)?.dienst).map(b => b.bron), gebroken: brokenReadings.all(account) } : {}),
+                        huidig: currentRows(account, venster), zonder: withoutWindow(),
                         meterstand: db.prepare("SELECT * FROM meterstand WHERE account = ?").all(account)
                     };
                     bereken = () => trend(data, opties);
                 } else {
                     const data = {
-                        bronnen: fiveHourSources.all(), gebroken: brokenReadings.all(account),
+                        zonder: withoutWindow(),
                         vensters: db.prepare("SELECT DISTINCT account, venster FROM limieten ORDER BY account, venster").all()
                             .filter(v => account === null || v.account === account).map(v => currentRows(v.account, v.venster)),
                         accounts: db.prepare("SELECT * FROM accounts").all(),

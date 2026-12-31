@@ -18,7 +18,7 @@ import { createGzip } from "node:zlib";
 import { pcVoorToken } from "./inname-token.mjs";
 import { utcTijd } from "./utc-tijd.mjs";
 import { createMeters } from "./meters.mjs";
-import { trendPeriode, verloopOk } from "./stand.mjs";
+import { leesNietInAbonnement, trendPeriode, verloopOk } from "./stand.mjs";
 
 const HOME = os.homedir();
 const DEFAULT_BACKUP_MAP = path.join(HOME, ".local", "share", "usage-api", "backup");
@@ -77,6 +77,8 @@ function createHistory(historyFile, config, backupMap) {
     let worker = null, disabled = !historyFile, nextId = 0;
     let stopping = Promise.resolve();
     const pending = new Map();
+    const { zonder, fouten } = leesNietInAbonnement(config.accounts, Date.now());
+    for (const fout of fouten) console.error(`usage-api: config: ${fout}`);
     function fail(error) {
         if (disabled) return;
         disabled = true;
@@ -90,7 +92,7 @@ function createHistory(historyFile, config, backupMap) {
         if (worker) return true;
         try {
             worker = new Worker(new URL("./historie-worker.mjs", import.meta.url), {
-                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts }, stderr: true
+                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts, zonder }, stderr: true
             });
             // Failures are reported explicitly; do not forward experimental
             // SQLite warnings or duplicate worker diagnostics to stderr.
