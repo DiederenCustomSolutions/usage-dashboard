@@ -1485,20 +1485,20 @@ test("HTTP backup: missing or empty directory gives 404 and explicit backupMap o
 
 test("HTTP central reads: require the read token, enforce address rules and list all paths in 404", async t => {
     const f = await innameFixture(t);
-    for (const endpoint of ["/v1/verbruik", "/v1/klussen", "/v1/backup"]) {
+    for (const endpoint of ["/v1/verbruik", "/v1/klussen", "/v1/quota", "/v1/pace", "/v1/resets", "/v1/trend", "/v1/backup"]) {
         for (const token of [null, "wrong", PC_TOKEN]) assert.equal((await f.get(endpoint, token)).status, 401, endpoint);
     }
     const missing = await f.get("/missing");
     assert.equal(missing.status, 404);
     const { fout } = await missing.json();
-    for (const endpoint of ["/v1/usage", "/v1/verloop", "/v1/verbruik", "/v1/klussen", "/v1/backup", "POST /v1/inname"]) assert.ok(fout.includes(endpoint));
+    for (const endpoint of ["/v1/usage", "/v1/verloop", "/v1/verbruik", "/v1/klussen", "/v1/quota", "/v1/pace", "/v1/resets", "/v1/trend", "/v1/backup", "POST /v1/inname"]) assert.ok(fout.includes(endpoint));
     f.cfg.toegestaan = ["192.0.2.1"];
-    for (const endpoint of ["/v1/verbruik", "/v1/klussen", "/v1/backup"]) assert.equal((await f.get(endpoint)).status, 403);
+    for (const endpoint of ["/v1/verbruik", "/v1/klussen", "/v1/quota", "/v1/pace", "/v1/resets", "/v1/trend", "/v1/backup"]) assert.equal((await f.get(endpoint)).status, 403);
 });
 
 test("HTTP central reads: unavailable history gives 503 without breaking usage", async t => {
     const f = await innameFixture(t, {}, null);
-    for (const endpoint of ["/v1/verbruik", "/v1/klussen"]) {
+    for (const endpoint of ["/v1/verbruik", "/v1/klussen", "/v1/quota", "/v1/pace", "/v1/resets", "/v1/trend?account=claude"]) {
         const response = await f.get(endpoint);
         assert.equal(response.status, 503);
         assert.deepEqual(await response.json(), { fout: "historie niet beschikbaar" });
@@ -1657,7 +1657,7 @@ test("limits HTTP: late rows are kept, double deliveries do nothing, old answers
         ["5u", "2026-10-29T09:00:00.000000Z", 40, "2026-10-29T12:00:00.000000Z", "test-pc"],
         ["week:fable", "2026-10-29T09:00:00.000000Z", 40, null, "test-pc"]
     ]);
-    const credit = { account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ expiresAt: 1 }] };
+    const credit = { account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ expiresAt: NOW + 86400e3 }] };
     assert.equal((await send("tegoeden", [credit, credit]))[1].nieuw, 1);
     const stand = (tijd, extra) => ({ account: "claude", laatst_geprobeerd: tijd, ...extra });
     assert.equal((await send("meterstand", [stand("2026-10-29T09:00:00Z", { laatst_gelukt: "2026-10-29T09:00:00Z" })]))[1].nieuw, 1);
@@ -1777,4 +1777,128 @@ test("limits: measurements within one millisecond stay apart, live, delivered an
     assert.deepEqual(await weeks(), expected, "backfilled, two starts");
     await withDatabase(f.historyFile, db => assert.deepEqual(
         db.prepare("SELECT gemeten_op FROM tegoeden ORDER BY 1").all().map(r => r.gemeten_op), [time("123100"), time("123400")]));
+});
+
+test("limits HTTP: quota, pace, resets and trend read what the meters and the dashboard stored", async t => {
+    const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+    const json = async url => { const r = await f.get(url); assert.equal(r.status, 200, url); return r.json(); };
+    await f.store.usage(NOW);
+    const send = (tabel, rijen) => f.post({ tabel, rijen, protocol: 5 });
+    // Codex has no reset: shown apart, never as the figure. A late older row must not become the newest.
+    await send("limieten", [limitRow({ account: "account2", dienst: "chatgpt", venster: "week", bron: "codex", gebruikt_pct: 41, reset_op: null, gemeten_op: "2026-10-29T10:00:00Z" })]);
+    await send("limieten", [limitRow({ account: "account2", dienst: "chatgpt", venster: "week", bron: "codex", gebruikt_pct: 20, reset_op: null, gemeten_op: "2026-10-28T00:00:00Z" })]);
+    await send("meterstand", [{ account: "antigravity-rob", laatst_geprobeerd: "2026-10-29T09:59:00Z", foutcode: "login" }]);
+
+    const quota = await json("/v1/quota");
+    assert.deepEqual(quota.accounts.map(a => a.id), ["account1", "account2", "account3", "antigravity-rob", "claude"]);
+    const [kb] = quota.accounts[1].vensters;
+    assert.deepEqual([kb.venster, kb.gebruikt_pct, kb.bron, kb.betrouwbaar, kb.min_tot_reset, kb.nieuwer_zonder_reset.pct, kb.nieuwer_zonder_reset.pc],
+        ["week", 40, "api", false, 2880, 41, "test-pc"]);
+    assert.deepEqual([quota.accounts[3].melding, quota.accounts[3].laatste_poging.foutcode], ["nog nooit gemeten", "login"]);
+    assert.deepEqual((await json("/v1/quota?dienst=claude")).accounts.map(a => a.id), ["claude"]);
+
+    const pace = (await json("/v1/pace?account=claude&venster=5u")).accounts[0].vensters;
+    assert.deepEqual(pace.map(v => [v.venster, v.oordeel, v.tijd_over_pct, v.verschil_punten]), [["5u", "op schema", 40, 30]]);
+    const resets = await json("/v1/resets?binnen_uren=2");
+    assert.deepEqual(resets.resets.map(r => [r.account, r.venster]), [["account3", "5u"], ["account1", "5u"], ["claude", "5u"]]);
+
+    const trend = await json("/v1/trend?account=account2&van=2026-10-27&tot=2026-10-29");
+    // 28-10 00:00:00 sharp belongs to the 28th.
+    assert.deepEqual(trend.perioden.map(p => [p.metingen, p.hoogste?.pct ?? null, p.zonder_reset?.hoogste.pct ?? null]), [[0, null, null], [1, null, 20], [2, 40, 41]]);
+    assert.equal(trend.gaten.length, 1);
+    assert.equal((await json("/v1/trend?account=account2&per=uur&van=2026-10-29&tot=2026-10-29")).perioden.length, 11, "no periods in the future");
+});
+
+test("limits HTTP: wrong questions give 400 and never a silent full answer", async t => {
+    const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+    for (const url of ["/v1/quota?acount=claude", "/v1/quota?account=a%20b", "/v1/quota?account=", "/v1/pace?van=2026-10-01", "/v1/resets?binnen_uren=-1",
+        "/v1/trend", "/v1/trend?account=claude&per=maand", "/v1/trend?account=claude&van=gisteren", "/v1/trend?account=claude&van=2026-10-29&tot=2026-10-28",
+        "/v1/trend?account=claude&per=uur&van=2026-01-01&tot=2026-10-28", "/v1/trend?account=claude&per=week&van=2025-01-01&tot=2026-10-28"]) {
+        const r = await f.get(url);
+        assert.equal(r.status, 400, url);
+        assert.ok((await r.json()).fout);
+    }
+});
+
+test("limits HTTP: an impossible expiry is refused, and one already stored does not break resets", async t => {
+    const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+    const credit = expiresAt => f.post({ tabel: "tegoeden", protocol: 5, rijen: [{ account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ title: "x", expiresAt }] }] });
+    for (const fout of [1e20, -1e20, 1, NOW + 401 * 86400e3, "2026-11-01"]) assert.equal((await credit(fout)).status, 400, String(fout));
+    for (const goed of [null, NOW - 86400e3, NOW + 30 * 86400e3]) assert.equal((await credit(goed)).status, 200, String(goed));
+    await withDatabase(f.historyFile, db => db.exec(`UPDATE tegoeden SET items_json = '[{"title":"x","expiresAt":1e20}]'`));
+    const response = await f.get("/v1/resets?account=account2");
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).tegoeden[0].items, [{ titel: "x", verloopt_op: null, verlopen: null }]);
+});
+
+test("limits HTTP: use just after a reset counts in all four answers, a late row of the old window does not", async t => {
+    const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+    const rij = (min, gebruikt_pct, reset) => limitRow({ account: "nieuw", dienst: "claude", venster: "5u", bron: "api", gebruikt_pct,
+        gemeten_op: new Date(NOW + min * 60000).toISOString(), reset_op: new Date(NOW + reset * 60000).toISOString() });
+    const vier = async () => {
+        const json = async url => (await f.get(url)).json();
+        const trend = await json("/v1/trend?account=nieuw&venster=5u&van=2026-10-29&tot=2026-10-29");
+        return { trend, standen: [(await json("/v1/quota?account=nieuw")).accounts[0].vensters[0], (await json("/v1/pace?account=nieuw")).accounts[0].vensters[0],
+            (await json("/v1/resets?account=nieuw")).resets[0], trend.stand].map(v => [v.gebruikt_pct, v.leeftijd_min, v.betrouwbaar]) };
+    };
+    await f.post({ tabel: "limieten", protocol: 5, rijen: [rij(-10, 3, -8), rij(-7, 0, 292), rij(-1, 2, 292)] });
+    const eerst = await vier();
+    assert.deepEqual(eerst.standen, Array(4).fill([2, 1, true]));
+    assert.deepEqual([eerst.trend.perioden[0].verbruikt_punten, eerst.trend.perioden[0].resets], [2, 1]);
+    await f.post({ tabel: "limieten", protocol: 5, rijen: [rij(0, 3, -8)] });
+    assert.deepEqual((await vier()).standen, Array(4).fill([2, 1, true]));
+});
+
+test("limits HTTP: a window the subscription does not have, until any source measures it again", async t => {
+    const def = (id, niet_in_abonnement) => ({ id, dienst: "chatgpt", profiel: PID_RAIMOND, niet_in_abonnement }), log = [];
+    t.mock.method(console, "error", regel => log.push(regel));
+    const f = await innameFixture(t, { accounts: [def("met", { "5u": "2026-10-28" }), def("zonder"), def("kapot", { "5u": "gisteren" })] }, undefined, { clock: () => NOW });
+    assert.deepEqual(log.filter(r => /config/.test(r)), ["usage-api: config: niet_in_abonnement van kapot genegeerd: geen geldige datum (JJJJ-MM-DD) bij 5u"]);
+    const op = min => new Date(NOW + min * 60000).toISOString(), json = async url => (await f.get(url)).json();
+    const rij = (account, venster, min, reset, bron = "api") => limitRow({ account, dienst: "chatgpt", venster, bron, gebruikt_pct: 5, gemeten_op: op(min), reset_op: reset === null ? null : op(reset) });
+    const send = rijen => f.post({ tabel: "limieten", protocol: 5, rijen });
+    const vier = async account => {
+        const van = a => a.accounts[0].vensters.find(v => v.venster === "5u"), r = await json(`/v1/resets?account=${account}`);
+        return [van(await json(`/v1/quota?account=${account}`)), van(await json(`/v1/quota?account=${account}&venster=5u`)), van(await json(`/v1/pace?account=${account}`)),
+            Object.values(r).filter(Array.isArray).flat().find(v => v.venster === "5u"), (await json(`/v1/trend?account=${account}&venster=5u`)).stand].map(v => v?.onbetrouwbaar_omdat);
+    };
+    const alle = reden => Array(5).fill(reden);
+    assert.deepEqual(await vier("met"), alle("niet in abonnement"), "also when it was never measured");
+    // Six hours old and then twice left out by api, as when the extension drops a window it cannot read: only the setting decides.
+    for (const account of ["met", "zonder", "kapot"]) await send([rij(account, "5u", -3000, -2800), rij(account, "week", -9, 2000), rij(account, "week", -1, 2000)]);
+    assert.deepEqual([await vier("met"), await vier("zonder"), await vier("kapot")], [alle("niet in abonnement"), alle("reset voorbij"), alle("reset voorbij")]);
+    assert.equal((await json("/v1/quota?account=met")).accounts[0].vensters[0].vastgesteld_op, "2026-10-28");
+    // The same Codex figures as before add no row to limieten, but the window was measured.
+    const codex = min => f.post({ tabel: "codex", rijen: [{ id: `c${min}`, account: "met", tijd: op(min), vijf_uur_pct: 5, week_pct: 20 }] });
+    await codex(-2900);
+    assert.deepEqual(await vier("met"), alle("niet in abonnement"), "a line of before that day");
+    await codex(-3);
+    assert.equal((await limitRows(f.historyFile, "WHERE account = 'met' AND venster = '5u' AND bron = 'codex'")).length, 1);
+    assert.ok((await vier("met")).every(reden => reden && reden !== "niet in abonnement"));
+    // A newer line with an unreadable time does not hide it.
+    await withDatabase(f.historyFile, db => db.exec("UPDATE codex SET tijd = 'zzz' WHERE id = 'c-2900'"));
+    assert.ok((await vier("met")).every(reden => reden && reden !== "niet in abonnement"));
+    // From any other source, without a reset time.
+    await withDatabase(f.historyFile, db => db.exec("DELETE FROM codex WHERE id = 'c-3'"));
+    assert.deepEqual(await vier("met"), alle("niet in abonnement"));
+    await send([rij("met", "5u", -2, null, "scraped")]);
+    assert.ok((await vier("met")).every(reden => reden && reden !== "niet in abonnement"));
+    await send([rij("met", "5u", 0, 300)]);
+    assert.deepEqual(await vier("met"), alle(null));
+});
+
+test("limits HTTP: contradicting sources at the same moment give the same answer whatever their names or order", async t => {
+    for (const [vol, leeg] of [["codex-cli", "api"], ["api", "codex-cli"]]) for (const om of [false, true]) {
+        const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+        const rij = (min, gebruikt_pct, reset, bron) => limitRow({ account: "nieuw", dienst: "chatgpt", venster: "5u", bron, gebruikt_pct,
+            gemeten_op: new Date(NOW + min * 60000).toISOString(), reset_op: new Date(NOW + reset * 60000).toISOString() });
+        const samen = [rij(-1, 10, 290, vol), rij(-1, 0, 299, leeg)];
+        await f.post({ tabel: "limieten", protocol: 5, rijen: [rij(-10, 2, 290, vol), ...(om ? samen.reverse() : samen)] });
+        const json = async url => (await f.get(url)).json();
+        const trend = await json("/v1/trend?account=nieuw&venster=5u&van=2026-10-29&tot=2026-10-29");
+        const standen = [(await json("/v1/quota?account=nieuw")).accounts[0].vensters[0], (await json("/v1/pace?account=nieuw")).accounts[0].vensters[0],
+            (await json("/v1/resets?account=nieuw")).resets[0], trend.stand];
+        assert.deepEqual(standen.map(v => [v.gebruikt_pct, v.over_pct, v.onbetrouwbaar_omdat]), Array(4).fill([10, 90, "bronnen oneens over de reset"]));
+        assert.equal(trend.perioden[0].verbruikt_punten, 8);
+    }
 });

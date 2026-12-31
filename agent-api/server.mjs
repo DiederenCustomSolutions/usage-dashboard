@@ -18,6 +18,7 @@ import { createGzip } from "node:zlib";
 import { pcVoorToken } from "./inname-token.mjs";
 import { utcTijd } from "./utc-tijd.mjs";
 import { createMeters } from "./meters.mjs";
+import { leesNietInAbonnement, trendPeriode, verloopOk } from "./stand.mjs";
 
 const HOME = os.homedir();
 const DEFAULT_BACKUP_MAP = path.join(HOME, ".local", "share", "usage-api", "backup");
@@ -76,6 +77,8 @@ function createHistory(historyFile, config, backupMap) {
     let worker = null, disabled = !historyFile, nextId = 0;
     let stopping = Promise.resolve();
     const pending = new Map();
+    const { zonder, fouten } = leesNietInAbonnement(config.accounts, Date.now());
+    for (const fout of fouten) console.error(`usage-api: config: ${fout}`);
     function fail(error) {
         if (disabled) return;
         disabled = true;
@@ -89,7 +92,7 @@ function createHistory(historyFile, config, backupMap) {
         if (worker) return true;
         try {
             worker = new Worker(new URL("./historie-worker.mjs", import.meta.url), {
-                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts }, stderr: true
+                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts, zonder }, stderr: true
             });
             // Failures are reported explicitly; do not forward experimental
             // SQLite warnings or duplicate worker diagnostics to stderr.
@@ -144,6 +147,7 @@ function createHistory(historyFile, config, backupMap) {
         verloop: (options = {}) => request({ type: "verloop", ...options }),
         verbruik: (options) => request({ type: "verbruik", ...options }),
         klussen: (options = {}) => request({ type: "klussen", ...options }),
+        limieten: (soort, opties) => request({ type: "limieten", soort, opties }),
         inname: (options) => request({ type: "inname", ...options }),
         meterstand: (pc) => request({ type: "meterstand", pc }),
         async close() {
@@ -259,7 +263,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, inname: history.inname, meet: meters.meet, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: meters.meet, close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -303,7 +307,8 @@ const limietTabellen = {
         && gemeten(row.gemeten_op, now) && optioneel(row.reset_op, value => utcTijd(value) !== null),
     tegoeden: (row, now) => tekst(row.bron, NAAM) && gemeten(row.gemeten_op, now)
         && Number.isSafeInteger(row.aantal) && row.aantal >= 0
-        && optioneel(row.items, value => Array.isArray(value) && value.length <= 100),
+        && optioneel(row.items, value => Array.isArray(value) && value.length <= 100
+            && value.every(item => optioneel(item?.expiresAt, tijd => verloopOk(tijd, Date.parse(row.gemeten_op))))),
     meterstand: (row, now) => gemeten(row.laatst_geprobeerd, now) && optioneel(row.laatst_gelukt, value => gemeten(value, now))
         && optioneel(row.foutcode, value => tekst(value, NAAM))
 };
@@ -355,6 +360,37 @@ async function readInname(req, now) {
 
 const isoTimestamp = value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(value) && Number.isFinite(Date.parse(value));
 const utcDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+
+// Read-only answers from the limit tables. Returns { fout } for a bad question, else { antwoord }.
+async function limietAntwoord(u, now, store, maxMin) {
+    const soort = u.pathname.slice(4), vraag = naam => u.searchParams.get(naam);
+    const toegestaan = { quota: ["account", "dienst", "venster"], pace: ["account", "dienst", "venster"],
+        resets: ["account", "binnen_uren"], trend: ["account", "venster", "van", "tot", "per"] }[soort];
+    // A misspelled filter would silently give everything.
+    const vreemd = [...u.searchParams.keys()].some(naam => !toegestaan.includes(naam));
+    if (vreemd) return { fout: `gebruik alleen ${toegestaan.join(", ")}` };
+    for (const naam of ["account", "dienst", "venster"]) {
+        if (vraag(naam) !== null && !NAAM.test(vraag(naam))) return { fout: `${naam} is ongeldig` };
+    }
+    const account = vraag("account");
+    if (soort === "trend") {
+        const venster = vraag("venster") ?? "week", per = vraag("per") ?? "dag";
+        if (account === null) return { fout: "account is verplicht" };
+        if (!["uur", "dag", "week"].includes(per)) return { fout: "per moet uur, dag of week zijn" };
+        const tot = vraag("tot") ?? new Date(now).toISOString().slice(0, 10);
+        if (!utcDay(tot)) return { fout: "van en tot moeten geldige UTC-dagen zijn (JJJJ-MM-DD)" };
+        const van = vraag("van") ?? new Date(Date.parse(tot) - 6 * 86400e3).toISOString().slice(0, 10);
+        if (!utcDay(van) || van > tot) return { fout: "van en tot moeten geldige UTC-dagen zijn, van niet na tot" };
+        if (Date.parse(tot) - Date.parse(van) >= 400 * 86400e3) return { fout: "te lange periode; maximaal 400 dagen inclusief" };
+        const { begin, eind, vakken } = trendPeriode({ van, tot, per });
+        if (vakken > 750) return { fout: "te lange periode; maximaal 750 perioden (31 dagen per uur)" };
+        return { antwoord: await store.limieten("trend", { now, maxMin, account, venster, per, begin, eind }) };
+    }
+    const uren = vraag("binnen_uren");
+    if (uren !== null && !/^\d{1,5}$/.test(uren)) return { fout: "binnen_uren moet een geheel getal zijn" };
+    return { antwoord: await store.limieten(soort, { now, maxMin, account, dienst: vraag("dienst"), venster: vraag("venster"),
+        binnenUren: uren === null ? null : Number(uren) }) };
+}
 
 async function laatsteBackup(backupMap) {
     let entries;
@@ -449,6 +485,12 @@ export function createServer({ config, token, store, innameFile = config.inname_
                 if (result.fout) return send(503, { fout: "historie niet beschikbaar" });
                 return send(200, { van, tot, groep, rijen: result.rijen });
             }
+            if (["/v1/quota", "/v1/pace", "/v1/resets", "/v1/trend"].includes(u.pathname)) {
+                const { fout, antwoord } = await limietAntwoord(u, now, store, config.betrouwbaar_max_min ?? 15);
+                if (fout) return send(400, { fout });
+                if (antwoord.rekenfout) return send(500, { fout: "interne fout" });
+                return antwoord.fout ? send(503, { fout: "historie niet beschikbaar" }) : send(200, antwoord);
+            }
             if (u.pathname === "/v1/klussen") {
                 const since = u.searchParams.get("sinds");
                 const limit = u.searchParams.get("max");
@@ -468,7 +510,7 @@ export function createServer({ config, token, store, innameFile = config.inname_
                 if (since !== null && !isoTimestamp(since)) return send(400, { fout: "sinds moet een ISO-tijdstip met tijdzone zijn" });
                 return send(200, await store.verloop({ account, sinds: since === null ? null : new Date(since).toISOString(), max, bron: u.searchParams.get("bron") }));
             }
-            return send(404, { fout: "onbekend pad; gebruik /v1/usage, /v1/verloop, /v1/verbruik, /v1/klussen, /v1/backup, POST /v1/inname, POST /v1/meting" });
+            return send(404, { fout: "onbekend pad; gebruik /v1/usage, /v1/verloop, /v1/verbruik, /v1/klussen, /v1/quota, /v1/pace, /v1/resets, /v1/trend, /v1/backup, POST /v1/inname, POST /v1/meting" });
         } catch (e) {
             if (res.headersSent) res.destroy();
             else if (!res.destroyed) send(500, { fout: "interne fout" });

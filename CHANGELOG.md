@@ -4,6 +4,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## Nog niet uitgebracht
+- De usage-api heeft leesadressen voor agents: `/v1/quota`, `/v1/pace`, `/v1/resets` en `/v1/trend`, met leeftijd en bron bij elk cijfer. Pace volgt de regel van het scherm. Bestaande adressen veranderen niet.
+
 ## [0.47.5] — 2026-12-31
 - Namen en andere gegevens uit de gedeelde database worden overal als gewone tekst getoond. De pagina voert alleen nog eigen scriptbestanden uit.
 - Een koppellink of QR-code vraagt eerst om bevestiging als dit apparaat of dit Chrome-profiel al anders gekoppeld is. Zonder ja blijft de oude koppeling staan.
