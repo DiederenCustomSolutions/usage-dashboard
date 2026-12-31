@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { doorloop, pace, paceOordeel, quota, resets, trend, trendPeriode, vensterLengte } from "../stand.mjs";
+import { deelIn, pace, paceOordeel, quota, resets, trend, trendPeriode, vensterLengte } from "../stand.mjs";
 
 const NOW = Date.parse("2026-12-31T12:00:00Z"), MIN = 60000, UUR = 60 * MIN, DAG = 24 * UUR;
 const op = ms => new Date(NOW + ms).toISOString().replace("Z", "000Z");
@@ -33,29 +33,26 @@ test("window length: plain, per model and per pool; unknown stays unknown", () =
 test("quota: age, source and reliability; a passed reset gives no figure", () => {
     const vers = venster(quota, rij(40, -15 * MIN, DAG));
     assert.deepEqual(vers, { venster: "week", toestand: "gemeten", gebruikt_pct: 40, over_pct: 60, reset_op: "2027-01-01T12:00:00.000Z",
-        min_tot_reset: 1440, gemeten_op: "2026-12-31T11:45:00.000Z", leeftijd_min: 15, bron: "api", pc: "pc1", betrouwbaar: true, foutcode: null });
+        min_tot_reset: 1440, gemeten_op: "2026-12-31T11:45:00.000Z", leeftijd_min: 15, bron: "api", pc: "pc1", betrouwbaar: true, onbetrouwbaar_omdat: null,
+        nieuwer_zonder_reset: null, foutcode: null });
     assert.equal(venster(quota, rij(40, -15 * MIN - 1, DAG)).betrouwbaar, false);
     const voorbij = venster(quota, rij(40, -5 * MIN, 0));
     assert.deepEqual([voorbij.toestand, voorbij.gebruikt_pct, voorbij.over_pct, voorbij.voor_reset_pct, voorbij.min_tot_reset, voorbij.betrouwbaar],
         ["gereset, nog niet gemeten", null, null, 40, null, false]);
-    // No reset known: older than the window itself means it has been reset; younger stays a figure.
-    assert.equal(venster(quota, rij(40, -7 * DAG)).toestand, "gereset, nog niet gemeten");
-    assert.deepEqual([40, null], (({ gebruikt_pct, reset_op }) => [gebruikt_pct, reset_op])(venster(quota, rij(40, -7 * DAG + 1))));
+    assert.equal(voorbij.onbetrouwbaar_omdat, "reset voorbij");
 });
 
-test("quota: a reset from another source only while that window is still running", () => {
-    const nieuw = rij(42, -MIN), api = rij(40, -UUR, DAG);
-    const geleend = venster(quota, [api, nieuw]);
-    assert.deepEqual([geleend.gebruikt_pct, geleend.bron, geleend.reset_op, geleend.reset_bron, geleend.reset_gemeten_op],
-        [42, "codex", "2027-01-01T12:00:00.000Z", "api", "2026-12-31T11:00:00.000Z"]);
-    const ruis = rij(39, -MIN);
-    assert.ok(venster(quota, [api, ruis]).reset_op, "one point lower is noise");
-    const vroeg = rij(3, -MIN);
-    assert.equal(venster(quota, [api, vroeg]).reset_op, null, "reset early: the old time no longer holds");
-    const oud = rij(40, -DAG, -UUR);
-    assert.equal(venster(quota, [oud, nieuw]).reset_op, null, "that window had ended before this measurement");
-    const ervoor = rij(41, -2 * UUR);
-    assert.equal(venster(quota, [oud, ervoor]).toestand, "gereset, nog niet gemeten");
+test("a measurement without a usable reset time never becomes the figure, but is shown and takes the certainty away", () => {
+    const api = rij(40, -10 * MIN, DAG);
+    for (const los of [rij(60, -MIN), rij(3, -MIN), rij(60, -MIN, 9 * DAG)]) {
+        const v = venster(quota, [api, los]);
+        assert.deepEqual([v.gebruikt_pct, v.leeftijd_min, v.betrouwbaar, v.onbetrouwbaar_omdat], [40, 10, false, "nieuwere meting zonder bruikbare resettijd"]);
+        assert.deepEqual(v.nieuwer_zonder_reset, { pct: los.gebruikt_pct, gemeten_op: "2026-12-31T11:59:00.000Z", leeftijd_min: 1, bron: los.bron, pc: "pc1" });
+    }
+    const ouder = venster(quota, [rij(60, -11 * MIN), api]);
+    assert.deepEqual([ouder.gebruikt_pct, ouder.betrouwbaar, ouder.nieuwer_zonder_reset], [40, true, null]);
+    const alleen = venster(quota, rij(40, -MIN));
+    assert.deepEqual([alleen.toestand, alleen.gebruikt_pct, alleen.gemeten_op, alleen.betrouwbaar, alleen.nieuwer_zonder_reset.pct], ["reset onbekend", null, null, false, 40]);
 });
 
 test("quota: missing accounts and figures are named, with the latest error code", () => {
@@ -91,7 +88,7 @@ test("pace: forecast through the measurement, and no verdict without a reset", (
 });
 
 test("resets: upcoming in order, others apart, credits with expiry", () => {
-    const vensters = [rij(1, 0, 2 * DAG), rij(2, 0, UUR, { venster: "5u" }), rij(3, 0, null, { venster: "week:x" }), rij(4, -DAG, -UUR, { venster: "3p:5u" })]
+    const vensters = [rij(1, 0, 2 * DAG), rij(2, 0, UUR, { venster: "5u" }), rij(3, 0, null, { venster: "week:x" }), rij(4, -5 * UUR, -UUR, { venster: "3p:5u" })]
         .map(regel => [regel]);
     const tegoeden = [{ account: "a", aantal: 2, gemeten_op: op(-MIN), bron: "api", pc: null,
         items_json: JSON.stringify([{ title: "Full reset", expiresAt: NOW + DAG }, { title: "Full reset", expiresAt: NOW - DAG }]) }];
@@ -118,25 +115,52 @@ const kern = v => [v.gebruikt_pct, v.voor_reset_pct, v.gemeten_op.slice(11, 16),
 
 test("one current state: a passed reset gives no figure and keeps the error code, in all four answers", () => {
     for (const v of alle([rij(91, -5 * MIN, -2 * MIN)], { meterstand: login })) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, "login"]);
-    // A session that is still running repeats the old figure just after the reset.
-    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN)])) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, null]);
-    // A source that still names the passed reset says nothing about the new window.
+    // Repeated after the reset, without a reset time, with the old one, or lower without one: still no figure.
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN)])) assert.deepEqual([...kern(v), v.nieuwer_zonder_reset.pct], [null, 91, "11:55", "api", false, null, 91]);
     for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN, -2 * MIN)])) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, null]);
-    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(0, -MIN)])) assert.deepEqual(kern(v), [0, undefined, "11:59", "codex", true, null]);
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(0, -MIN)])) assert.deepEqual([...kern(v), v.nieuwer_zonder_reset.pct], [null, 91, "11:55", "api", false, null, 0]);
 });
 
-test("one current state: 80, 1, 80 from a session that lags behind stays 1 everywhere", () => {
-    for (const reset of [-8 * MIN, null]) {
-        const rijen = [rij(80, -10 * MIN, reset), rij(1, -6 * MIN, 7 * DAG - 6 * MIN), rij(80, -2 * MIN)];
-        for (const v of alle(rijen)) assert.deepEqual(kern(v), [1, undefined, "11:54", "api", true, null]);
+test("one current state: use just after a reset counts", () => {
+    const uur5 = (...args) => rij(...args, { venster: "5u" });
+    for (const v of alle([uur5(3, -10 * MIN, -8 * MIN), uur5(0, -7 * MIN, 292 * MIN), uur5(2, -MIN, 292 * MIN)])) assert.deepEqual(kern(v), [2, undefined, "11:59", "api", true, null]);
+});
+
+test("one current state: 80, 1, 80 stays 1 when the 1 names the new reset", () => {
+    const nieuw = rij(1, -6 * MIN, 7 * DAG - 6 * MIN);
+    for (const oud of [-8 * MIN, DAG]) {
+        // The late 80 names the old reset: not this window. Is that reset still to come, then the sources disagree.
+        for (const v of alle([rij(80, -10 * MIN, oud), nieuw, rij(80, -2 * MIN, oud)])) assert.deepEqual(kern(v), [1, undefined, "11:54", "api", oud < 0, null]);
+        // The late 80 names no reset: still 1, no longer certain.
+        for (const v of alle([rij(80, -10 * MIN, oud), nieuw, rij(80, -2 * MIN)])) assert.deepEqual(kern(v), [1, undefined, "11:54", "api", false, null]);
     }
+    // Without any new reset time nothing tells which one is true.
+    for (const v of alle([rij(80, -10 * MIN, -8 * MIN), rij(1, -6 * MIN), rij(80, -2 * MIN)])) assert.deepEqual(kern(v), [null, 80, "11:50", "api", false, null]);
+});
+
+test("one current state: an early reset, mixed sources and seconds of difference in the reset time", () => {
+    for (const v of alle([rij(48, -20 * MIN, 2 * DAG), rij(0, -5 * MIN, 7 * DAG - 5 * MIN), rij(3, -MIN, 7 * DAG - 5 * MIN)])) assert.deepEqual(kern(v), [3, undefined, "11:59", "api", true, null]);
+    const cli = (pct, gemeten, reset) => rij(pct, gemeten, reset, { bron: "codex-cli" });
+    for (const v of alle([rij(40, -9 * MIN, DAG), cli(41, -8 * MIN, DAG + 1000), rij(41, -7 * MIN, DAG - 5000), cli(42, -MIN, DAG)])) assert.deepEqual(kern(v), [42, undefined, "11:59", "codex-cli", true, null]);
+    // One source already knows the new window, the other still reports the old one.
+    for (const v of alle([rij(90, -9 * MIN, DAG), cli(0, -8 * MIN, 7 * DAG - 8 * MIN), rij(90, -7 * MIN, DAG), cli(1, -6 * MIN, 7 * DAG - 8 * MIN), rij(90, -MIN, DAG)])) assert.deepEqual([...kern(v), v.onbetrouwbaar_omdat], [1, undefined, "11:54", "codex-cli", false, null, "bronnen oneens over de reset"]);
+    // A source that still sees an unused window must not make a too low figure certain.
+    const uur5 = (...args) => rij(...args, { venster: "5u" });
+    for (const v of alle([uur5(2, -10 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(10, -MIN, 290 * MIN)])) assert.equal(v.betrouwbaar, false);
+});
+
+test("one current state: a drop with the same reset time is shown, but not as certain", () => {
+    // Taken from 04-12 and 25-12: Claude gave the week back and kept the reset time.
+    const rijen = [rij(88, -40 * MIN, DAG), rij(0, -20 * MIN, DAG), rij(0, -10 * MIN, DAG)];
+    for (const v of alle(rijen)) assert.deepEqual([...kern(v), v.onbetrouwbaar_omdat], [0, undefined, "11:50", "api", false, null, "gedaald binnen het venster"]);
+    for (const v of alle([...rijen, rij(2, -MIN, DAG)])) assert.deepEqual(kern(v), [2, undefined, "11:59", "api", true, null]);
 });
 
 test("trend: the peak carries its own time and source", () => {
-    const rijen = [rij(98, -3 * UUR, -UUR, { pc: "pc9" }), rij(91, -MIN)];
+    const rijen = [rij(98, -3 * UUR, -UUR, { pc: "pc9" }), rij(91, -MIN, 6 * DAG, { bron: "codex-cli" })];
     const [dag] = trend({ rijen, huidig: rijen, meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag")).perioden;
     assert.deepEqual(dag.hoogste, { pct: 98, gemeten_op: "2026-12-31T09:00:00.000Z", leeftijd_min: 180, bron: "api", pc: "pc9" });
-    assert.deepEqual(dag.laatste, { pct: 91, gemeten_op: "2026-12-31T11:59:00.000Z", leeftijd_min: 1, bron: "codex", pc: "pc1" });
+    assert.deepEqual(dag.laatste, { pct: 91, gemeten_op: "2026-12-31T11:59:00.000Z", leeftijd_min: 1, bron: "codex-cli", pc: "pc1" });
     assert.ok(!("bronnen" in dag) && !("leeftijd_min" in dag));
 });
 
@@ -149,33 +173,37 @@ test("resets: an unreadable expiry in the database does not break the answer", (
     assert.equal(tegoed("[]").foutcode, "login");
 });
 
-const punten = rijen => doorloop(rijen).map(stap => stap && (stap.gereset ? `R${stap.punten}` : stap.punten));
-
-test("used points: resets, noise and sessions that lag behind", () => {
-    assert.deepEqual(punten([rij(10, 0), rij(12, MIN), rij(11, 2 * MIN), rij(13, 3 * MIN)]), [null, 2, 0, 1], "noise is not counted twice");
-    assert.deepEqual(punten([rij(56, 0), rij(0, MIN), rij(3, UUR)]), [null, "R0", 3], "early reset without a known time");
-    // Taken from 24-12 and 28-12: an old session reports 54, and 11 again after the reset.
-    assert.deepEqual(punten([rij(57, 0), rij(54, MIN), rij(57, 2 * MIN)]), [null, null, 0]);
-    assert.deepEqual(punten([rij(11, 0), rij(0, MIN), rij(11, 1.1 * MIN), rij(0, 2 * MIN), rij(11, 3 * MIN), rij(0, 4 * MIN), rij(1, UUR)]),
-        [null, "R0", null, 0, null, 0, 1]);
-    assert.deepEqual(punten([rij(5, 0, UUR), rij(30, 2 * UUR, 8 * DAG)]), [null, "R30"], "known reset passed, higher figure");
-    assert.deepEqual(punten([rij(80, 0, UUR), rij(80, 2 * UUR), rij(1, 2 * UUR + MIN)]), [null, null, "R1"], "old figure just after a known reset");
-    assert.deepEqual(punten([rij(5, 0, DAG), rij(30, UUR, 7 * DAG)]), [null, "R30"], "reset time moved");
-    assert.deepEqual(punten([rij(5, 0, DAG), rij(6, UUR, DAG + 2000)]), [null, 1], "a few seconds of drift");
+test("the reset time decides the window: used points, resets, late and unplaced rows", () => {
+    const delen = rijen => deelIn(rijen).map(d => d.soort === "lopend" ? `${d.gereset ? "R" : ""}${d.gedaald ? "-" : ""}${d.punten}` : d.soort);
+    assert.deepEqual(delen([rij(10, 0, DAG), rij(12, MIN, DAG + 5000), rij(13, 2 * MIN, DAG - 5000)]), ["null", "2", "1"], "seconds of drift");
+    assert.deepEqual(delen([rij(56, 0, DAG), rij(4, MIN, 7 * DAG), rij(57, 2 * MIN, DAG), rij(6, 3 * MIN, 7 * DAG)]), ["null", "R4", "oud", "2"]);
+    assert.deepEqual(delen([rij(5, 0, UUR), rij(30, 2 * UUR, 7 * DAG)]), ["null", "R30"], "higher after the reset");
+    // An unused window moves along with the clock: no resets.
+    assert.deepEqual(delen([rij(0, 0, 7 * DAG), rij(0, UUR, 7 * DAG + UUR), rij(1, 2 * UUR, 7 * DAG + 2 * UUR)]), ["null", "0", "1"]);
+    assert.deepEqual(delen([rij(88, 0, DAG), rij(0, MIN, DAG), rij(3, UUR, DAG)]), ["null", "-0", "3"], "given back with the same reset time");
+    assert.deepEqual(delen([rij(0, 0, DAG), rij(10, MIN, DAG + 57000), rij(11, 2 * MIN, DAG + 62000)]), ["null", "10", "1"], "the margin counts from the first use");
+    assert.deepEqual(delen([rij(91, 0, MIN), rij(95, UUR, MIN)]), ["null", "oud"], "that window had already ended");
+    assert.deepEqual(delen([rij(5, 0), rij(5, 0, 7 * DAG + 61000), rij(5, 0, 7 * DAG + 60000)]), ["onbekend", "onbekend", "null"], "no window is that long");
 });
 
 const vraag = (van, tot, per) => ({ now: NOW, account: "a", venster: "week", per, ...trendPeriode({ van, tot, per }) });
 
 test("trend: gaps stay visible and never become zero; the running period is marked", () => {
-    const rijen = [rij(20, -4 * DAG), rij(25, -4 * DAG + UUR), rij(40, -DAG), rij(41, 0)];
-    const t = trend({ rijen: [rij(18, -5 * DAG), ...rijen], huidig: rijen, meterstand: [] }, vraag("2026-12-27", "2027-01-02", "dag"));
+    const rijen = [rij(20, -4 * DAG, DAG), rij(25, -4 * DAG + UUR, DAG), rij(40, -DAG, DAG), rij(41, 0, DAG)];
+    const t = trend({ rijen: [rij(18, -5 * DAG, DAG), ...rijen], huidig: rijen, meterstand: [] }, vraag("2026-12-27", "2027-01-02", "dag"));
     assert.deepEqual(t.perioden.map(p => [p.start.slice(5, 10), p.hoogste?.pct ?? null, p.verbruikt_punten, p.metingen, !!p.na_gat, !!p.loopt_nog]), [
         ["12-27", 25, 7, 2, false, false], ["12-28", null, null, 0, false, false], ["12-29", null, null, 0, false, false],
         ["12-30", 40, 15, 1, true, false], ["12-31", 41, 1, 1, false, true]]);
     assert.deepEqual(t.gaten, [{ van: "2026-12-28T00:00:00.000Z", tot: "2026-12-30T00:00:00.000Z", perioden: 2 }]);
-    assert.deepEqual([t.perioden[0].hoogste.bron, t.stand.leeftijd_min], ["codex", 0]);
+    assert.deepEqual([t.perioden[0].hoogste.bron, t.stand.leeftijd_min], ["api", 0]);
     // Without an earlier measurement the first figure is a level, not consumption.
-    assert.equal(trend({ rijen: [rij(20, 0)], huidig: rijen, meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag")).perioden[0].verbruikt_punten, null);
+    assert.equal(trend({ rijen: [rij(20, 0, DAG)], huidig: rijen, meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag")).perioden[0].verbruikt_punten, null);
+    // Rows that cannot be placed are a measurement, not a gap, and stay apart.
+    const los = trend({ rijen: [rij(20, -UUR), rij(9, 0)], huidig: [rij(9, 0)], meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag"));
+    assert.deepEqual([los.perioden[0].hoogste, los.perioden[0].zonder_reset.metingen, los.perioden[0].zonder_reset.hoogste.pct, los.gaten], [null, 2, 20, []]);
+    const oud = [rij(80, -UUR, DAG), rij(1, -50 * MIN, 6 * DAG), rij(80, 0, DAG)];
+    const uren = trend({ rijen: oud, huidig: oud, meterstand: [] }, vraag("2026-12-31", "2026-12-31", "uur")).perioden;
+    assert.deepEqual([uren[12].metingen, uren[12].hoogste, uren[12].uit_ouder_venster, uren[11].uit_ouder_venster], [1, null, 1, undefined]);
 });
 
 test("trend: no measurements at all is said out loud", () => {

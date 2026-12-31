@@ -204,8 +204,9 @@ try {
     const limitRange = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ?
         AND gemeten_op >= ? AND gemeten_op < ? ORDER BY gemeten_op, reset_op IS NOT NULL, bron DESC`);
     const limitBefore = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ? AND gemeten_op < ?
-        ORDER BY gemeten_op DESC, reset_op IS NULL, bron LIMIT 1`);
-    const newestLimit = db.prepare("SELECT MAX(gemeten_op) AS op FROM limieten WHERE account = ? AND venster = ?");
+        AND reset_op IS NOT NULL ORDER BY gemeten_op DESC, bron LIMIT 1`);
+    const newestLimit = db.prepare(`SELECT COALESCE(MAX(gemeten_op) FILTER (WHERE reset_op IS NOT NULL), MAX(gemeten_op)) AS op
+        FROM limieten WHERE account = ? AND venster = ?`);
     const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
     const currentRows = (account, venster) => {
         const { op } = newestLimit.get(account, venster);
@@ -369,7 +370,7 @@ try {
                 const { soort, opties } = message, { account, venster } = opties;
                 let bereken;
                 if (soort === "trend") {
-                    // The run-up decides whether the first row in the period lags behind.
+                    // The run-up tells which window was running at the start of the period.
                     const begin = grens(opties.begin - terugkijk(venster)), ervoor = limitBefore.get(account, venster, begin);
                     const data = {
                         rijen: [...(ervoor ? [ervoor] : []), ...limitRange.all(account, venster, begin, grens(opties.eind))],

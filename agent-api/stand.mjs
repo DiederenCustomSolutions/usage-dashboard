@@ -3,10 +3,9 @@
 // What counts as "now" is decided in one place, actueel(); all four answers use it.
 
 const MIN = 60000, UUR = 60 * MIN, DAG = 24 * UUR;
-// A drop up to this many points is noise between sources and parallel sessions, not a reset.
-const RUIS = 2;
-// A session that was still running keeps reporting its old figure for a few minutes.
-const NASLEEP = 15 * MIN;
+// Two reset times this close are the same window. Seen in the real history: sources differ by at most 5 seconds,
+// and two windows in use were never less than 3 minutes apart.
+const MARGE = MIN;
 // Before this part of the window has passed, one rounded percent decides the whole forecast.
 const VROEG = 0.05;
 
@@ -14,8 +13,8 @@ const LENGTES = { "5u": 5 * UUR, week: 7 * DAG, maand: 31 * DAG };
 // "5u", "week:fable", "gemini:week"; null for a window of unknown length.
 export const vensterLengte = venster => LENGTES[venster.split(":").find(deel => Object.hasOwn(LENGTES, deel))] ?? null;
 
-// How far back the rows must go to tell the current state: the window itself, or a day for the lagging sessions.
-export const terugkijk = venster => Math.max(vensterLengte(venster) ?? 31 * DAG, DAG);
+// How far back the rows must go to tell the current state: any older window has ended by then.
+export const terugkijk = venster => vensterLengte(venster) ?? 400 * DAG;
 
 // Expiry of a credit, in ms. The same check at intake and when reading an older row.
 export const verloopOk = (tijd, gemeten) => Number.isFinite(tijd) && Math.abs(tijd - gemeten) <= 400 * DAG;
@@ -26,68 +25,67 @@ const rond = getal => Math.round(getal * 10) / 10;
 const klem = pct => Math.max(0, Math.min(100, Math.round(pct)));
 const leeftijd = (gemeten, now) => Math.max(0, Math.floor((now - gemeten) / MIN));
 
-const herkomst = (rij, now) => ({ gemeten_op: iso(ms(rij.gemeten_op)), leeftijd_min: leeftijd(ms(rij.gemeten_op), now), bron: rij.bron, pc: rij.pc });
-
 // The same rule as paceStatusHTML in app.js; a test compares the two.
 export function paceOordeel(over, tijd) {
     if (over >= tijd) return "op schema";
     return tijd - over <= 15 ? "let op" : "te snel";
 }
 
-// Walks through measurements from old to new. Per row: the points used since the previous one, whether the
-// limit was reset in between and the row that names the current reset (or null). A row that lags behind
-// (another session reporting an old figure) gives null.
-export function doorloop(rijen) {
-    let piek = null, reset = null, resetRij = null, stil = null, vorige = null;
-    return rijen.map((rij, i) => {
-        const nu = ms(rij.gemeten_op), pct = rij.gebruikt_pct, eigen = ms(rij.reset_op);
-        const neem = (punten, gereset) => {
-            piek = gereset || piek === null ? pct : Math.max(piek, pct);
-            if (eigen !== null) { reset = eigen; resetRij = rij; }
-            else if (gereset) reset = resetRij = null;
-            vorige = nu;
-            return { punten, gereset, resetRij };
-        };
-        if (piek === null) return neem(null, false);
-        if (stil && nu <= stil.tot && pct >= stil.vanaf) return null;
-        // Names a reset that has already passed: nothing about the new window.
-        if (eigen !== null && eigen <= nu) return null;
-        const voorbij = reset !== null && nu >= reset;
-        const begin = eigen === null ? null : eigen - vensterLengte(rij.venster);
-        const zeker = voorbij || (eigen !== null && piek > 0
-            && ((reset !== null && eigen - reset > UUR) || (vensterLengte(rij.venster) !== null && begin - vorige > MIN)));
-        const gedaald = pct < piek - RUIS;
-        if (!zeker && !gedaald) return neem(Math.max(0, pct - piek), false);
-        // Just after a known reset, not lower and without a reset of its own: the old figure repeated.
-        if (voorbij && !gedaald && eigen === null && pct > RUIS && nu <= reset + NASLEEP) return null;
-        let laatste = pct;
-        for (let j = i + 1; j < rijen.length && ms(rijen[j].gemeten_op) <= nu + NASLEEP; j++) laatste = rijen[j].gebruikt_pct;
-        if (gedaald ? !zeker && laatste >= piek - RUIS : eigen === null && laatste < piek - RUIS) return null;
-        if (gedaald) stil = { tot: nu + NASLEEP, vanaf: piek - RUIS };
-        return neem(pct, true);
+// The reset time tells which window a measurement belongs to, never the height of the percentage.
+// rijen: from old to new. The window with the latest reset so far is the running one. Per row:
+//   "onbekend"  no reset time, or one further away than the window is long: cannot be placed
+//   "oud"       a measurement of an earlier window, or of one that had already ended: changes nothing
+//   "lopend"    the running window; punten = used since the previous one (null for the very first),
+//               gereset = the window before it had been used, gedaald = lower than the previous one in the same window
+export function deelIn(rijen) {
+    let anker = null, vorig = null, gebruikt = false;
+    return rijen.map(rij => {
+        const reset = ms(rij.reset_op), pct = rij.gebruikt_pct, lengte = vensterLengte(rij.venster);
+        if (reset === null || (lengte !== null && reset - ms(rij.gemeten_op) > lengte + MARGE)) return { soort: "onbekend" };
+        if (anker !== null && (reset < anker - MARGE || reset <= ms(rij.gemeten_op))) return { soort: "oud" };
+        const nieuw = anker === null || reset > anker + MARGE;
+        const deel = { soort: "lopend", gereset: nieuw && gebruikt, gedaald: !nieuw && pct < vorig,
+            punten: anker === null ? null : nieuw ? pct : Math.max(0, pct - vorig) };
+        if (nieuw) gebruikt = false;
+        // The reset of an unused window moves along with the clock; it is fixed at the first use.
+        if (!gebruikt) anker = reset;
+        vorig = pct;
+        gebruikt ||= pct > 0;
+        return deel;
     });
 }
 
-// The current state of one window: value, time, source, reliability and error code together.
-// rijen: from old to new, back to terugkijk() before the newest.
+const herkomst = (rij, now) => ({ gemeten_op: iso(ms(rij.gemeten_op)), leeftijd_min: leeftijd(ms(rij.gemeten_op), now), bron: rij.bron, pc: rij.pc });
+const meting = (rij, now) => ({ pct: rij.gebruikt_pct, ...herkomst(rij, now) });
+
+// The current state of one window: value, time, source, reliability and error code together. The last measurement
+// of the running window counts. A newer one that cannot be placed is shown apart and makes the state unreliable.
 export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
-    const gangen = doorloop(rijen), nummer = gangen.findLastIndex(gang => gang !== null);
-    const rij = rijen[nummer], { resetRij } = gangen[nummer];
-    const gemeten = ms(rij.gemeten_op), lengte = vensterLengte(rij.venster), reset = ms(resetRij?.reset_op);
-    // Without a known reset: a window never lasts longer than its own length.
-    const voorbij = reset !== null ? reset <= now : lengte !== null && gemeten + lengte <= now;
-    const pct = rij.gebruikt_pct;
+    const delen = deelIn(rijen), laatste = soort => rijen[delen.findLastIndex(deel => deel.soort === soort)];
+    const rij = laatste("lopend"), los = laatste("onbekend");
+    const gemeten = ms(rij?.gemeten_op), reset = ms(rij?.reset_op), recent = maxMin * MIN;
+    const nieuwer = los && (!rij || ms(los.gemeten_op) > gemeten) ? meting(los, now) : null;
+    const voorbij = rij !== undefined && reset <= now, bekend = rij !== undefined && !voorbij;
+    const reden = !rij ? "reset onbekend"
+        : voorbij ? "reset voorbij"
+        : nieuwer ? "nieuwere meting zonder bruikbare resettijd"
+        // A newer measurement names an earlier reset that is still to come: early reset or not, nothing here tells.
+        : rijen.some((r, i) => delen[i].soort === "oud" && ms(r.gemeten_op) > gemeten && ms(r.reset_op) > ms(r.gemeten_op)) ? "bronnen oneens over de reset"
+        : now - gemeten > recent ? "meting te oud"
+        // A window only fills up: a drop is an early reset or an old figure, and the reset time does not tell which.
+        : rijen.some((r, i) => delen[i].gedaald && gemeten - ms(r.gemeten_op) <= recent) ? "gedaald binnen het venster"
+        : null;
     return {
-        venster: rij.venster,
-        toestand: voorbij ? "gereset, nog niet gemeten" : "gemeten",
-        gebruikt_pct: voorbij ? null : pct,
-        over_pct: voorbij ? null : rond(100 - pct),
-        ...(voorbij ? { voor_reset_pct: pct } : {}),
+        venster: rijen[0].venster,
+        toestand: !rij ? "reset onbekend" : voorbij ? "gereset, nog niet gemeten" : "gemeten",
+        gebruikt_pct: bekend ? rij.gebruikt_pct : null,
+        over_pct: bekend ? rond(100 - rij.gebruikt_pct) : null,
+        ...(voorbij ? { voor_reset_pct: rij.gebruikt_pct } : {}),
         reset_op: iso(reset),
-        min_tot_reset: reset === null || voorbij ? null : Math.ceil((reset - now) / MIN),
-        ...(resetRij && resetRij !== rij ? { reset_bron: resetRij.bron, reset_gemeten_op: iso(ms(resetRij.gemeten_op)) } : {}),
-        ...herkomst(rij, now),
-        betrouwbaar: !voorbij && now - gemeten <= maxMin * MIN,
+        min_tot_reset: bekend ? Math.ceil((reset - now) / MIN) : null,
+        ...(rij ? herkomst(rij, now) : { gemeten_op: null, leeftijd_min: null, bron: null, pc: null }),
+        betrouwbaar: reden === null, onbetrouwbaar_omdat: reden,
+        nieuwer_zonder_reset: nieuwer,
         foutcode
     };
 }
@@ -132,7 +130,6 @@ function pace1(v, now) {
     const leeg = reden => ({ oordeel: null, reden, tijd_over_pct: null, verschil_punten: null, verwacht_bij_reset_pct: null, op_om: null });
     const lengte = vensterLengte(v.venster);
     if (v.gebruikt_pct === null) return leeg(v.toestand);
-    if (v.reset_op === null) return leeg("reset onbekend");
     if (lengte === null) return leeg("vensterlengte onbekend");
     // Whole percents and the time of now, like the bars on the screen.
     const reset = ms(v.reset_op), over = klem(100 - v.gebruikt_pct), tijd = klem((reset - now) / lengte * 100);
@@ -178,8 +175,8 @@ export function resets(stand, { now, maxMin = 15, account = null, binnenUren = n
     });
     return {
         nu: iso(now), binnen_uren: binnenUren, resets: komend,
-        nog_niet_gemeten: rijen.filter(r => r.gebruikt_pct === null),
-        reset_onbekend: rijen.filter(r => r.gebruikt_pct !== null && r.reset_op === null),
+        nog_niet_gemeten: rijen.filter(r => r.toestand === "gereset, nog niet gemeten"),
+        reset_onbekend: rijen.filter(r => r.toestand === "reset onbekend"),
         tegoeden,
         zonder_cijfer: accounts.filter(a => !a.vensters.length).map(a => ({ account: a.id, melding: a.melding, laatste_poging: a.laatste_poging }))
     };
@@ -207,21 +204,28 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
             ...(start + stap > now ? { loopt_nog: true } : {}) });
     }
     let vorigVak = null;
-    doorloop(rijen).forEach((gang, i) => {
+    deelIn(rijen).forEach((deel, i) => {
         const rij = rijen[i], nummer = Math.floor((ms(rij.gemeten_op) - begin) / stap), vak = vakken[nummer];
-        if (vak) {
-            vak.metingen++;
-            if (gang) {
-                // Each figure keeps its own time and source.
-                vak.laatste = { pct: rij.gebruikt_pct, ...herkomst(rij, now) };
-                if (!vak.hoogste || rij.gebruikt_pct >= vak.hoogste.pct) vak.hoogste = vak.laatste;
-                if (gang.gereset) vak.resets++;
-                if (gang.punten !== null) vak.verbruikt_punten = rond((vak.verbruikt_punten ?? 0) + gang.punten);
-                // These points may have been used during the gap before this period.
-                if (vorigVak !== null && nummer - vorigVak > 1) vak.na_gat = true;
-            }
+        if (vak) vak.metingen++;
+        if (vak && deel.soort === "onbekend") {
+            // Not placed, but shown: for some accounts it is all there is.
+            const los = vak.zonder_reset ??= { metingen: 0, hoogste: null };
+            los.metingen++;
+            if (!los.hoogste || rij.gebruikt_pct >= los.hoogste.pct) los.hoogste = meting(rij, now);
         }
-        if (gang) vorigVak = nummer;
+        if (vak && deel.soort === "oud") vak.uit_ouder_venster = (vak.uit_ouder_venster ?? 0) + 1;
+        if (deel.soort !== "lopend") return;
+        if (vak) {
+            // Each figure keeps its own time and source.
+            vak.laatste = meting(rij, now);
+            if (!vak.hoogste || rij.gebruikt_pct >= vak.hoogste.pct) vak.hoogste = vak.laatste;
+            if (deel.gereset) vak.resets++;
+            if (deel.gedaald) vak.dalingen = (vak.dalingen ?? 0) + 1;
+            if (deel.punten !== null) vak.verbruikt_punten = rond((vak.verbruikt_punten ?? 0) + deel.punten);
+            // These points may have been used during the gap before this period.
+            if (vorigVak !== null && nummer - vorigVak > 1) vak.na_gat = true;
+        }
+        vorigVak = nummer;
     });
     const gaten = [];
     vakken.forEach((vak, i) => {
