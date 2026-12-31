@@ -179,11 +179,19 @@ test("one current state: sources that contradict each other at the same moment",
     // Without a reset time it never becomes the figure, but it is shown.
     geval([vol, uur5(40, -MIN, null)], 10, PCT);
     for (const v of alle([vol, uur5(40, -MIN, null), uur5(4, -MIN, null)])) assert.equal(v.nieuwer_zonder_reset.pct, 40);
+    for (const v of alle([vol, uur5(10, -MIN, null), uur5(4, -MIN, null)])) assert.equal(v.nieuwer_zonder_reset.pct, 4);
     geval([vol, uur5(10, -MIN, null)], 10, null);
     // A reset that has passed cannot be the current window, but the contradiction stays visible.
     geval([uur5(80, -9 * MIN, -2 * MIN), uur5(80, -MIN, -2 * MIN), uur5(1, -MIN, 298 * MIN)], 1, RESET);
     // The contradiction stays for a quarter of an hour.
-    geval([begin, uur5(10, -5 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(11, -MIN, 290 * MIN)], 11, RESET);
+    geval([begin, uur5(10, -5 * MIN, 290 * MIN), uur5(3, -5 * MIN, 290 * MIN), uur5(11, -MIN, 290 * MIN)], 11, PCT);
+    geval([uur5(10, -20 * MIN, 280 * MIN), uur5(3, -20 * MIN, 280 * MIN), uur5(11, -MIN, 280 * MIN)], 11, null);
+    geval([begin, uur5(10, -5 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(1, -MIN, 295 * MIN)], 1, RESET);
+    // Choosing the older window does not make it the running one: its later rows stay late, and a reset that is still to come keeps the doubt.
+    const na = [uur5(80, -31 * MIN, 179 * MIN), uur5(1, -26 * MIN, 274 * MIN), uur5(2, -23 * MIN, 274 * MIN), uur5(80, -23 * MIN, 179 * MIN), uur5(81, -MIN, 179 * MIN)];
+    geval(na, 80, RESET);
+    geval([...na, uur5(3, 0, 274 * MIN)], 3, RESET);
+    assert.equal(punten([...na, uur5(3, 0, 274 * MIN)]), 3);
     // Three sources, and a very first moment.
     geval([vol, leeg, uur5(5, -MIN, 295 * MIN)], 10, RESET);
     geval([leeg, uur5(0, -MIN, 290 * MIN)], 0, RESET);

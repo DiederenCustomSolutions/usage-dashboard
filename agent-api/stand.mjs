@@ -47,18 +47,20 @@ export function deelIn(rijen) {
     // Within a moment the highest use comes last, then the latest reset. The names only decide which of two equal rows is shown.
     const tekst = d => `${d.rij.bron} ${d.rij.pc}`;
     delen.sort((a, b) => a.tijd - b.tijd || a.pct - b.pct || (a.reset ?? 0) - (b.reset ?? 0) || (tekst(a) < tekst(b) ? -1 : 1));
-    // Every window seen: its reset, last figure and whether it was used. The chosen row decides which one is running.
+    // Every window that gave a figure: its reset, last figure and whether it was used.
     const vensters = [];
-    let loopt = null;
+    // nieuwste: the latest reset any row named; that window is the running one, also when a row of an older one was chosen.
+    let nieuwste = null, vorig = null;
     for (let i = 0, eind; i < delen.length; i = eind) {
         const { tijd } = delen[i];
         for (eind = i + 1; eind < delen.length && delen[eind].tijd === tijd;) eind++;
         const samen = delen.slice(i, eind), lengte = vensterLengte(samen[0].rij.venster);
         const plaatsbaar = samen.filter(d => d.reset !== null && (lengte === null || d.reset - tijd <= lengte + MARGE));
         for (const d of samen) d.soort = plaatsbaar.includes(d) ? "oud" : "onbekend";
-        const lopend = plaatsbaar.filter(d => loopt === null || d.reset + KLOKVERSCHIL > tijd);
+        const lopend = plaatsbaar.filter(d => nieuwste === null || d.reset + KLOKVERSCHIL > tijd);
         // Only rows of earlier windows: nothing new about the running one.
-        if (!lopend.some(d => loopt === null || d.reset >= loopt.reset - MARGE)) continue;
+        if (!lopend.some(d => nieuwste === null || d.reset >= nieuwste - MARGE)) continue;
+        nieuwste = Math.max(nieuwste ?? -Infinity, ...lopend.map(d => d.reset));
         // In doubt the highest use, so the room left never looks too good. A reset still to come goes before one that has passed.
         const deel = lopend.findLast(d => d.reset > tijd) ?? lopend.at(-1);
         for (const d of lopend) d.soort = "naast";
@@ -67,14 +69,14 @@ export function deelIn(rijen) {
         const bekend = vensters.findLast(v => Math.abs(v.reset - reset) <= MARGE) ?? vensters.findLast(v => !v.gebruikt && v.reset < reset);
         const venster = bekend ?? { reset, pct: 0, gebruikt: false };
         if (!bekend) vensters.push(venster);
-        Object.assign(deel, { soort: "lopend", gereset: !bekend && loopt !== null && loopt.gebruikt, gedaald: pct < venster.pct,
-            punten: loopt === null ? null : Math.max(0, pct - venster.pct),
+        Object.assign(deel, { soort: "lopend", gereset: !bekend && vorig !== null && vorig.gebruikt, gedaald: pct < venster.pct,
+            punten: vorig === null ? null : Math.max(0, pct - venster.pct),
             oneens: samen.some(d => d.reset !== null && Math.abs(d.reset - reset) > MARGE) ? "bronnen oneens over de reset"
                 : samen.some(d => d.pct !== pct) ? "bronnen oneens over het percentage" : null });
         if (!venster.gebruikt) venster.reset = reset;
         venster.pct = pct;
         venster.gebruikt ||= pct > 0;
-        loopt = venster;
+        vorig = venster;
     }
     return delen;
 }
@@ -85,11 +87,11 @@ const meting = (rij, now) => ({ pct: rij.gebruikt_pct, ...herkomst(rij, now) });
 // The current state of one window: value, time, source, reliability and error code together. The last measurement
 // of the running window counts. A newer one that cannot be placed is shown apart and makes the state unreliable.
 export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
-    const delen = deelIn(rijen), laatste = soort => delen.findLast(deel => deel.soort === soort);
-    const nu = laatste("lopend"), los = laatste("onbekend"), rij = nu?.rij;
-    const gemeten = nu?.tijd, reset = nu?.reset ?? null, recent = delen.filter(deel => gemeten - deel.tijd <= maxMin * MIN);
+    const delen = deelIn(rijen), nu = delen.findLast(deel => deel.soort === "lopend"), rij = nu?.rij;
     // At the same moment it only matters when it says something else.
-    const nieuwer = los && (!nu || los.tijd > gemeten || (los.tijd === gemeten && los.pct !== nu.pct)) ? meting(los.rij, now) : null;
+    const los = delen.findLast(deel => deel.soort === "onbekend" && !(deel.tijd === nu?.tijd && deel.pct === nu.pct));
+    const gemeten = nu?.tijd, reset = nu?.reset ?? null, recent = delen.filter(deel => gemeten - deel.tijd <= maxMin * MIN);
+    const nieuwer = los && (!nu || los.tijd >= gemeten) ? meting(los.rij, now) : null;
     const voorbij = rij !== undefined && reset <= now, bekend = rij !== undefined && !voorbij;
     const reden = !rij ? "reset onbekend"
         : voorbij ? "reset voorbij"
