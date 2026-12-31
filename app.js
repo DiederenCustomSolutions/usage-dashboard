@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.48.0";
+const APP_VERSION = "0.49.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -2600,6 +2600,7 @@ function renderDashboardProgress() {
     } else if (secMonth) {
         secMonth.style.display = "none";
     }
+    METER_PROVIDERS.forEach(provider => meterStaticCard(provider, now));
 
     } finally {
         // Herstel altijd — ook als er een fout optrad halverwege de functie
@@ -4708,6 +4709,17 @@ function withMeter(pid, syncStatus) {
     if (provider === "chatgpt") delete out.codex;
     if (out.ended) { out.ended = { ...out.ended }; delete out.ended[provider]; }
     return out;
+}
+
+// The fixed cards of a single profile: the same rule as on its tile, only a note when something is off.
+function meterStaticCard(provider, now) {
+    const card = document.getElementById(`card-${provider}`), time = document.getElementById(`sync-time-${provider}`);
+    if (!card || !time) return;
+    const profile = (state.cloudProfiles || {})[state.selectedProfileId], mark = profile && profile.meter;
+    const byMeter = !!mark && mark.provider === provider, note = byMeter ? meterNote(mark, profile.syncStatus[provider], now) : "";
+    if (byMeter) time.innerText = note;
+    time.closest(".sync-status-indicator").style.display = byMeter && !note ? "none" : "flex";
+    card.querySelectorAll(".badge, .btn-sync-now, .sync-status-indicator .fa-circle-check").forEach(el => { el.style.display = byMeter ? "none" : ""; });
 }
 
 const METER_OLD_MS = 60 * 60000;

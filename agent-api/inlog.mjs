@@ -204,5 +204,5 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     tegels.begin();
     // What is off leaves nothing in meta, so the app does not show it either.
     opruimer(meters, dienst.kanaal, [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN)]);
-    if (chrome || app || knop) dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
+    if (chrome || app || knop) return dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
 }

@@ -150,10 +150,10 @@ Vier leesadressen op `limieten`, `tegoeden` en `meterstand`, met het lees-token 
 
 | Adres | Parameters (alle optioneel, tenzij anders vermeld) | Antwoord |
 | --- | --- | --- |
-| `GET /v1/quota` | `account`, `dienst`, `venster` | `accounts[]` met `vensters[]`: `gebruikt_pct`, `over_pct`, `reset_op`, `min_tot_reset` |
+| `GET /v1/quota` | `account`, `dienst`, `venster`, `bron` | `accounts[]` met `vensters[]`: `gebruikt_pct`, `over_pct`, `reset_op`, `min_tot_reset` |
 | `GET /v1/pace` | als quota | quota plus `oordeel`, `tijd_over_pct`, `verschil_punten`, `verwacht_bij_reset_pct`, `op_om` |
-| `GET /v1/resets` | `account`, `binnen_uren` (alleen voor `resets`) | `resets[]` op volgorde, `nog_niet_gemeten[]`, `reset_onbekend[]`, `niet_in_abonnement[]`, `tegoeden[]` met verloopdatum, `zonder_cijfer[]` |
-| `GET /v1/trend` | `account` (verplicht), `venster` (`week`), `van` en `tot` (UTC-dagen, laatste 7), `per` (`uur`, `dag`, `week`; standaard `dag`) | `stand`, `perioden[]` en `gaten[]`; hooguit 400 dagen en 750 perioden |
+| `GET /v1/resets` | `account`, `binnen_uren` (alleen voor `resets`), `bron` | `resets[]` op volgorde, `nog_niet_gemeten[]`, `reset_onbekend[]`, `niet_in_abonnement[]`, `tegoeden[]` met verloopdatum, `zonder_cijfer[]` |
+| `GET /v1/trend` | `account` (verplicht), `venster` (`week`), `van` en `tot` (UTC-dagen, laatste 7), `per` (`uur`, `dag`, `week`; standaard `dag`), `bron` | `stand`, `perioden[]` en `gaten[]`; hooguit 400 dagen en 750 perioden |
 
 - **Eén stand:** `actueel()` in `stand.mjs` bepaalt per venster de waarde, tijd, bron, betrouwbaarheid en foutcode samen. Quota, pace, resets en `stand` in een trend gebruiken die alle vier.
 - **De resettijd bepaalt het venster**, niet de hoogte van het percentage. Resettijden tot 60 seconden uit elkaar zijn hetzelfde venster (gemeten verschil tussen bronnen: hooguit 5 seconden). Het venster met de nieuwste resettijd loopt nu; daarin geldt de laatste meting op meettijd. **Metingen van hetzelfde moment** worden samen beoordeeld; hun volgorde en bronnaam tellen niet. Noemen ze een andere resettijd of een ander percentage, dan is de stand `betrouwbaar_max_min` minuten niet betrouwbaar en geldt het hoogste verbruik (bij gelijk verbruik de laatste reset), ook in de trend. Een reset die toen al voorbij was, telt alleen als er geen andere is. Komt dat cijfer uit het oudere venster, dan blijft het venster met de nieuwste reset het lopende. Een late meting met een oudere resettijd verandert het cijfer niet; lag die reset toen nog in de toekomst, dan zijn de bronnen het oneens en is de stand `betrouwbaar_max_min` minuten niet betrouwbaar.
@@ -168,9 +168,9 @@ Vier leesadressen op `limieten`, `tegoeden` en `meterstand`, met het lees-token 
 
 ## Meters
 
-`meters.mjs` vraagt de limieten op bij de officiële programma's `codex` en `agy`, zonder Chrome. `POST /v1/meting` met het lees-token is de enige ingang; er is geen timer. De cijfers komen in `limieten` en `tegoeden` met bron `codex-cli` of `agy-cli`. `/v1/quota`, `/v1/pace`, `/v1/resets` en `/v1/trend` lezen ze; `/v1/usage` en `/v1/verloop` nog niet.
+`meters.mjs` vraagt de limieten op bij de officiële programma's `codex` en `agy`, zonder Chrome. Meten gebeurt alleen op verzoek, zonder timer: met `POST /v1/meting`, de verversknop in de app, of `/v1/usage?ververs=1` voor accounts die op hun meter staan. De cijfers komen in `limieten` en `tegoeden` met bron `codex-cli` of `agy-cli`. `/v1/quota`, `/v1/pace`, `/v1/resets` en `/v1/trend` lezen ze; `/v1/usage` en `/v1/verloop` alleen voor accounts met `"bron": "meter"`.
 
-- Meters lopen na elkaar. Een verzoek tijdens een meting krijgt de uitkomst van die meting. Na een geslaagde meting volgt 5 minuten geen nieuwe; een mislukte poging mag meteen opnieuw.
+- Meters lopen na elkaar. Een verzoek tijdens een meting krijgt de uitkomst van die meting, of wacht zijn beurt af als die andere accounts meet. Na een geslaagde meting volgt 5 minuten geen nieuwe; een mislukte poging mag meteen opnieuw.
 - Elk programma draait als tijdelijke systemd-eenheid `usage-meter-<account>-<code>` met een kale omgeving, een eigen profielmap, 30 s (`tijdslimiet_s`, hooguit 120) en 1 GB geheugen. systemd ruimt de eenheid op met alles wat erin startte. Zolang er nog een eenheid van dat account bestaat, start er geen nieuwe. De dienst heeft daarom een systemd-gebruikerssessie nodig (versie 254 of nieuwer).
 - Antwoord: `{ "meters": [{ "account", "dienst", "bron", "uitkomst", "foutcode", "laatst_gelukt" }] }`. `uitkomst` is `gemeten`, `recent` of `mislukt`. Zonder historie volgt HTTP 503 en geen meting.
 
@@ -200,6 +200,25 @@ Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een de
 ```
 
 `node agent-api/meters.mjs proef <config.json>` meet één keer zonder database, ook meters die uit staan, en toont de cijfers, de duur en de `hash` van het ingelogde account. Controleer eerst dat het juiste account is ingelogd (bij Codex ook de juiste werkruimte) en zet die hash dan in `account_hash`.
+
+### Bron per account
+
+```json
+{ "id": "account1", "dienst": "chatgpt", "profiel": "pid-…", "bron": "meter", "meter": "codex-anna" }
+```
+
+`bron` is `chrome` (standaard) of `meter` en bepaalt de tegel, `/v1/usage`, `/v1/quota`, `/v1/pace`, `/v1/resets`, `/v1/trend`, `/v1/verloop` en dus de MCP tegelijk. `meter` is alleen nodig als de meter een ander `account` heeft. Een wijziging geldt na een herstart; terugzetten gaat net zo.
+
+- **Bronnen worden nooit gemengd.** Leidt de meter, dan vult Chrome niets aan, ook niet als meten mislukt. Het cijfer is dan niet betrouwbaar; `onbetrouwbaar_omdat` zegt `meten mislukt: <foutcode>`, `meting te oud`, `reset voorbij` of `nog nooit gemeten`. Trend en tempo rekenen binnen één bron, dus omzetten telt niet als verbruik.
+- **Beide bronnen blijven in de historie.** Vergelijken: `?bron=chrome` of `?bron=meter` op quota, pace, resets en trend; bij `/v1/verloop` de naam zelf (`codex-cli`, `agy-cli`, `api`).
+- Een gekoppelde meter staat niet meer als eigen account in de antwoorden, behalve als je er met `account` om vraagt.
+- Een instelling die niet klopt, staat in het log. Zet pas om als alle extensies minstens 0.49.0 hebben: een oudere toont twee tegels.
+
+### Tegel en verversknop
+
+`tegels.mjs` schrijft na elke meting of login `status/meter-<account>` in Firebase: naam, dienst, percentages, resettijden, tegoeden, meettijd en foutcode. Een gekoppelde meter krijgt pas een tegel als hij leidt en neemt dan de plaats in van het Chrome-cijfer. `tegels.json` naast `config.json` onthoudt welke tegels er staan, zodat uitzetten ze ook wist.
+
+Alleen de verversknop zet `meta.meterRefreshAt`; de server leest daarvan niets dan het getal en antwoordt in `meta.meterAntwoordAt`. Een verzoek telt twee minuten en één keer, met hooguit één ronde per `ververs_vraag_min_s` (120 s) en de vijf minuten hierboven. Wie in Firebase kan schrijven, kan dus hooguit een meting starten binnen die grenzen, of een tegel vervalsen; de historie en de MCP niet. Staan alle meters uit, dan gaat er geen verbinding open en leest de server het verzoek niet.
 
 ## Inloggen via de app
 
@@ -303,6 +322,8 @@ node --test agent-api/test/stand.test.mjs
 node --test agent-api/test/meters.test.mjs      # op Windows alleen de lezers
 node --test agent-api/test/inlog-app.test.mjs   # nagemaakte programma's; op Windows alleen de versleuteling
 node --test agent-api/test/inlog-start.test.mjs # wat aan staat bij de start
+node --test agent-api/test/tegels.test.mjs      # bron per account, tegel en verversknop; nagemaakte meters
+node meetscripts/test-metertegels.cjs [fotomap] # tegels van meters in Edge, met een nagemaakte database
 node meetscripts/test-veilig.cjs                # tekst van buiten, koppeling en inlogsleutel vervangen
 node meetscripts/test-inloggen.cjs [fotomap]    # het scherm in Edge, met een nagemaakte database
 bash agent-api/test/test-usage-api-update.sh   # alleen Linux

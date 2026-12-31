@@ -4,6 +4,11 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.49.0] — 2026-12-31
+- Een account met een meter op de server heeft een gewone tegel in de app, direct na het inloggen en met een eerste meting. De verversknop meet ook deze accounts; de app openen niet. De tegel toont alleen een afwijking: `Measured 3h ago`, `Login expired` of `Measuring failed`.
+- Per account kiest `bron` in `config.json` wat leidt: `chrome` (standaard) of `meter`. Dat geldt voor de tegel, `/v1/…` en de MCP tegelijk. De andere bron vult nooit aan en blijft op te vragen met `?bron=`. Zolang alles op `chrome` staat, veranderen de antwoorden niet.
+- Antwoordt de server niet op de verversknop, dan stopt de app na 90 seconden met wachten en zegt dat. Heeft een nieuwe gebruiker de naam van een bestaande tegel, dan vraagt de app eerst of dat klopt.
+
 ## [0.48.0] — 2026-12-31
 - Een nieuwe gebruiker logt in via de app op telefoon of pc, zonder terminal: "Add user" in het profielmenu, naam, Codex of Antigravity, officiële inlogpagina. Een verlopen login gaat vanaf de tegel. Claude volgt later. Staat het aan, dan toont het profielmenu alleen "Add user" en staan de Chrome-knoppen onder Settings. Standaard uit; eerst `inlog_app` instellen (zie `agent-api/README.md`).
 - Inloggen via een meet-Chrome ("Log in" op een tegel, "Add measuring profile") staat standaard uit en is dan niet zichtbaar. Aanzetten: `chrome_inlog` (zie `agent-api/README.md`). De dienst antwoordt er dan ook echt op; hij wachtte bij de start op zichzelf.
