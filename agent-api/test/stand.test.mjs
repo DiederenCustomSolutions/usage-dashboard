@@ -9,9 +9,11 @@ const NOW = Date.parse("2026-12-31T12:00:00Z"), MIN = 60000, UUR = 60 * MIN, DAG
 const op = ms => new Date(NOW + ms).toISOString().replace("Z", "000Z");
 const rij = (gebruikt_pct, gemeten, reset = null, extra = {}) => ({ account: "a", venster: "week", gebruikt_pct,
     gemeten_op: op(gemeten), reset_op: reset === null ? null : op(reset), pc: "pc1", bron: reset === null ? "codex" : "api", ...extra });
-const stand = (nieuwste, vorige = null, extra = {}) => ({ accounts: [{ id: "a", dienst: "chatgpt", naam: "A" }],
-    vensters: nieuwste ? [{ nieuwste, vorige }] : [], tegoeden: [], meterstand: [], ...extra });
+// rijen: one row, or the rows of one window from old to new.
+const stand = (rijen, extra = {}) => ({ accounts: [{ id: "a", dienst: "chatgpt", naam: "A" }],
+    vensters: rijen ? [[rijen].flat()] : [], tegoeden: [], meterstand: [], ...extra });
 const venster = (functie, ...args) => functie(stand(...args), { now: NOW }).accounts[0].vensters[0];
+const login = [{ pc: "pc1", account: "a", laatst_geprobeerd: op(-MIN), laatst_gelukt: null, foutcode: "login" }];
 
 test("pace: the same verdict as the screen for every whole percent", () => {
     const app = fs.readFileSync(new URL("../../app.js", import.meta.url), "utf8");
@@ -31,7 +33,7 @@ test("window length: plain, per model and per pool; unknown stays unknown", () =
 test("quota: age, source and reliability; a passed reset gives no figure", () => {
     const vers = venster(quota, rij(40, -15 * MIN, DAG));
     assert.deepEqual(vers, { venster: "week", toestand: "gemeten", gebruikt_pct: 40, over_pct: 60, reset_op: "2027-01-01T12:00:00.000Z",
-        min_tot_reset: 1440, gemeten_op: "2026-12-31T11:45:00.000Z", leeftijd_min: 15, bron: "api", pc: "pc1", betrouwbaar: true });
+        min_tot_reset: 1440, gemeten_op: "2026-12-31T11:45:00.000Z", leeftijd_min: 15, bron: "api", pc: "pc1", betrouwbaar: true, foutcode: null });
     assert.equal(venster(quota, rij(40, -15 * MIN - 1, DAG)).betrouwbaar, false);
     const voorbij = venster(quota, rij(40, -5 * MIN, 0));
     assert.deepEqual([voorbij.toestand, voorbij.gebruikt_pct, voorbij.over_pct, voorbij.voor_reset_pct, voorbij.min_tot_reset, voorbij.betrouwbaar],
@@ -43,22 +45,22 @@ test("quota: age, source and reliability; a passed reset gives no figure", () =>
 
 test("quota: a reset from another source only while that window is still running", () => {
     const nieuw = rij(42, -MIN), api = rij(40, -UUR, DAG);
-    const geleend = venster(quota, nieuw, [api, nieuw]);
+    const geleend = venster(quota, [api, nieuw]);
     assert.deepEqual([geleend.gebruikt_pct, geleend.bron, geleend.reset_op, geleend.reset_bron, geleend.reset_gemeten_op],
         [42, "codex", "2027-01-01T12:00:00.000Z", "api", "2026-12-31T11:00:00.000Z"]);
     const ruis = rij(39, -MIN);
-    assert.ok(venster(quota, ruis, [api, ruis]).reset_op, "one point lower is noise");
+    assert.ok(venster(quota, [api, ruis]).reset_op, "one point lower is noise");
     const vroeg = rij(3, -MIN);
-    assert.equal(venster(quota, vroeg, [api, vroeg]).reset_op, null, "reset early: the old time no longer holds");
+    assert.equal(venster(quota, [api, vroeg]).reset_op, null, "reset early: the old time no longer holds");
     const oud = rij(40, -DAG, -UUR);
-    assert.equal(venster(quota, nieuw, [oud, nieuw]).reset_op, null, "that window had ended before this measurement");
+    assert.equal(venster(quota, [oud, nieuw]).reset_op, null, "that window had ended before this measurement");
     const ervoor = rij(41, -2 * UUR);
-    assert.equal(venster(quota, ervoor, [oud, ervoor]).toestand, "gereset, nog niet gemeten");
+    assert.equal(venster(quota, [oud, ervoor]).toestand, "gereset, nog niet gemeten");
 });
 
 test("quota: missing accounts and figures are named, with the latest error code", () => {
     const poging = (pc, tijd, foutcode, gelukt = null) => ({ pc, account: "b", laatst_geprobeerd: op(tijd), laatst_gelukt: gelukt, foutcode });
-    const leeg = stand(rij(1, 0, DAG), null, { meterstand: [poging("p1", -UUR, "timeout"), poging("p2", -MIN, "login")] });
+    const leeg = stand(rij(1, 0, DAG), { meterstand: [poging("p1", -UUR, "timeout"), poging("p2", -MIN, "login")] });
     const [a, b] = quota(leeg, { now: NOW }).accounts;
     assert.equal(a.laatste_poging, null);
     assert.ok(!("melding" in a));
@@ -90,7 +92,7 @@ test("pace: forecast through the measurement, and no verdict without a reset", (
 
 test("resets: upcoming in order, others apart, credits with expiry", () => {
     const vensters = [rij(1, 0, 2 * DAG), rij(2, 0, UUR, { venster: "5u" }), rij(3, 0, null, { venster: "week:x" }), rij(4, -DAG, -UUR, { venster: "3p:5u" })]
-        .map(nieuwste => ({ nieuwste, vorige: null }));
+        .map(regel => [regel]);
     const tegoeden = [{ account: "a", aantal: 2, gemeten_op: op(-MIN), bron: "api", pc: null,
         items_json: JSON.stringify([{ title: "Full reset", expiresAt: NOW + DAG }, { title: "Full reset", expiresAt: NOW - DAG }]) }];
     const alles = { ...stand(), vensters, tegoeden };
@@ -102,6 +104,49 @@ test("resets: upcoming in order, others apart, credits with expiry", () => {
     assert.equal(r.tegoeden[0].items[0].verloopt_op, "2027-01-01T12:00:00.000Z");
     assert.deepEqual(resets(alles, { now: NOW, binnenUren: 1 }).resets.map(x => x.venster), ["5u"]);
     assert.equal(resets(stand(), { now: NOW }).tegoeden[0].melding, "geen tegoeden gemeten");
+});
+
+// Every answer about "now" has to come from the same place.
+const alle = (rijen, extra) => {
+    const data = stand(rijen, extra), opties = { now: NOW };
+    const r = resets(data, opties);
+    return [quota(data, opties).accounts[0].vensters[0], pace(data, opties).accounts[0].vensters[0],
+        [...r.resets, ...r.nog_niet_gemeten, ...r.reset_onbekend][0],
+        trend({ rijen, huidig: rijen, meterstand: data.meterstand }, vraag("2026-12-31", "2026-12-31", "dag")).stand];
+};
+const kern = v => [v.gebruikt_pct, v.voor_reset_pct, v.gemeten_op.slice(11, 16), v.bron, v.betrouwbaar, v.foutcode];
+
+test("one current state: a passed reset gives no figure and keeps the error code, in all four answers", () => {
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN)], { meterstand: login })) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, "login"]);
+    // A session that is still running repeats the old figure just after the reset.
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN)])) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, null]);
+    // A source that still names the passed reset says nothing about the new window.
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN, -2 * MIN)])) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, null]);
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(0, -MIN)])) assert.deepEqual(kern(v), [0, undefined, "11:59", "codex", true, null]);
+});
+
+test("one current state: 80, 1, 80 from a session that lags behind stays 1 everywhere", () => {
+    for (const reset of [-8 * MIN, null]) {
+        const rijen = [rij(80, -10 * MIN, reset), rij(1, -6 * MIN, 7 * DAG - 6 * MIN), rij(80, -2 * MIN)];
+        for (const v of alle(rijen)) assert.deepEqual(kern(v), [1, undefined, "11:54", "api", true, null]);
+    }
+});
+
+test("trend: the peak carries its own time and source", () => {
+    const rijen = [rij(98, -3 * UUR, -UUR, { pc: "pc9" }), rij(91, -MIN)];
+    const [dag] = trend({ rijen, huidig: rijen, meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag")).perioden;
+    assert.deepEqual(dag.hoogste, { pct: 98, gemeten_op: "2026-12-31T09:00:00.000Z", leeftijd_min: 180, bron: "api", pc: "pc9" });
+    assert.deepEqual(dag.laatste, { pct: 91, gemeten_op: "2026-12-31T11:59:00.000Z", leeftijd_min: 1, bron: "codex", pc: "pc1" });
+    assert.ok(!("bronnen" in dag) && !("leeftijd_min" in dag));
+});
+
+test("resets: an unreadable expiry in the database does not break the answer", () => {
+    const items = [1e20, -1e20, 1, "morgen", null, NOW + DAG].map(expiresAt => ({ title: "x", expiresAt }));
+    const tegoed = items_json => resets(stand(null, { tegoeden: [{ account: "a", aantal: 6, gemeten_op: op(0), bron: "api", pc: null, items_json }], meterstand: login }), { now: NOW }).tegoeden[0];
+    assert.deepEqual(tegoed(JSON.stringify([...items, null])).items.map(i => [i.verloopt_op, i.verlopen]),
+        [...Array(5).fill([null, null]), ["2027-01-01T12:00:00.000Z", false], [null, null]]);
+    assert.equal(tegoed("{kapot").items, null);
+    assert.equal(tegoed("[]").foutcode, "login");
 });
 
 const punten = rijen => doorloop(rijen).map(stap => stap && (stap.gereset ? `R${stap.punten}` : stap.punten));
@@ -123,19 +168,19 @@ const vraag = (van, tot, per) => ({ now: NOW, account: "a", venster: "week", per
 
 test("trend: gaps stay visible and never become zero; the running period is marked", () => {
     const rijen = [rij(20, -4 * DAG), rij(25, -4 * DAG + UUR), rij(40, -DAG), rij(41, 0)];
-    const t = trend({ vorige: rij(18, -5 * DAG), rijen, laatste: rijen[3], meterstand: [] }, vraag("2026-12-27", "2027-01-02", "dag"));
-    assert.deepEqual(t.perioden.map(p => [p.start.slice(5, 10), p.hoogste_pct, p.verbruikt_punten, p.metingen, !!p.na_gat, !!p.loopt_nog]), [
+    const t = trend({ rijen: [rij(18, -5 * DAG), ...rijen], huidig: rijen, meterstand: [] }, vraag("2026-12-27", "2027-01-02", "dag"));
+    assert.deepEqual(t.perioden.map(p => [p.start.slice(5, 10), p.hoogste?.pct ?? null, p.verbruikt_punten, p.metingen, !!p.na_gat, !!p.loopt_nog]), [
         ["12-27", 25, 7, 2, false, false], ["12-28", null, null, 0, false, false], ["12-29", null, null, 0, false, false],
         ["12-30", 40, 15, 1, true, false], ["12-31", 41, 1, 1, false, true]]);
     assert.deepEqual(t.gaten, [{ van: "2026-12-28T00:00:00.000Z", tot: "2026-12-30T00:00:00.000Z", perioden: 2 }]);
-    assert.deepEqual([t.perioden[0].bronnen, t.laatste_meting.leeftijd_min], [["codex"], 0]);
+    assert.deepEqual([t.perioden[0].hoogste.bron, t.stand.leeftijd_min], ["codex", 0]);
     // Without an earlier measurement the first figure is a level, not consumption.
-    assert.equal(trend({ rijen: [rij(20, 0)], laatste: rijen[3], meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag")).perioden[0].verbruikt_punten, null);
+    assert.equal(trend({ rijen: [rij(20, 0)], huidig: rijen, meterstand: [] }, vraag("2026-12-31", "2026-12-31", "dag")).perioden[0].verbruikt_punten, null);
 });
 
 test("trend: no measurements at all is said out loud", () => {
-    assert.match(trend({ rijen: [], meterstand: [] }, vraag("2026-12-30", "2026-12-31", "dag")).melding, /nooit gemeten/);
-    assert.match(trend({ rijen: [], laatste: rij(1, -30 * DAG), meterstand: [] }, vraag("2026-12-30", "2026-12-31", "dag")).melding, /deze periode/);
+    assert.match(trend({ rijen: [], huidig: [], meterstand: [] }, vraag("2026-12-30", "2026-12-31", "dag")).melding, /nooit gemeten/);
+    assert.match(trend({ rijen: [rij(1, -30 * DAG)], huidig: [rij(1, -30 * DAG)], meterstand: [] }, vraag("2026-12-30", "2026-12-31", "dag")).melding, /deze periode/);
 });
 
 test("trend: whole UTC hours, days and Monday weeks", () => {

@@ -1657,7 +1657,7 @@ test("limits HTTP: late rows are kept, double deliveries do nothing, old answers
         ["5u", "2026-10-29T09:00:00.000000Z", 40, "2026-10-29T12:00:00.000000Z", "test-pc"],
         ["week:fable", "2026-10-29T09:00:00.000000Z", 40, null, "test-pc"]
     ]);
-    const credit = { account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ expiresAt: 1 }] };
+    const credit = { account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ expiresAt: NOW + 86400e3 }] };
     assert.equal((await send("tegoeden", [credit, credit]))[1].nieuw, 1);
     const stand = (tijd, extra) => ({ account: "claude", laatst_geprobeerd: tijd, ...extra });
     assert.equal((await send("meterstand", [stand("2026-10-29T09:00:00Z", { laatst_gelukt: "2026-10-29T09:00:00Z" })]))[1].nieuw, 1);
@@ -1804,7 +1804,7 @@ test("limits HTTP: quota, pace, resets and trend read what the meters and the da
 
     const trend = await json("/v1/trend?account=account2&van=2026-10-27&tot=2026-10-29");
     // 28-10 00:00:00 sharp belongs to the 28th.
-    assert.deepEqual(trend.perioden.map(p => [p.metingen, p.hoogste_pct, p.verbruikt_punten]), [[0, null, null], [1, 20, null], [2, 41, 21]]);
+    assert.deepEqual(trend.perioden.map(p => [p.metingen, p.hoogste?.pct ?? null, p.verbruikt_punten]), [[0, null, null], [1, 20, null], [2, 41, 21]]);
     assert.equal(trend.gaten.length, 1);
     assert.equal((await json("/v1/trend?account=account2&per=uur&van=2026-10-29&tot=2026-10-29")).perioden.length, 11, "no periods in the future");
 });
@@ -1813,9 +1813,20 @@ test("limits HTTP: wrong questions give 400 and never a silent full answer", asy
     const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
     for (const url of ["/v1/quota?acount=claude", "/v1/quota?account=a%20b", "/v1/quota?account=", "/v1/pace?van=2026-10-01", "/v1/resets?binnen_uren=-1",
         "/v1/trend", "/v1/trend?account=claude&per=maand", "/v1/trend?account=claude&van=gisteren", "/v1/trend?account=claude&van=2026-10-29&tot=2026-10-28",
-        "/v1/trend?account=claude&per=uur&van=2026-01-01&tot=2026-10-28"]) {
+        "/v1/trend?account=claude&per=uur&van=2026-01-01&tot=2026-10-28", "/v1/trend?account=claude&per=week&van=2025-01-01&tot=2026-10-28"]) {
         const r = await f.get(url);
         assert.equal(r.status, 400, url);
         assert.ok((await r.json()).fout);
     }
+});
+
+test("limits HTTP: an impossible expiry is refused, and one already stored does not break resets", async t => {
+    const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+    const credit = expiresAt => f.post({ tabel: "tegoeden", protocol: 5, rijen: [{ account: "account2", bron: "codex-cli", gemeten_op: "2026-10-29T09:00:00Z", aantal: 1, items: [{ title: "x", expiresAt }] }] });
+    for (const fout of [1e20, -1e20, 1, NOW + 401 * 86400e3, "2026-11-01"]) assert.equal((await credit(fout)).status, 400, String(fout));
+    for (const goed of [null, NOW - 86400e3, NOW + 30 * 86400e3]) assert.equal((await credit(goed)).status, 200, String(goed));
+    await withDatabase(f.historyFile, db => db.exec(`UPDATE tegoeden SET items_json = '[{"title":"x","expiresAt":1e20}]'`));
+    const response = await f.get("/v1/resets?account=account2");
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).tegoeden[0].items, [{ titel: "x", verloopt_op: null, verlopen: null }]);
 });

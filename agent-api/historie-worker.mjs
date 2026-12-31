@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { utcTijd } from "./utc-tijd.mjs";
+import { pace, quota, resets, terugkijk, trend } from "./stand.mjs";
 
 // The order is also the canonical fingerprint order for a job snapshot.
 const columns = {
@@ -199,15 +200,17 @@ try {
         (account, aantal, items_json, gemeten_op, ontvangen_op, pc, bron)
         SELECT ?, ?, ?, t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
     const limitFields = "account, venster, gebruikt_pct, reset_op, gemeten_op, pc, bron";
-    // Newest = last measured, not last received. At the same moment the row that knows its reset wins.
-    const newestLimit = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ?
-        ORDER BY gemeten_op DESC, reset_op IS NULL, bron LIMIT 1`);
-    const lastReset = db.prepare(`SELECT gemeten_op FROM limieten WHERE account = ? AND venster = ? AND reset_op IS NOT NULL
-        ORDER BY gemeten_op DESC LIMIT 1`);
+    // Oldest first, by measurement time and not by receipt. At the same moment the row that knows its reset comes last and wins.
     const limitRange = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ?
-        AND gemeten_op >= ? AND gemeten_op < ? ORDER BY gemeten_op, reset_op IS NULL, bron`);
+        AND gemeten_op >= ? AND gemeten_op < ? ORDER BY gemeten_op, reset_op IS NOT NULL, bron DESC`);
     const limitBefore = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ? AND gemeten_op < ?
         ORDER BY gemeten_op DESC, reset_op IS NULL, bron LIMIT 1`);
+    const newestLimit = db.prepare("SELECT MAX(gemeten_op) AS op FROM limieten WHERE account = ? AND venster = ?");
+    const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
+    const currentRows = (account, venster) => {
+        const { op } = newestLimit.get(account, venster);
+        return op ? limitRange.all(account, venster, grens(Date.parse(op) - terugkijk(venster)), "9999") : [];
+    };
     const insertAccount = db.prepare("INSERT OR IGNORE INTO accounts (id, dienst) VALUES (?, ?)");
     const setEnded = db.prepare("UPDATE accounts SET beeindigd_op = ? WHERE id = ? AND beeindigd_op IS NOT ?");
     // The latest attempt (with its error) and the latest success are independent: deliveries may arrive late.
@@ -361,25 +364,34 @@ try {
             } else if (message.type === "meterstand") {
                 const rijen = db.prepare("SELECT account, laatst_geprobeerd, laatst_gelukt, foutcode FROM meterstand WHERE pc = ?").all(message.pc);
                 parentPort.postMessage({ id: message.id, result: { rijen } });
-            } else if (message.type === "stand") {
-                const vensters = db.prepare("SELECT DISTINCT account, venster FROM limieten ORDER BY account, venster").all().map(({ account, venster }) => {
-                    const nieuwste = newestLimit.get(account, venster);
-                    const vanaf = nieuwste.reset_op === null ? lastReset.get(account, venster)?.gemeten_op : null;
-                    return { nieuwste, vorige: vanaf ? limitRange.all(account, venster, vanaf, "9999") : null };
-                });
-                parentPort.postMessage({ id: message.id, result: {
-                    vensters, accounts: db.prepare("SELECT * FROM accounts").all(),
-                    tegoeden: db.prepare(`SELECT t.* FROM tegoeden t JOIN (SELECT account, MAX(gemeten_op) AS op FROM tegoeden GROUP BY account) n
-                        ON t.account = n.account AND t.gemeten_op = n.op`).all(),
-                    meterstand: db.prepare("SELECT * FROM meterstand").all()
-                } });
-            } else if (message.type === "trend") {
-                const { account, venster, begin, eind } = message;
-                parentPort.postMessage({ id: message.id, result: {
-                    vorige: limitBefore.get(account, venster, begin), rijen: limitRange.all(account, venster, begin, eind),
-                    laatste: newestLimit.get(account, venster),
-                    meterstand: db.prepare("SELECT * FROM meterstand WHERE account = ?").all(account)
-                } });
+            } else if (message.type === "limieten") {
+                // Calculated here: many rows must not hold up the main thread.
+                const { soort, opties } = message, { account, venster } = opties;
+                let bereken;
+                if (soort === "trend") {
+                    // The run-up decides whether the first row in the period lags behind.
+                    const begin = grens(opties.begin - terugkijk(venster)), ervoor = limitBefore.get(account, venster, begin);
+                    const data = {
+                        rijen: [...(ervoor ? [ervoor] : []), ...limitRange.all(account, venster, begin, grens(opties.eind))],
+                        huidig: currentRows(account, venster),
+                        meterstand: db.prepare("SELECT * FROM meterstand WHERE account = ?").all(account)
+                    };
+                    bereken = () => trend(data, opties);
+                } else {
+                    const data = {
+                        vensters: db.prepare("SELECT DISTINCT account, venster FROM limieten ORDER BY account, venster").all()
+                            .filter(v => account === null || v.account === account).map(v => currentRows(v.account, v.venster)),
+                        accounts: db.prepare("SELECT * FROM accounts").all(),
+                        tegoeden: db.prepare(`SELECT t.* FROM tegoeden t JOIN (SELECT account, MAX(gemeten_op) AS op FROM tegoeden GROUP BY account) n
+                            ON t.account = n.account AND t.gemeten_op = n.op`).all(),
+                        meterstand: db.prepare("SELECT * FROM meterstand").all()
+                    };
+                    bereken = () => ({ quota, pace, resets })[soort](data, opties);
+                }
+                // A calculation error is not a broken database: it must not switch the history off.
+                let result;
+                try { result = bereken(); } catch { result = { rekenfout: true }; }
+                parentPort.postMessage({ id: message.id, result });
             } else if (message.type === "verloop") {
                 const { account = null, sinds = null, max = 500, bron = null } = message;
                 const where = [], args = [];
