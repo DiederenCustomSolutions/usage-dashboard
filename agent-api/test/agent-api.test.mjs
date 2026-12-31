@@ -376,6 +376,16 @@ test("login service: a pid that is not in the list yet is looked up on demand", 
     try { await svc.check(); assert.deepEqual(calls, ["anna"]); assert.match(st.meta.loginLinks["pid-anna-1"].url, /^https:/); } finally { server.close(); }
 });
 
+test("login link: a request with a time far ahead is dropped, not started", async () => {
+    const { createLoginService } = await import("../inlog.mjs");
+    const straks = Date.now() + 30 * 86400000, st = { puts: 0, meta: { schema: 2, loginRequests: { "pid-rob": { at: straks } }, addRequests: { a: { name: "anna", at: straks } } } };
+    const { server } = await fakeMetaDb(st);
+    const calls = [], doe = async n => { calls.push(n); return "https://h.ts.net:8443/" + "f".repeat(64); };
+    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { chrome: true, run: doe, add: doe,
+        profielen: () => ({ profielen: [{ naam: "rob", pid: "pid-rob" }] }) });
+    try { await svc.check(); assert.deepEqual([calls, st.meta.loginRequests, st.meta.addRequests, st.meta.loginLinks, st.meta.addResults], [[], {}, {}, undefined, undefined]); } finally { server.close(); }
+});
+
 test("runForLink accepts tailnet and Funnel links only", async () => {
     const { runForLink } = await import("../inlog.mjs");
     const ok = out => runForLink("x", [], { exec: (c, a, o, cb) => cb(null, out) });

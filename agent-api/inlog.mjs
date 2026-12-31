@@ -135,7 +135,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
                 for (const [field, work] of [["loginRequests", handle], ["addRequests", handleAdd]]) {
                     for (const [key, req] of Object.entries((cur && cur.meta[field]) || {})) {
                         if (!req || typeof req.at !== "number") continue;
-                        if (clock() - req.at > maxAgeMs) {      // stale (e.g. from before a restart): drop it
+                        if (Math.abs(clock() - req.at) > maxAgeMs) {      // stale (e.g. from before a restart) or far ahead: drop it
                             await update(m => { if (m[field]) delete m[field][key]; }).catch(() => {});
                             continue;
                         }

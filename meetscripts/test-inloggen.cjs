@@ -112,6 +112,7 @@ async function main() {
         await js(`location.hash = 'lk=${SLEUTEL}'`);
         await tot(() => js(`inlogSleutel() === '${SLEUTEL}' && !location.href.includes('lk=')`), 'sleutel');
         assert.ok(await js(`inlogSleutelDeel() === '#lk=${SLEUTEL}'`));
+        await tot(() => js('inlog.standOp > 0'), 'the logins are read right away');
 
         // New user, Codex.
         await js("document.getElementById('profiles-sidebar').classList.add('open'); document.getElementById('profiles-sidebar-overlay').classList.add('open')");
@@ -140,7 +141,7 @@ async function main() {
         await laad(basis); await toont('ABCD-12345');
         await antwoord(v.id, { stap: 'controle' }); await toont('Checking');
         await antwoord(v.id, { stap: 'gelukt' }); await toont('Logged in');
-        await tot(() => !meta.inlogAntwoord?.[v.id], 'antwoord opgeruimd');
+        await slaap(400); assert.ok(meta.inlogAntwoord[v.id], 'stays for another tab; the server cleans up');
         await leg('4-gelukt'); await klik('[data-inlog=sluit]'); await weg();
         schrijf({ ...meta, inlogVraag: {} });
 
@@ -216,6 +217,10 @@ async function main() {
         offline = true;
         await js("inlogOpen({ account: 'x', naam: 'b', soort: 'codex' })"); await toont('No connection');
         offline = false;
+        // Reading fails while writing works: nothing is written over the rest.
+        await klik('[data-inlog=sluit]'); await weg(); await slaap(300); stuk = true;
+        await js("inlogOpen({ account: 'x', naam: 'b', soort: 'codex' })"); await toont('No connection');
+        assert.deepEqual([meta.schema, !!meta.inlogStand], [2, true]); stuk = false;
 
         // Pasting the pairing link takes the key along; unpairing forgets it.
         await js("inlogVergeet()"); assert.equal(await js("inlogSleutel()"), null);

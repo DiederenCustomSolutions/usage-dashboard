@@ -367,8 +367,11 @@ test("an expired login is reported with its tile, and gone after logging in agai
     assert.deepEqual(await f.logins(), beeld(true));
     const a = f.toestel();
     await a.start({ account: "antigravity-ben" });
+    // Changed by hand during the login: only the login itself is written.
+    bewaarInConfig(path.join(f.dir, "config.json"), { account: "antigravity-ben", aan: false });
     await a.stuur({ type: "code", code: PLAKCODE });
     await a.stap("gelukt");
+    assert.equal(f.config().meters[0].aan, false);
     await tot(async () => !(await f.logins())[0].verlopen, "weer goed");
     assert.deepEqual(await f.logins(), beeld(false));
 });
@@ -393,6 +396,17 @@ test("restart of the service: a leftover attempt is closed and its folder remove
     assert.ok(fs.existsSync(buiten), "nothing outside our own folder is removed");
     assert.deepEqual(bewaard, ["codex-anna", "codex-b"].map(account => ({ account, oude_map: undefined })));
     assert.deepEqual([meta.inlogVraag, app.lopend()], [{}, 0], "a request from before the restart does not start again");
+});
+
+test("the login in use survives a start that reaches its folder through another path", async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-pad-")), echt = path.join(dir, "echt"), link = path.join(dir, "link"), eenheid = "inlog-proef-pad";
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const naam of ["login-1111111111111111", "login-2222222222222222"]) fs.mkdirSync(path.join(echt, naam), { recursive: true });
+    fs.symlinkSync(echt, link, "junction");
+    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: randomBytes(32).toString("base64url"), eenheid, gebruikt: path.join(dir, "gebruikt.json"),
+        leesMeters: () => [{ account: "codex-anna", soort: "codex", profielmap: path.join(echt, "login-1111111111111111") }], bewaarMeter() {}, instelling: { profielen: link } });
+    await app.begin();
+    assert.deepEqual(fs.readdirSync(echt), ["login-1111111111111111"]);
 });
 
 test("a kept request does not start again after a restart, also when the clock of the phone runs ahead", { timeout: 20000 }, async t => {

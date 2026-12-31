@@ -182,11 +182,15 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         } finally { ruimMap(map); }
     }
 
+    // The same folder can be written in two ways (a link in the path).
+    const echtPad = map => { try { return fs.realpathSync(map); } catch { return path.resolve(map); } };
+    const isOnze = map => path.dirname(echtPad(map)) === echtPad(instelling.profielen);
+
     // Removes a folder, unless a meter in the config uses it (also one that is off or not valid). Unknown: it stays.
     function ruimMap(map) {
         try {
-            if (path.dirname(path.resolve(map)) !== path.resolve(instelling.profielen)) return;
-            if (leesMeters().some(m => m?.profielmap && path.resolve(m.profielmap) === path.resolve(map))) return;
+            if (!isOnze(map)) return;
+            if (leesMeters().some(m => m?.profielmap && echtPad(m.profielmap) === echtPad(map))) return;
             fs.rmSync(map, { recursive: true, force: true });
         } catch { /* left behind, not used; again at the next start */ }
     }
@@ -195,19 +199,22 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
     function ruimOud() {
         for (const { account, oude_map } of lijst()) if (oude_map) {
             ruimMap(oude_map);
-            if (!fs.existsSync(oude_map) || path.dirname(path.resolve(oude_map)) !== path.resolve(instelling.profielen)) bewaarMeter({ account, oude_map: undefined });
+            if (!fs.existsSync(oude_map) || !isOnze(oude_map)) bewaarMeter({ account, oude_map: undefined });
         }
     }
 
     // Every route to a changed login goes through here; nothing can come between magDoor and the one write that counts.
     async function neemOver(poging, meter) {
         const oude_map = lijst().find(m => m.account === meter.account)?.profielmap;
+        // An existing meter keeps the rest as it is in the config now; it may have been changed during the login.
+        const { account, profielmap, account_hash, ingelogd_op, bestandslogin } = meter;
+        const nieuw = oude_map ? { account, profielmap, account_hash, ingelogd_op, bestandslogin } : meter;
         if (geldigeMeters([meter]).length !== 1) mislukt("opslag");
         try { opSchijf(meter.profielmap); } catch { mislukt("opslag"); }
         await meters.vervang(meter, () => {
             magDoor(poging);
             if (lijst().some(m => m.account !== meter.account && m.soort === meter.soort && m.account_hash === meter.account_hash)) mislukt("dubbel");
-            try { bewaarMeter({ ...meter, oude_map }); } catch { mislukt("opslag"); }
+            try { bewaarMeter({ ...nieuw, oude_map }); } catch { mislukt("opslag"); }
         }, () => leesNa(poging));
         try { ruimOud(); } catch { /* again at the next start */ }
     }
