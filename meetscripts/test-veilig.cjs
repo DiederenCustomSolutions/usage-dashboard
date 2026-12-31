@@ -79,7 +79,7 @@ async function main() {
     execFileSync('tar', ['x'], { cwd: oudeApp, input: execFileSync('git', ['archive', oudeCommit], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true }), windowsHide: true });
     const OUD = JSON.parse(fs.readFileSync(path.join(oudeApp, 'manifest.json'), 'utf8')).version;
     let bron = repo;
-    const geschreven = [];
+    const geschreven = []; let verstuurd = '';
     let metaTraag = 0, inlogAan = false;     // does the server handle logging in?
     const nu = Date.now();
     const cijfers = { lastSynced: nu, pctRemaining: 70, pctRemaining5h: 70, pctRemainingWeekly: 55, resetSessionAbsoluteTs: nu + 72e5, resetWeeklyAbsoluteTs: nu + 2e8 };
@@ -92,7 +92,7 @@ async function main() {
             res.setHeader('access-control-allow-origin', '*'); res.setHeader('access-control-allow-headers', '*'); res.setHeader('access-control-allow-methods', '*'); res.setHeader('access-control-expose-headers', 'etag');
             if (req.method === 'OPTIONS') return res.end();
             if (/event-stream/.test(req.headers.accept || '')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.write('event: put\ndata: {}\n\n'); }
-            if (req.method !== 'GET') { geschreven.push(u.pathname); req.resume(); return res.end('{}'); }
+            if (req.method !== 'GET') { geschreven.push(u.pathname); for await (const d of req) verstuurd += d; return res.end('{}'); }
             res.writeHead(200, { 'content-type': 'application/json', etag: 'e' });
             if (metaTraag && u.pathname.endsWith('/meta.json')) await slaap(metaTraag);
             return res.end(JSON.stringify(u.pathname.endsWith('/meta.json') ? dicht({ schema: 2, ...(inlogAan ? { inlogStand: { id: 'x', n: 1, iv: '', d: '' } } : {}) }, u.pathname.includes('/ander/') ? 'LT-ANDER' : KEY) : u.pathname.endsWith('/status.json') ? status : null));
@@ -138,6 +138,14 @@ async function main() {
     const mis = [];
     const proef = async (naam, fn) => { if ((alleen && !naam.includes(alleen)) || (zonder && naam.includes(zonder))) return; try { await fn(); console.log('ok   ' + naam); } catch (e) { mis.push(naam); console.log('FAIL ' + naam + '\n     ' + String(e.message).split('\n').slice(0, 14).join('\n     ')); } };
     const koppel = (k, b, extra = '') => `${basis}?key=${k}&bin=${b}&provider=firebase${extra}`;
+    // The login key is no web address: usage-login:?<pairing>#lk=<key>, or without the pairing.
+    const inlogtekst = (k, sleutel = KEY, b = 'proef') => `usage-login:?key=${sleutel}&bin=${b}&provider=firebase#lk=${k}`;
+    const plakt = (tekst, veld) => `(() => {
+        const el = document.getElementById('${veld || ''}') || document.body, dt = new DataTransfer(), klembord = [];
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { klembord.push(t); } } });
+        dt.setData('text/plain', ${JSON.stringify(tekst)}); const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+        el.dispatchEvent(e); return { tegengehouden: e.defaultPrevented, veld: el.value || '', klembord };
+    })()`;
     const zonderSw = 'delete Navigator.prototype.serviceWorker;';
     try {
         const p = await pagina(koppel(KEY, 'proef'), zonderSw);
@@ -188,19 +196,21 @@ async function main() {
         await proef('login key: always asks, also for the first one, and goes with the pairing', async () => {
             const [k1, k2] = ['A', 'B'].map(c => c.repeat(43)), sleutel = () => p.js("localStorage.getItem('lt_inlog_sleutel')");
             const uitleg = ' This device can then log in to accounts. Continue only if you made this link yourself.', koppelvraag = 'Replace the current pairing?';
-            const lk = k => '#lk=' + k, vraag = 'Replace the login key?' + uitleg, eerste = 'Add the login key?' + uitleg;
+            const vraag = 'Replace the login key?' + uitleg, eerste = 'Add the login key?' + uitleg;
             const stap = async (wat, antwoord, doe, na, vraagt) => {
                 ja = antwoord; vragen.length = 0; await doe(); for (let i = 0; i < 100 && vragen.length < vraagt.length; i++) await slaap(50); await slaap(300);
                 assert.deepEqual([await sleutel(), vragen.map(v => v.replace(/\n/g, ' ')), await p.js('location.href')], [na, vraagt, basis], wat);
             };
-            const qr = k => p.js(`handleQRResult('${koppel(KEY, 'proef', lk(k))}')`);
-            const plak = k => p.js(`document.getElementById('pairing-input-url').value = '${koppel(KEY, 'proef', lk(k))}'; document.getElementById('btn-submit-pairing-url').click()`);
-            const wegen = k => [['link', () => p.ga(koppel(KEY, 'proef', lk(k)))], ['open tab', () => p.ga(basis + lk(k))], ['QR', () => qr(k)], ['pasted', () => plak(k)]];
-            // QR and paste reload the page a second later: wait for that, so an answer that is not expected is seen.
-            const herladen = async wat => { if (wat === 'QR' || wat === 'pasted') await slaap(1800); };
+            const wegen = k => [['QR', () => p.js(`handleQRResult('${inlogtekst(k)}')`)], ['QR with only the key', () => p.js(`handleQRResult('usage-login:#lk=${k}')`)],
+                ['pasted', () => p.js(plakt(inlogtekst(k), 'inlog-plak'))], ['pasted, only the key', () => p.js(plakt('usage-login:#lk=' + k, 'inlog-plak'))], ['pasted outside a field', () => p.js(plakt(inlogtekst(k)))]];
+            // An answer that is not expected can come after a reload: wait for that.
+            const herladen = () => slaap(1200);
             await p.js("localStorage.removeItem('lt_inlog_sleutel')"); await p.ga(basis);
-            for (const [wat, doe] of wegen(k1)) await stap('off, ' + wat, true, async () => { await doe(); await herladen(wat); }, null, []);
+            for (const [wat, doe] of wegen(k1)) await stap('off, ' + wat, true, async () => { await doe(); await herladen(); }, null, []);
             inlogAan = true;
+            // Never from an address: a browser keeps that in its history.
+            for (const adres of [koppel(KEY, 'proef', '#lk=' + k1), basis + '#lk=' + k1]) { ja = true; vragen.length = 0; await p.ga(adres); await slaap(500); assert.deepEqual([await sleutel(), vragen, await p.js('sessionStorage.length')], [null, [], 0], 'address'); }
+            await p.js(`handleQRResult('${koppel(KEY, 'proef', '#lk=' + k1)}')`); await herladen(); assert.deepEqual([await sleutel(), vragen], [null, []], 'web link in a QR code');
             await p.ga(basis + '?a'); await stap('dropped while it was off', true, () => p.ga(basis), null, []);
             for (const [wat, doe] of wegen(k1)) {
                 await stap('first, no, ' + wat, false, doe, null, [eerste]);
@@ -209,20 +219,21 @@ async function main() {
                 await stap('first, yes, ' + wat, true, doe, k1, [eerste]);
                 await p.js("localStorage.removeItem('lt_inlog_sleutel')"); await p.ga(basis + '?a'); await p.ga(basis);
             }
-            await stap('first', true, () => p.ga(koppel(KEY, 'proef', lk(k1))), k1, [eerste]);
-            await stap('same', false, () => p.ga(koppel(KEY, 'proef', lk(k1))), k1, []);
+            const plak = tekst => () => p.js(plakt(tekst));
+            await stap('first', true, plak(inlogtekst(k1)), k1, [eerste]);
+            await stap('same', false, plak(inlogtekst(k1)), k1, []);
             await stap('same pairing without a key', false, () => p.ga(koppel(KEY, 'proef')), k1, []);
             for (const [wat, doe] of wegen(k2)) {
                 await stap(wat + ', no', false, doe, k1, [vraag]);
                 await p.ga(basis + '?a'); await p.ga(basis);
-                }
-            await stap('other pairing, no', false, () => p.ga(koppel('LT-ANDER', 'ander', lk(k2))), k1, [koppelvraag]);
+            }
+            await stap('other pairing, no', false, plak(inlogtekst(k2, 'LT-ANDER', 'ander')), k1, [koppelvraag]);
             await p.js("localStorage.setItem('lt_inlog_poging', '{}')");
-            await stap('open tab, yes', true, () => p.ga(basis + lk(k2)), k2, [vraag]);
+            await stap('replace, yes', true, plak(inlogtekst(k2)), k2, [vraag]);
             assert.equal(await p.js("localStorage.getItem('lt_inlog_poging')"), null);
-            await stap('other pairing, also a question for the key', true, () => p.ga(koppel('LT-ANDER', 'ander', lk(k1))), k1, [koppelvraag, eerste]);
+            await stap('other pairing, also a question for the key', true, plak(inlogtekst(k1, 'LT-ANDER', 'ander')), k1, [koppelvraag, eerste]);
             await stap('other pairing without a key', true, () => p.ga(koppel(KEY, 'proef')), null, ['Replace the current pairing?']);
-            await stap('first again', true, () => p.ga(basis + lk(k1)), k1, [eerste]);
+            await stap('first again', true, plak(inlogtekst(k1)), k1, [eerste]);
             await stap('invite, no', false, () => p.ga(koppel('LT-ANDER', 'ander', '&join=1&from=x')), k1, ['Remove the current pairing?']);
             await stap('invite, yes', true, () => p.ga(koppel('LT-ANDER', 'ander', '&join=1&from=x')), null, ['Remove the current pairing?']);
             await p.js('sessionStorage.clear()'); await p.ga(koppel(KEY, 'proef')); assert.equal(await nuGekoppeld(), goed);
@@ -233,7 +244,10 @@ async function main() {
                 // A new device: the service worker takes over the first page and reloads it.
                 const { browserContextId } = await cdp('Target.createBrowserContext');
                 ja = antwoord; vragen.length = 0;
-                const q = await pagina(koppel(KEY, 'proef', '#lk=' + k), '', browserContextId);
+                const q = await pagina(basis, '', browserContextId);
+                await tot(() => q.js('!!navigator.serviceWorker.controller').catch(() => false), 'service worker'); await slaap(500);
+                await q.js(plakt(inlogtekst(k), 'pairing-input-url'));
+                await tot(() => q.js('!!isSyncClient() && inlog.nieuweSleutel !== null').catch(() => false), 'paired');
                 if (!antwoord) { await q.js("location.hash = 'settings-health'"); await q.doe('Page.reload'); }
                 for (let i = 0; i < 160 && !vragen.length; i++) await slaap(50);
                 await slaap(1500);
@@ -250,16 +264,41 @@ async function main() {
             for (const [wat, doe] of wegen) for (const sleutel of ['', '#lk=' + 'E'.repeat(43)]) {
                 const { browserContextId } = await cdp('Target.createBrowserContext');
                 vragen.length = 0;
-                const q = await pagina(basis + '#lk=' + k, zonderSw, browserContextId), lees = () => q.js("localStorage.getItem('lt_inlog_sleutel')");
+                const q = await pagina(basis, zonderSw, browserContextId), lees = () => q.js("localStorage.getItem('lt_inlog_sleutel')");
+                await q.js(plakt('usage-login:#lk=' + k)); await slaap(300); assert.equal(await q.js('sessionStorage.length'), 0, 'only the key: pair first');
+                await q.js(`sessionStorage.setItem('lt_inlog_nieuw', '${k}')`); await q.ga(basis);
                 assert.deepEqual([await q.js('isSyncClient()'), vragen, await lees()], [null, [], null], wat);
                 // Its own link with a key asks about that key.
-                if (sleutel) await q.ga(zonder + sleutel); else await doe(q);
+                if (sleutel) await q.js(plakt(inlogtekst(sleutel.slice(4)))); else await doe(q);
                 for (let i = 0; i < 120 && !(await q.js("inlog.aan === true").catch(() => false)); i++) await slaap(50);
                 await slaap(500);
                 assert.deepEqual([vragen.length, await lees(), await q.js('sessionStorage.length')], sleutel ? [1, sleutel.slice(4), 0] : [0, null, 0], wat);
                 await cdp('Target.disposeBrowserContext', { browserContextId });
                 if (sleutel) break;
             }
+        });
+        await proef('login key: pasting leaves no trace, and #login-key opens the right place', async () => {
+            const k = 'F'.repeat(43); inlogAan = true; ja = true;
+            const waar = q => q.js("[document.activeElement.id, !!document.activeElement.offsetParent, location.href].join(' ')");
+            for (const [gekoppeld, veld] of [[false, 'pairing-input-url'], [true, 'inlog-plak']]) for (const open of [false, true]) {
+                const { browserContextId } = await cdp('Target.createBrowserContext');
+                const q = await pagina(gekoppeld ? koppel(KEY, 'proef') : basis, zonderSw, browserContextId);
+                if (open) await q.js("location.hash = 'login-key'"); else await q.ga('about:blank').catch(() => {}), await q.ga(basis + '#login-key');
+                await tot(async () => await waar(q) === `${veld} true ${basis}`, veld + ' in view').catch(async e => { throw new Error(e.message + ': ' + await waar(q)); });
+                vragen.length = 0;
+                const gevolg = await q.js(plakt(inlogtekst(k), veld));
+                assert.deepEqual(gevolg, { tegengehouden: true, veld: '', klembord: [''] }, 'not in the field, clipboard emptied');
+                await tot(() => q.js(`localStorage.getItem('lt_inlog_sleutel') === '${k}'`).catch(() => false), 'key');
+                assert.equal(vragen.length, 1);
+                assert.ok(!(await q.js("document.documentElement.outerHTML")).includes(k), 'not on the page');
+                // The code for the camera has no key; the other one is no web address.
+                await q.js("window.__qr = []; const echt = pairingQrSvg; pairingQrSvg = u => { window.__qr.push(u); return echt(u); }; document.getElementById('client-pair-phone').open = true");
+                await tot(() => q.js('window.__qr.length === 2'), 'two codes');
+                const codes = await q.js('window.__qr'); assert.ok(codes[0].startsWith('https://') && !/lk=/.test(codes[0])); assert.equal(codes[1], inlogtekst(k));
+                await cdp('Target.disposeBrowserContext', { browserContextId });
+            }
+            // Other text: an ordinary paste, the clipboard stays.
+            assert.deepEqual(await p.js(plakt('gewone tekst', 'inlog-plak')), { tegengehouden: false, veld: '', klembord: [] });
         });
         await proef('login links: only our own server', async () => {
             const uit = await p.js(`(() => {
@@ -351,6 +390,22 @@ async function main() {
             await e.sluit();
         });
         await proef('no errors in the page', () => assert.deepEqual(fouten, []));
+        await proef('login key: not in the browser history and not in the database', async () => {
+            const k = 'G'.repeat(43), q = await pagina(basis, zonderSw); inlogAan = true; ja = true;
+            for (const doe of [() => q.js(plakt(inlogtekst(k))), () => q.js(`handleQRResult('${inlogtekst(k)}')`)]) {
+                await q.js('localStorage.clear(); sessionStorage.clear()'); await q.ga(basis + '#login-key'); await doe();
+                await tot(() => q.js(`localStorage.getItem('lt_inlog_sleutel') === '${k}'`).catch(() => false), 'key');
+            }
+            await slaap(1500);
+            await cdp('Browser.close').catch(() => {}); await klaar;
+            const { DatabaseSync } = require('node:sqlite'), db = new DatabaseSync(path.join(profiel, 'Default', 'History'), { readOnly: true });
+            const adressen = db.prepare('SELECT url FROM urls').all().map(r => r.url).filter(u => u.startsWith(basis)); db.close();
+            assert.ok(adressen.some(u => u.endsWith('#login-key')), 'the history was read');
+            assert.deepEqual(adressen.filter(u => u.includes(k)), []);
+            assert.ok(geschreven.length, 'something was written'); assert.ok(!verstuurd.includes(k));
+            const leesbaar = [...verstuurd.matchAll(/"data":"([^"]+)"/g)].map(m => { const sl = Buffer.from(KEY); return Buffer.from(m[1], 'base64').map((x, i) => x ^ sl[i % sl.length]).toString(); });
+            assert.ok(leesbaar.length && !leesbaar.join().includes(k), 'also not behind the pairing key');
+        });
     } finally {
         edge.kill(); await klaar; server.closeAllConnections(); server.close();
         for (let i = 0; i < 20; i++) try { for (const m of [profiel, oudeApp]) fs.rmSync(m, { recursive: true, force: true }); break; } catch { await slaap(200); }

@@ -105,14 +105,13 @@ async function main() {
         assert.deepEqual([await volgorde(), await js("document.getElementById('settings-chrome').hidden")], [eerst, true]);
         await stand([]);
         await tot(() => js("document.getElementById('btn-inlog-nieuw').style.display === ''"), 'knop');
-        await klik('#btn-inlog-nieuw'); await toont('Scan the pairing code again'); await klik('[data-inlog=sluit]'); await weg();
+        await klik('#btn-inlog-nieuw'); await toont('Paste the login link in Settings'); await klik('[data-inlog=sluit]'); await weg();
         assert.equal(meta.inlogVraag, undefined);
 
-        // The link with the key, in the tab that is already open. The key leaves the address bar.
+        // Only the key, scanned inside the app.
         await js('window.confirm = v => { window.__vraag = v; return true; }');
-        await js(`location.hash = 'lk=${SLEUTEL}'`);
-        await tot(() => js(`inlogSleutel() === '${SLEUTEL}' && !location.href.includes('lk=')`), 'sleutel');
-        assert.ok(await js(`inlogSleutelDeel() === '#lk=${SLEUTEL}'`));
+        await js(`handleQRResult('usage-login:#lk=${SLEUTEL}')`);
+        await tot(() => js(`inlogSleutel() === '${SLEUTEL}'`), 'sleutel');
         await tot(() => js('inlog.standOp > 0'), 'the logins are read right away');
 
         // New user, Codex.
@@ -223,9 +222,9 @@ async function main() {
         await js("inlogOpen({ account: 'x', naam: 'b', soort: 'codex' })"); await toont('No connection');
         assert.deepEqual([meta.schema, !!meta.inlogStand], [2, true]); stuk = false;
 
-        // Pasting the pairing link takes the key along; unpairing forgets it.
+        // The code for the scanner in the app pairs and takes the key along; unpairing forgets it.
         await js("inlogVergeet()"); assert.equal(await js("inlogSleutel()"), null);
-        await js(`handleQRResult('index.html?key=${KEY}&bin=proef&provider=firebase#lk=${SLEUTEL}'); window.__oud = true`);
+        await js(`clearMobileSyncClientConfig(); handleQRResult('usage-login:?key=${KEY}&bin=proef&provider=firebase#lk=${SLEUTEL}'); window.__oud = true`);
         assert.equal(await js("JSON.parse(localStorage.getItem('lt_sync_client_config')).binId"), 'proef');
         assert.equal(await js("inlogSleutel()"), null, 'not before a yes');
         await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.confirm = () => true;' });
