@@ -11,6 +11,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decrypt, encrypt } from "./server.mjs";
+import { laadInlogApp, opruimer } from "./inlog-app.mjs";
 import { loadProfielen, byPid, setField, defaultFile, NAAM_RE } from "./profielen.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,7 @@ export async function resolvePids(file = defaultFile()) {
 }
 
 export function createLoginService(config, secrets, { fetchImpl = fetch, run = runInlogLink, runAdd = runAddUser, clock = () => Date.now(),
-    profielen = () => loadProfielen(), resolve = () => resolvePids() } = {}) {
+    profielen = () => loadProfielen(), resolve = () => resolvePids(), app = null, chrome = false } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const metaUrl = `${db}/profiles/${secrets.binId}/meta.json`;
     const minutes = config.inlog_min ?? 30;
@@ -50,7 +51,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
     let busy = false, again = false;
 
     async function readMeta() {
-        const r = await fetchImpl(metaUrl, { headers: { "X-Firebase-ETag": "true" }, cache: "no-store" });
+        const r = await fetchImpl(metaUrl, { headers: { "X-Firebase-ETag": "true" }, cache: "no-store", signal: AbortSignal.timeout(15000) });
         if (!r.ok) throw new Error("http " + r.status);
         const body = await r.json();
         if (!body || !body.data) return null;
@@ -63,7 +64,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
     async function writeMeta(meta, etag) {
         const r = await fetchImpl(metaUrl, {
             method: "PUT", headers: { "Content-Type": "application/json", ...(etag ? { "if-match": etag } : {}) },
-            body: JSON.stringify({ data: encrypt(JSON.stringify(meta), secrets.pairingKey) })
+            body: JSON.stringify({ data: encrypt(JSON.stringify(meta), secrets.pairingKey) }), signal: AbortSignal.timeout(15000)
         });
         if (r.status === 412) return false;
         if (!r.ok) throw new Error("http " + r.status);
@@ -117,18 +118,24 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
         });
     }
 
+    // Logins through the app (inlog-app.mjs) have their own pass: a slow request below must not hold up a code.
+    app?.koppel({ readMeta, update });
+
     // One pass over meta: handles every open request. Safe to call on every stream event.
     async function check() {
+        if (!chrome) return;
         if (busy) { again = true; return; }
         busy = true;
         try {
             do {
                 again = false;
                 const cur = await readMeta().catch(() => null);
+                // The app shows the buttons of this route only when the service says that it is on.
+                if (cur && cur.meta.chromeInlog !== true) await update(m => { m.chromeInlog = true; }).catch(() => {});
                 for (const [field, work] of [["loginRequests", handle], ["addRequests", handleAdd]]) {
                     for (const [key, req] of Object.entries((cur && cur.meta[field]) || {})) {
                         if (!req || typeof req.at !== "number") continue;
-                        if (clock() - req.at > maxAgeMs) {      // stale (e.g. from before a restart): drop it
+                        if (Math.abs(clock() - req.at) > maxAgeMs) {      // stale (e.g. from before a restart) or far ahead: drop it
                             await update(m => { if (m[field]) delete m[field][key]; }).catch(() => {});
                             continue;
                         }
@@ -157,7 +164,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
                         let i;
                         while ((i = buf.indexOf("\n\n")) >= 0) {
                             const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-                            if (/^event:\s*(put|patch)/m.test(ev)) check().catch(() => {});
+                            if (/^event:\s*(put|patch)/m.test(ev)) { check().catch(() => {}); app?.verwerk().catch(() => {}); }
                         }
                     }
                 } catch (e) { if (ctrl.signal.aborted) return; }
@@ -169,5 +176,18 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
         return { close: () => ctrl.abort() };
     }
 
-    return { check, startStream };
+    return { check, startStream, kanaal: { readMeta, update } };
+}
+
+// Called once when the service starts. Fixed order: first decide here, without the database, what is allowed; only then
+// open the stream, and only when something is. A request is never read before that. Measuring does not depend on any of this.
+export async function startInlog({ config, configPath, secrets, meters, log = console }) {
+    let chrome = false;           // the Chrome routes (loginRequests, addRequests): only with their own setting, off by default
+    try { chrome = config.chrome_inlog === true && loadProfielen().profielen.length > 0; } catch { log.error("usage-api: profielen.json is niet leesbaar; inloggen via Chrome staat uit"); }
+    const app = laadInlogApp({ config, configPath, meters });
+    const dienst = createLoginService(config, secrets, { app, chrome });
+    await app?.begin();
+    // What is off leaves nothing in meta, so the app does not show it either.
+    opruimer(meters, dienst.kanaal, [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"])]);
+    if (chrome || app) dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
 }

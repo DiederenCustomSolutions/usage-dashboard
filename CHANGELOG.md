@@ -4,7 +4,10 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
-## Nog niet uitgebracht
+## [0.48.0] — 2026-12-31
+- Een nieuwe gebruiker logt in via de app op telefoon of pc, zonder terminal: "Add user" in het profielmenu, naam, Codex of Antigravity, officiële inlogpagina. Een verlopen login gaat vanaf de tegel. Claude volgt later. Staat het aan, dan toont het profielmenu alleen "Add user" en staan de Chrome-knoppen onder Settings. Standaard uit; eerst `inlog_app` instellen (zie `agent-api/README.md`).
+- Inloggen via een meet-Chrome ("Log in" op een tegel, "Add measuring profile") staat standaard uit en is dan niet zichtbaar. Aanzetten: `chrome_inlog` (zie `agent-api/README.md`). De dienst antwoordt er dan ook echt op; hij wachtte bij de start op zichzelf.
+- Een link of QR-code met een inlogsleutel vraagt altijd eerst om bevestiging, ook de eerste keer. Een andere koppeling of uitnodiging wist de oude inlogsleutel.
 - De usage-api heeft leesadressen voor agents: `/v1/quota`, `/v1/pace`, `/v1/resets` en `/v1/trend`, met leeftijd en bron bij elk cijfer. Pace volgt de regel van het scherm. Bestaande adressen veranderen niet.
 
 ## [0.47.5] — 2026-12-31

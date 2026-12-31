@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
     <meta name="theme-color" content="#0a0e17">
     <meta name="color-scheme" content="dark light">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.47.5">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.48.0">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,7 +23,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.47.5">
+    <link rel="stylesheet" href="style.css?v=0.48.0">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -791,6 +791,9 @@
                     </section>
                     </div>
 
+                    <!-- Expired logins without a tile of their own (lib/inloggen.js) -->
+                    <div class="inlog-tegels" id="inlog-tegels" hidden></div>
+
                     <!-- MULTI-PROFILE GRID (combined "All profiles" view: one card per profile × subscription) -->
                     <div class="dashboard-grid" id="multi-profile-grid" style="display:none;"></div>
 
@@ -1085,6 +1088,11 @@
                                     <div id="client-pair-qr" style="padding:8px;background:#fff;border-radius:4px;display:inline-block;margin-top:8px;"></div>
                                 </details>
                             </div>
+                            <!-- The Chrome route, moved here from the profile menu while login through the app is on (lib/inloggen.js) -->
+                            <div id="settings-chrome" class="glass-panel inlog-chrome" hidden>
+                                <h3><i class="fa-brands fa-chrome"></i> Chrome profiles</h3>
+                                <p class="section-desc">For Claude, Gemini and Z.Ai</p>
+                            </div>
                         </div>
 
                         <!-- DATA ACTIONS -->
@@ -1257,6 +1265,9 @@
             <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-open-onboarding-sidebar">
                 <i class="fa-solid fa-route"></i> Guided setup
             </button>
+            <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-inlog-nieuw" style="display:none;">
+                <i class="fa-solid fa-right-to-bracket"></i> Add user
+            </button>
             <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-open-add-measuring" style="display:none;">
                 <i class="fa-solid fa-server"></i> Add measuring profile
             </button>
@@ -1380,6 +1391,7 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="app.js?v=0.47.5"></script>
+    <script src="lib/inloggen.js?v=0.48.0"></script>
+    <script src="app.js?v=0.48.0"></script>
 </body>
 </html>

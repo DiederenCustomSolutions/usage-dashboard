@@ -201,6 +201,48 @@ Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een de
 
 `node agent-api/meters.mjs proef <config.json>` meet één keer zonder database, ook meters die uit staan, en toont de cijfers, de duur en de `hash` van het ingelogde account. Controleer eerst dat het juiste account is ingelogd (bij Codex ook de juiste werkruimte) en zet die hash dan in `account_hash`.
 
+## Inloggen via de app
+
+Met `inlog_app` in `config.json` log je een Codex- of Antigravity-account in vanuit het dashboard ("Add user", of "Log in" bij een verlopen login). Zonder die instelling staat het uit: de dienst wist bij de start wat er nog van in `meta` staat en het profielmenu is weer zoals eerst. `inlog-app.mjs` start het officiële programma, `lib/inloggen.js` toont de link en de code. Niemand vraagt hier om een wachtwoord en geen token verlaat de server.
+
+```json
+"inlog_app": {
+  "profielen": "/home/agents/usage-meter/profielen",
+  "programmas": { "codex": "/home/agents/usage-meter/bin/codex", "antigravity": "/home/agents/usage-meter/bin/agy" }
+}
+```
+
+Optioneel: `sleutel_bestand` en `tijdslimiet_s` (standaard 900).
+
+**Eénmalig na het instellen:** `node agent-api/inlog-geheim.mjs` maakt de inlogsleutel (bestand, 0600) en toont een link. Herstart de dienst en open de link daarna op een gekoppeld apparaat. Andere apparaten krijgen de sleutel via de QR-code "Pair phone" in Settings; een gewone uitnodigingslink bevat hem niet. Stuur zo'n link niet via mail of chat: wie hem heeft, kan een login starten. De app vraagt bij elke sleutel om bevestiging, ook bij de eerste en langs elke weg (link, open tabblad, QR, plakken). Zeg alleen ja als je de link zelf hebt gemaakt; anders bewaart de app niets. Staat `inlog_app` uit, dan neemt de app geen sleutel aan: open de link opnieuw als het aan staat.
+
+**Beveiliging**
+- De sleutel (256 bit, willekeurig) staat in de link achter `#`. Een browser stuurt dat deel nooit naar een server; de sleutel komt dus niet in Firebase.
+- Per poging en richting volgt met HKDF-SHA256 een eigen AES-256-GCM-sleutel. In Firebase staan alleen die versleutelde berichten (`meta.inlogVraag`, `inlogAntwoord`, `inlogStand`). De oude XOR-laag beschermt hier niets.
+- Zonder sleutel start er geen login. De server houdt de toestand van elke poging bij; de app toont die alleen. Een poging werkt één keer, stopt na 15 minuten en is te annuleren. Per account loopt er één tegelijk, in totaal hooguit drie.
+- Direct vóór het vervangen leest de server nog één keer of er is geannuleerd en controleert hij de termijn. Kan hij dat niet lezen, dan blijft de oude login staan.
+- Hergebruik: elk bericht hoort bij één poging, richting en volgnummer. Een oud of dubbel bericht telt niet. `inlog-gebruikt.json` naast `config.json` onthoudt gebruikte pogingen vijf minuten, zodat dit ook na een herstart geldt. Kan dat bestand niet worden geschreven, dan start er geen login.
+- Wie de sleutel later in handen krijgt, kan bewaarde oude berichten lezen; de codes daarin zijn dan verlopen.
+- Wie in Firebase kan schrijven, kan een login storen (berichten wissen of beschadigen), niet starten of lezen. Dat geldt zolang geen vreemde code in de app draait; `index.html` staat alleen eigen scriptbestanden toe.
+- De sleutel staat leesbaar in de opslag van de browser. Andere pagina's op hetzelfde webadres (GitHub Pages van de organisatie) delen die opslag; zet daar alleen vertrouwde pagina's.
+- Links, codes en accountgegevens komen niet in het log.
+
+**Telefoon kwijt.** Alle apparaten delen één inlogsleutel en één koppelsleutel; vervang ze allebei:
+1. Inlogsleutel: wis het sleutelbestand (standaard `inlog-sleutel` naast `config.json`), draai `node agent-api/inlog-geheim.mjs` en herstart de dienst. Vanaf dan start de oude telefoon geen login meer.
+2. Koppelsleutel: zet in de extensie "Mobile sync" uit, kies bij de verbinding Firebase (standaard staat daar npoint) en zet hem weer aan. Dat geeft een nieuwe database-id en koppelsleutel; de oude krijgen geen nieuwe gegevens meer, maar wat er stond blijft voor de oude telefoon leesbaar tot je het in Firebase wist. Koppel de andere Chrome-profielen en de meet-Chromes aan de nieuwe, schrijf `sync.json` opnieuw met `node agent-api/read-sync-key.mjs <debugpoort> ~/.config/usage-api/sync.json` en herstart de dienst.
+3. Haal de telefoon uit het tailnet.
+4. Koppel elk apparaat opnieuw en open daarna de nieuwe inloglink.
+
+**Bestaande login blijft heel.** Elke login draait in een eigen nieuwe map `login-<code>` als systemd-eenheid `usage-inlog-<account>-<code>` en die map verhuist nooit. Welke map geldt, staat op één plek: `profielmap` van de meter in `config.json`. Meldt het programma het juiste account, dan wordt dat bestand in één keer vervangen. Een onderbreking laat dus altijd de oude of de nieuwe login werkend achter; er is niets te herstellen. Vlak voor het vervangen leest de dienst de config opnieuw. Is de meter intussen verwijderd of heeft hij een andere map, of is er bij een nieuw account een meter met die naam bijgekomen, of is de config niet te lezen of heeft een veld de verkeerde vorm, dan stopt de login en blijft de config zoals hij is. Verder wijzigt een login alleen zijn eigen velden. Daarna gaat de oude map weg (`oude_map` onthoudt hem tot dat gelukt is), alleen als de app hem zelf heeft gemaakt (`login-<code>` direct in `profielen`) en geen enkele meter er gelijk aan is, erin ligt of eromheen ligt. Anders blijft hij staan, met één regel in het log; wis hem dan zelf. Een meter die nooit via de app is ingelogd, blijft zoals hij is. Een nieuw account krijgt een meter met `aan: true`, zonder herstart.
+
+**Starten.** De dienst bepaalt eerst zonder database wat aan staat en opent alleen dan een verbinding voor verzoeken. Inloggen via Chrome vraagt `chrome_inlog` en minstens één meetprofiel. Meten hangt hier niet van af.
+
+**Antigravity** bewaart zijn login normaal in de sleutelhanger van de Linux-gebruiker, één voor alle accounts. Een login via de app krijgt daarom `bestandslogin: true` in de config en blijft in zijn eigen map (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`; staat in het programma, niet in de documentatie). Meters zonder dat veld gebruiken de sleutelhanger, precies zoals eerst.
+
+**Codex** vereist dat "device code login" aan staat in de ChatGPT-beveiligingsinstellingen.
+
+**Claude toevoegen:** een dienst in `DIENSTEN` (`inlog-app.mjs`) en `beschikbaar: true` in `lib/inloggen.js`.
+
 ## Herstel van de meet-Chromes
 
 `herstel-meetchromes.sh` start één keer per aanleiding, nooit op een timer:
@@ -212,13 +254,15 @@ Lukt het herstel niet, dan komt er een Telegram-bericht via het profiel `github-
 
 ## Inloglink vanuit het dashboard
 
+Standaard uit. Aanzetten: `"chrome_inlog": true` in `config.json` en de dienst herstarten. Uit betekent dat de dienst `loginRequests` en `addRequests` nooit verwerkt, ook niet bij de start, en dat de app "Log in" en "Add measuring profile" niet toont. **Let op:** deze verzoeken en links gaan door de zwakke oude versleuteling van Firebase. Wie daar kan schrijven, kan zo een inloglink van een meet-Chrome opvragen of een meet-gebruiker laten maken. Zet het alleen aan als dat aanvaardbaar is, en niet samen met `extern: true`.
+
 Een tegel van een uitgelogd account heeft een knop "Log in". Die zet een versleuteld verzoek in `meta.loginRequests`; `usage-api` heeft daarvoor één stream op `meta` (push, geen timer), start `usage-inloglink <profiel>` en zet de link versleuteld in `meta.loginLinks`. De link werkt alleen in het tailnet en 30 minuten. Welk profiel bij welke meet-Chrome hoort, staat in de profielenlijst (hieronder). Handmatig: `usage-inloglink <naam> [minuten] [--tailnet]`.
 
 ## Profielenlijst en nieuwe meet-gebruiker
 
 `~/.config/usage-api/profielen.json` (niet in git; `profielen.example.json` is het begin) is de enige lijst: `naam`, `pid` (wordt na de start ingevuld), `diensten`, `start` (`unit` = systemd `chrome-usage@<naam>`, `script` = `usage-chrome-script.py <naam>`), `debugpoort`, `webpoort` en `extern`. Inloglink, herstel, autoupdate, Kevin-script en de Chrome-unit lezen die; `node profielen.mjs names|get|set|sync-env`.
 
-**Toevoegen:** knop "Add measuring profile" in het dashboard, of `usage-gebruiker-toevoegen <naam> [--extern] [--min N]` (uitvoer: laatste regel is de link). Het maakt de poorten, start de Chrome (altijd met `--password-store=basic`), zet de koppeling en het pid via DevTools en geeft een inloglink. Standaard is dat een tailnet-link. Maximaal 8 profielen.
+**Toevoegen:** knop "Add measuring profile" in het dashboard (alleen met `chrome_inlog`), of `usage-gebruiker-toevoegen <naam> [--extern] [--min N]` (uitvoer: laatste regel is de link). Het maakt de poorten, start de Chrome (altijd met `--password-store=basic`), zet de koppeling en het pid via DevTools en geeft een inloglink. Standaard is dat een tailnet-link. Maximaal 8 profielen.
 
 **Publieke link (Funnel), alleen als je het bewust aanzet:** een profiel met `extern: true` (niet de standaard; `--extern` bij het toevoegen, of `node profielen.mjs set <naam> extern true|false`) krijgt een https-link via `tailscale funnel` op poort 8443: token van 64 hex, hooguit 60 minuten, daarna gaat Funnel uit (ook na een crash en bij elke start van de agents-pc). Tijdens de link staat er een inlogscherm van die Chrome op internet; wie de link heeft, kan het gebruiken. Eisen: Funnel moet voor deze node aan staan in het tailnet, en poort 8443 moet vrij zijn. Nieuwe gebruikers, Rob, Raimond en Kevin staan op `extern: false`.
 
@@ -257,5 +301,9 @@ De tegel "Usage by model" krijgt Codex-cijfers langs deze weg: sessielogs op de 
 node --test agent-api/test/agent-api.test.mjs
 node --test agent-api/test/stand.test.mjs
 node --test agent-api/test/meters.test.mjs      # op Windows alleen de lezers
+node --test agent-api/test/inlog-app.test.mjs   # nagemaakte programma's; op Windows alleen de versleuteling
+node --test agent-api/test/inlog-start.test.mjs # wat aan staat bij de start
+node meetscripts/test-veilig.cjs                # tekst van buiten, koppeling en inlogsleutel vervangen
+node meetscripts/test-inloggen.cjs [fotomap]    # het scherm in Edge, met een nagemaakte database
 bash agent-api/test/test-usage-api-update.sh   # alleen Linux
 ```

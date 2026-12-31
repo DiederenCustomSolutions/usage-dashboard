@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.47.5";
+const APP_VERSION = "0.48.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -306,6 +306,7 @@ let state = {
     loginLinks: {},
     // Add measuring profile (v0.35.0): meta.addRequests / meta.addResults, keyed by request id.
     addRequests: {},
+    chromeInlog: false,     // the server handles these two (chrome_inlog); otherwise their buttons are hidden
     addResults: {},
     // Currently selected profile tab (null = all profiles)
     selectedProfileId: null,
@@ -970,6 +971,8 @@ function mayReplacePairing(current, next, question = "Replace the current pairin
     return !current || !current.pairingKey || samePairing(current, next) || confirm(question);
 }
 
+const otherPairing = (current, next) => !!(current && current.pairingKey && !samePairing(current, next));
+
 function initApp() {
     // 1. Check for sync parameters in URL (for mobile pairing link)
     const urlParams = new URLSearchParams(window.location.search);
@@ -996,6 +999,7 @@ function initApp() {
         showExtensionInviteInstallMessage(inviteUrl);
         return;
     }
+    if (accepted || !config) inlogNeemSleutel(inlogBijStart, accepted && otherPairing(current, config), false, accepted);
 
     const pendingInviteInstallUrl = getPendingInviteInstallUrl();
     if (pendingInviteInstallUrl && !DB.isExtension && !current && !accepted) {
@@ -1132,6 +1136,7 @@ function clearMobileSyncClientConfig() {
         localStorage.removeItem("lt_sync_client_config");
     } catch (e) {}
     CookieStorage.remove("lt_sync_client_config");
+    inlogVergeet();
 }
 
 function showExtensionInviteInstallMessage(inviteUrl) {
@@ -3313,7 +3318,7 @@ function setupEventListeners() {
                     provider = url.searchParams.get("provider");
                 } else {
                     // Try parsing as parameters query string directly
-                    const urlParams = new URLSearchParams(urlVal.includes("?") ? urlVal.split("?")[1] : urlVal);
+                    const urlParams = new URLSearchParams(urlVal.split("#")[0].split("?").pop());
                     key = urlParams.get("key");
                     bin = urlParams.get("bin");
                     provider = urlParams.get("provider");
@@ -3326,7 +3331,9 @@ function setupEventListeners() {
                         provider: provider || "npoint",
                         enabled: true
                     };
-                    if (!mayReplacePairing(isSyncClient(), config)) return;
+                    const current = isSyncClient();
+                    if (!mayReplacePairing(current, config)) return;
+                    inlogNeemSleutel(urlVal, otherPairing(current, config), true);
                     localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
                     CookieStorage.set("lt_sync_client_config", config);
                     
@@ -4711,6 +4718,10 @@ function cs2ReadState(config, metaRead) {
                 loginLinks: meta.loginLinks || {},
                 addRequests: meta.addRequests || {},
                 addResults: meta.addResults || {},
+                chromeInlog: meta.chromeInlog === true,
+                inlogAntwoord: meta.inlogAntwoord || {},   // logins through the app: lib/inloggen.js
+                inlogStand: meta.inlogStand,
+                inlogGelezen: Object.keys(meta).length > 0,   // false: meta could not be read
                 _schema: CS2_SCHEMA
             };
         }
@@ -5648,6 +5659,7 @@ function buildSnapshotCard(provider, profile) {
         <div class="card-stats">
             <div class="sync-status-indicator mb-2"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${onlineSt.color};margin-right:5px;flex-shrink:0;"></span><span>${profile.isMe ? "Tab sync" : "Last seen"}: ${lastSynced}</span>${provider === "chatgpt" ? resetCreditsHTML(profile.id, sync.resetCredits, now) : ""}</div>
             ${errorInfo}
+            ${inlogTegelRegel(profile.id, provider)}
             ${sectionsHTML}
         </div>
     </div>`;
@@ -5679,7 +5691,7 @@ function loginButtonState(pid, now, requests, links) {
 }
 
 function loginButtonsHTML(profile) {
-    if (!loginErrorNeedsLogin(profile.lastError) || !isSyncClient()) return "";
+    if (!state.chromeInlog || !loginErrorNeedsLogin(profile.lastError) || !isSyncClient()) return "";
     const st = loginButtonState(profile.id, Date.now(), state.loginRequests, state.loginLinks);
     const pid = escapeHtmlSafe(profile.id);
     if (st.kind === "pending") return `<button type="button" class="login-btn" disabled><i class="fa-solid fa-spinner fa-spin"></i> Requesting…</button>`;
@@ -5757,7 +5769,9 @@ function renderAddMeasuring() {
     const btn = document.getElementById("btn-open-add-measuring"), panel = document.getElementById("add-measuring-panel");
     if (!btn || !panel) return;
     const cfg = isSyncClient();
-    btn.style.display = cfg && cs2IsFirebase(cfg) ? "" : "none";
+    const aan = state.chromeInlog && cfg && cs2IsFirebase(cfg);
+    btn.style.display = aan ? "" : "none";
+    if (!aan) { panel.style.display = "none"; addMeasuringSig = null; return; }
     const st = addMeasuringState(Date.now(), state.addRequests, state.addResults);
     const sig = st.kind + "|" + (st.url || "") + "|" + (st.error || "");
     if (sig === addMeasuringSig) return;                // keeps what is being typed
@@ -6546,6 +6560,7 @@ function renderMultiProfileCards() {
         renderUsageByModel();
         decorateTilesForArranging(staticGrid);
         renderBlockFabMenu();
+        inlogTekenTegels();
         return;
     }
 
@@ -6584,6 +6599,7 @@ function renderMultiProfileCards() {
     decorateTilesForArranging(multiGrid);
     restoreOpenResetPopover(multiGrid);
     renderBlockFabMenu();
+    inlogTekenTegels();
 
     // Hide-knoppen
     multiGrid.querySelectorAll(".mp-hide").forEach(btn => {
@@ -6836,7 +6852,9 @@ function processNormalizedCloudDoc(doc, syncClient, isManual) {
         state.loginLinks    = doc.loginLinks || {};
         state.addRequests   = doc.addRequests || {};
         state.addResults    = doc.addResults || {};
+        state.chromeInlog   = doc.chromeInlog === true;
         state.cloudClients  = doc.clients || {};
+        inlogVerwerk(doc);
         if (doc.profiles && Object.keys(doc.profiles).length > 0) {
             state.cloudProfiles = mergeNewerProfiles(state.cloudProfiles, doc.profiles);
             state.syncStatus    = aggregateProfileSyncStatus(state.cloudProfiles);
@@ -7625,6 +7643,7 @@ function applyMobileSyncUI() {
                 localStorage.removeItem("lt_sync_client_config");
                 localStorage.removeItem("lt_users");
                 CookieStorage.remove("lt_sync_client_config");
+                inlogVergeet();
                 window.location.reload();
             }
         });
@@ -7671,7 +7690,7 @@ function applyMobileSyncUI() {
             }
             const params = new URLSearchParams({ key: cfg.pairingKey, bin: cfg.binId });
             if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}`);
+            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}${inlogSleutelDeel()}`);
         });
     }
     const devicesBox = document.getElementById("sync-devices-box");
@@ -7812,7 +7831,7 @@ function handleQRResult(rawUrl) {
             bin = url.searchParams.get("bin");
             provider = url.searchParams.get("provider") || "npoint";
         } else {
-            const params = new URLSearchParams(rawUrl.includes("?") ? rawUrl.split("?")[1] : rawUrl);
+            const params = new URLSearchParams(rawUrl.split("#")[0].split("?").pop());
             key = params.get("key");
             bin = params.get("bin");
             provider = params.get("provider") || "npoint";
@@ -7824,7 +7843,9 @@ function handleQRResult(rawUrl) {
         }
 
         const config = { pairingKey: key, binId: bin, provider, enabled: true };
-        if (!mayReplacePairing(isSyncClient(), config)) return;
+        const current = isSyncClient();
+        if (!mayReplacePairing(current, config)) return;
+        inlogNeemSleutel(rawUrl, otherPairing(current, config), true);
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
 

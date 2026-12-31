@@ -263,7 +263,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: meters.meet, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: meters.meet, meters, close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -539,10 +539,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     // the service does not depend on Tailscale being up before it starts.
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
-    // Login links on request: one stream on meta (push); nothing runs without a request.
-    const { loadProfielen } = await import("./profielen.mjs");
-    if (loadProfielen().profielen.length) {
-        const { createLoginService } = await import("./inlog.mjs");
-        createLoginService(config, secrets).startStream({ onState: st => console.log(`login stream ${st}`) });
-    }
+    // Logging in on request (inlog.mjs decides what is on). Not awaited: inlog.mjs imports this file, so both would wait for each other forever.
+    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters }))
+        .catch(() => console.error("usage-api: inloggen kon niet starten; meten gaat door"));
 }

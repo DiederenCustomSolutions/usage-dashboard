@@ -16,7 +16,7 @@ const STOPTIJD_S = 2;
 const GEHEUGEN = "1G"; // twice the measured peak of about 0.5 GB
 const MAX_UITVOER = 1024 * 1024;
 
-class MeterFout extends Error {
+export class MeterFout extends Error {
     constructor(code) { super(code); this.code = code; }
 }
 const eis = (ok, code = "onleesbaar") => { if (!ok) throw new MeterFout(code); };
@@ -112,12 +112,14 @@ export function leesAgy({ code, stdout, stderr }, nu) {
 const systemctl = (...args) => new Promise((resolve, reject) => execFile("/usr/bin/systemctl", ["--user", ...args],
     { timeout: (STOPTIJD_S * 2 + 2) * 1000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
 // A unit exists until its cgroup is empty (--collect). Also finds one from before a restart of the service.
-const bestaat = async meter => !!(await systemctl("list-units", "--all", "--plain", "--no-legend", `usage-meter-${meter.account}-????????.service`)).trim();
+const bestaat = async (meter, soort) => !!(await systemctl("list-units", "--all", "--plain", "--no-legend", `${soort}-${meter.account}-????????.service`)).trim();
+// Stops every unit of one kind, for example logins that a restart of the service left behind.
+export const stopEenheden = soort => systemctl("stop", `${soort}-*.service`);
 
-async function isOpgeruimd(meter, eenheid) {
+async function isOpgeruimd(meter, soort, eenheid) {
     try {
         for (let poging = 0; poging < 10; poging++) {
-            if (!await bestaat(meter)) return true;
+            if (!await bestaat(meter, soort)) return true;
             if (!poging) await systemctl("stop", eenheid).catch(() => { /* already gone, or the next check tells */ });
             else await new Promise(resolve => setTimeout(resolve, 200));
         }
@@ -126,23 +128,26 @@ async function isOpgeruimd(meter, eenheid) {
 }
 
 // gesprek(regel, schrijf) handles one output line and returns true when the conversation is complete.
-async function draai(meter, args, opties = {}) {
+// For a login (inlog-app.mjs): eenheid = kind of unit, tekst = plain lines on both output streams and as input,
+// a conversation that lasts until the program ends. meter.signaal = AbortSignal to cancel.
+export async function draai(meter, args, opties = {}) {
+    const soort = opties.eenheid ?? "usage-meter";
     let bezet;
     try {
         fs.accessSync(meter.programma, fs.constants.X_OK);
-        bezet = await bestaat(meter);
+        bezet = await bestaat(meter, soort);
     } catch { throw new MeterFout("start"); }
     eis(!bezet, "niet-gestopt");
-    const eenheid = `usage-meter-${meter.account}-${randomBytes(4).toString("hex")}.service`;
+    const eenheid = `${soort}-${meter.account}-${randomBytes(4).toString("hex")}.service`;
     const uitkomst = await voerUit(meter, eenheid, args, opties).catch(error => error instanceof MeterFout ? error : new MeterFout("start"));
-    eis(await isOpgeruimd(meter, eenheid), "niet-gestopt");
+    eis(await isOpgeruimd(meter, soort, eenheid), "niet-gestopt");
     if (uitkomst instanceof MeterFout) throw uitkomst;
     return uitkomst;
 }
 
-function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
+function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [], tekst = false }) {
     return new Promise((resolve, reject) => {
-        const tijdslimiet = meter.tijdslimiet_s ?? TIJDSLIMIET_S;
+        const tijdslimiet = meter.tijdslimiet_s ?? TIJDSLIMIET_S, { signaal } = meter;
         const kaal = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: meter.profielmap, ...omgeving };
         const child = spawn("/usr/bin/systemd-run", ["--user", "--pipe", "--wait", "--collect", `--unit=${eenheid}`,
             `--description=Usage meter ${meter.account}`, "--service-type=exec", "--expand-environment=no",
@@ -154,20 +159,23 @@ function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
         child.on("error", () => reject(new MeterFout("start")));
         if (!child.pid) return;
 
-        let stdout = "", stderr = "", rest = "", grootte = 0, reden = null, compleet = false, netjes;
+        let stdout = "", stderr = "", grootte = 0, reden = null, compleet = false, netjes;
         const stop = () => systemctl("stop", eenheid).catch(() => { /* isOpgeruimd checks */ });
         // Only if systemd-run itself hangs; systemd guards the time limit of the program.
         const vangnet = setTimeout(() => { reden ??= "timeout"; child.kill("SIGKILL"); }, (tijdslimiet + STOPTIJD_S * 2 + 2) * 1000);
-        const schrijf = bericht => child.stdin.write(JSON.stringify(bericht) + "\n");
+        const schrijf = bericht => child.stdin.write((tekst ? bericht : JSON.stringify(bericht)) + "\n");
+        const breekAf = () => { reden ??= "geannuleerd"; stop(); };
+        const rest = { true: "", false: "" };
         const ontvang = (deel, isFout) => {
-            if (reden) return;
+            // Cancelled before the unit existed: stop it as soon as it reports itself.
+            if (reden) { if (reden === "geannuleerd") stop(); return; }
             grootte += deel.length;
             if (grootte > MAX_UITVOER) { reden = "onleesbaar"; stop(); return; }
-            if (isFout) { stderr += deel; return; }
-            stdout += deel;
+            if (isFout) stderr += deel; else stdout += deel;
+            if (isFout && !tekst) return;
             if (!gesprek || compleet) return;
-            const regels = (rest + deel).split("\n");
-            rest = regels.pop();
+            const regels = (rest[isFout] + deel).split("\n");
+            rest[isFout] = regels.pop();
             for (const regel of regels) {
                 if (!gesprek(regel, schrijf)) continue;
                 compleet = true;
@@ -178,6 +186,8 @@ function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
         };
         child.stdout.setEncoding("utf8").on("data", deel => ontvang(deel, false));
         child.stderr.setEncoding("utf8").on("data", deel => ontvang(deel, true));
+        signaal?.addEventListener("abort", breekAf, { once: true });
+        if (signaal?.aborted) breekAf();
         child.stdin?.on("error", () => { /* the program stopped early; exit handles it */ });
         const rondAf = code => {
             for (const stroom of child.stdio) stroom?.destroy();
@@ -187,11 +197,12 @@ function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
             // Also after complete output: systemd says the program did not end well.
             else if (resultaat === "timeout") reject(new MeterFout("timeout"));
             else if (resultaat === "oom-kill") reject(new MeterFout("geheugen"));
-            else if (gesprek && !compleet) reject(new MeterFout("programma"));
+            else if (gesprek && !tekst && !compleet) reject(new MeterFout("programma"));
             else resolve({ code, stdout, stderr });
         };
         child.on("exit", code => {
             clearTimeout(vangnet); clearTimeout(netjes);
+            signaal?.removeEventListener("abort", breekAf);
             // A process outside the unit may still hold the output open: read what is there and do not wait for it.
             const laatste = setTimeout(() => rondAf(code), 500);
             child.on("close", () => { clearTimeout(laatste); rondAf(code); });
@@ -199,6 +210,11 @@ function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
         if (gesprek) begin.forEach(schrijf);
     });
 }
+
+// agy keeps its login in the keyring, one per Linux user, so a second account would overwrite the first. A login made
+// through the app (bestandslogin in the config) stays in its own HOME instead; every other meter works as before.
+export const agyOmgeving = meter => ({ AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    ...(meter.bestandslogin === true ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/dev/null" } : {}) });
 
 const soorten = {
     codex: {
@@ -228,7 +244,7 @@ const soorten = {
     antigravity: {
         dienst: "antigravity", bron: "agy-cli",
         async meet(meter) {
-            const omgeving = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+            const omgeving = agyOmgeving(meter);
             const identiteit = leesAgyAccount(await draai(meter, ["login", "--status"], { omgeving }));
             const uitvoer = await draai(meter, ["usage", "--json"], { omgeving });
             return { identiteit, lees: () => leesAgy(uitvoer, Date.now()) };
@@ -236,8 +252,8 @@ const soorten = {
     }
 };
 
-// One measurement; never throws. hash is only for the trial, not for storage or answers.
-async function meetEen(meter) {
+// One measurement; never throws. hash is only for the trial and a login, not for storage or answers.
+export async function meetEen(meter) {
     const { dienst, bron, meet } = soorten[meter.soort];
     const basis = { account: meter.account, dienst, bron };
     let hash;
@@ -270,8 +286,8 @@ export function geldigeMeters(lijst) {
 
 // The one entrance: meet() measures every enabled meter in turn. A request during a run joins that run.
 export function createMeters(lijst, history, { clock = Date.now, pc = os.hostname() } = {}) {
-    const meters = geldigeMeters(lijst).filter(meter => meter.aan === true);
-    let bezig = null;
+    let meters = geldigeMeters(lijst).filter(meter => meter.aan === true);
+    let bezig = null, naRonde = [];
 
     async function bewaar(uitkomst, op) {
         const { account, dienst, bron, foutcode, limieten, tegoeden } = uitkomst;
@@ -309,10 +325,23 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
             uitkomsten.push({ account: meter.account, dienst, bron, uitkomst: foutcode ? "mislukt" : "gemeten",
                 foutcode, laatst_gelukt: foutcode ? vorige : op });
         }
+        for (const fn of naRonde) fn(uitkomsten);
         return { meters: uitkomsten };
     }
 
-    return { meet: () => bezig ??= ronde().finally(() => { bezig = null; }) };
+    // After a login: wissel() writes the config (synchronous, may throw) while no measurement runs, and gives the meter as it is there.
+    // vooraf() is the last look before it and may take time; a measurement that started meanwhile goes first.
+    async function vervang(wissel, vooraf) {
+        do {
+            while (bezig) await bezig.catch(() => {});
+            await vooraf();
+        } while (bezig);
+        const meter = wissel();
+        meters = [...meters.filter(m => m.account !== meter.account), ...(meter.aan === true ? [meter] : [])];
+    }
+
+    return { meet: () => bezig ??= ronde().finally(() => { bezig = null; }), vervang, bijRonde: fn => { naRonde.push(fn); },
+        stand: () => history.meterstand(pc) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
