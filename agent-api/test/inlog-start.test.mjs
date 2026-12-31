@@ -121,7 +121,7 @@ test("a list of measuring profiles that cannot be read does not stop the service
 const SOORTEN = { codex: "wie@example.invalid", antigravity: "wie@example.invalid" };
 async function onderbroken(t, soort, stap) {
     const account = `${soort}-p${process.pid}s${stap}`, wie = SOORTEN[soort], f = await opstelling(t);
-    const oud = path.join(f.dir, "profielen", account);
+    const oud = path.join(f.dir, "profielen", "login-0000000000000000");   // as an earlier login left it
     fs.mkdirSync(oud); fs.writeFileSync(path.join(oud, "login"), wie);
     f.zet("nep.cjs", NEP); fs.chmodSync(f.pad("nep.cjs"), 0o755);
     f.zet("gedrag.json", { wie }); f.zet("akkoord", "");

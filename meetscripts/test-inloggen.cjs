@@ -109,6 +109,7 @@ async function main() {
         assert.equal(meta.inlogVraag, undefined);
 
         // The link with the key, in the tab that is already open. The key leaves the address bar.
+        await js('window.confirm = v => { window.__vraag = v; return true; }');
         await js(`location.hash = 'lk=${SLEUTEL}'`);
         await tot(() => js(`inlogSleutel() === '${SLEUTEL}' && !location.href.includes('lk=')`), 'sleutel');
         assert.ok(await js(`inlogSleutelDeel() === '#lk=${SLEUTEL}'`));
@@ -224,9 +225,11 @@ async function main() {
 
         // Pasting the pairing link takes the key along; unpairing forgets it.
         await js("inlogVergeet()"); assert.equal(await js("inlogSleutel()"), null);
-        await js(`handleQRResult('index.html?key=${KEY}&bin=proef&provider=firebase#lk=${SLEUTEL}')`);
+        await js(`handleQRResult('index.html?key=${KEY}&bin=proef&provider=firebase#lk=${SLEUTEL}'); window.__oud = true`);
         assert.equal(await js("JSON.parse(localStorage.getItem('lt_sync_client_config')).binId"), 'proef');
-        assert.equal(await js("inlogSleutel()"), SLEUTEL);
+        assert.equal(await js("inlogSleutel()"), null, 'not before a yes');
+        await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.confirm = () => true;' });
+        await tot(() => js(`!window.__oud && typeof inlogSleutel === 'function' && inlogSleutel() === '${SLEUTEL}'`), 'sleutel na herladen');
 
         const alles = geschreven.join('');
         for (const geheim of [SLEUTEL, 'ABCD-12345', 'openai.com', 'google.com', 'verzonnen/code', 'anna']) assert.ok(!alles.includes(geheim), 'not readable in the database');

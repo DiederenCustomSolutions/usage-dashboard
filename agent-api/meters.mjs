@@ -329,14 +329,14 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
         return { meters: uitkomsten };
     }
 
-    // After a login: wissel() swaps folder and config (synchronous, may throw) while no measurement runs.
+    // After a login: wissel() writes the config (synchronous, may throw) while no measurement runs, and gives the meter as it is there.
     // vooraf() is the last look before it and may take time; a measurement that started meanwhile goes first.
-    async function vervang(meter, wissel, vooraf) {
+    async function vervang(wissel, vooraf) {
         do {
             while (bezig) await bezig.catch(() => {});
             await vooraf();
         } while (bezig);
-        wissel();
+        const meter = wissel();
         meters = [...meters.filter(m => m.account !== meter.account), ...(meter.aan === true ? [meter] : [])];
     }
 

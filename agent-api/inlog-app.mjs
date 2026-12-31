@@ -51,7 +51,8 @@ function breekAf(poging, reden) {
 }
 
 // poging: { id, account, tot, stop, reden, einde, ... }. The server owns this state; the app only shows its answers.
-export function createInlogApp({ meters, sleutel, instelling, leesMeters, accounts = [], bewaarMeter, gebruikt, clock = Date.now, eenheid = instelling.eenheid ?? "usage-inlog" }) {
+export function createInlogApp({ meters, sleutel, instelling, leesMeters, accounts = [], bewaarMeter, gebruikt, clock = Date.now, eenheid = instelling.eenheid ?? "usage-inlog",
+    systeem = { draai, meetEen, stopEenheden, opSchijf } }) {
     const pogingen = new Map();   // by attempt id, until the last answer is written
     const klaar = new Map();      // finished ids: an id works once
     const onverstuurd = new Map(); // last answers that could not be written; tried again on the next stream event
@@ -67,7 +68,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         return { account: meter.account, naam: meter.naam ?? account?.naam ?? meter.account, soort: meter.soort, ...(account?.profiel ? { pid: account.profiel } : {}) };
     };
 
-    function leesGebruikt() { try { return JSON.parse(fs.readFileSync(gebruikt, "utf8")); } catch { return {}; } }
+    function leesGebruikt() { try { return { ...JSON.parse(fs.readFileSync(gebruikt, "utf8")) }; } catch { return {}; } }
     // Before anything starts. An id is kept as long as its request could still count.
     function onthoud(id, n) {
         for (const [oud, op] of Object.entries(eerder)) if (clock() - op > VRAAG_MAX_MS) delete eerder[oud];
@@ -148,16 +149,16 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         if (poging.reden) mislukt(poging.reden);
     }
 
-    async function login(poging, meter) {
+    async function login(poging, begin) {
         const { id, tot } = poging, signaal = poging.stop.signal;
-        const dienst = DIENSTEN[meter.soort];
+        const dienst = DIENSTEN[begin.soort], meter = { ...begin, ...dienst.velden };
         const map = path.join(instelling.profielen, `login-${randomBytes(8).toString("hex")}`);
+        fs.mkdirSync(map, { mode: 0o700 });
         try {
-            fs.mkdirSync(map, { mode: 0o700 });
             dienst.bereidVoor?.(map);
             const stand = {};
             let getoond = false;
-            const uitkomst = await draai({ ...meter, profielmap: map, tijdslimiet_s, signaal }, dienst.args, {
+            const uitkomst = await systeem.draai({ ...meter, profielmap: map, tijdslimiet_s, signaal }, dienst.args, {
                 eenheid, tekst: true, omgeving: dienst.omgeving(map),
                 gesprek(regel, schrijf) {
                     poging.schrijf = schrijf;
@@ -174,47 +175,77 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
 
             // Which account is this? The meter itself tells, in the new folder, before it counts.
             antwoord(id, { stap: "controle" });
-            const { hash } = await meetEen({ ...meter, account: `poging-${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`, profielmap: map, signaal });
+            const { hash } = await systeem.meetEen({ ...meter, account: `poging-${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`, profielmap: map, signaal });
             magDoor(poging);
             if (!hash) mislukt("controle");
             if (meter.account_hash && hash !== meter.account_hash) mislukt("account");
-            await neemOver(poging, { ...meter, profielmap: map, account_hash: hash, ingelogd_op: new Date(clock()).toISOString() });
-        } finally { ruimMap(map); }
+            await neemOver(poging, begin, { ...dienst.velden, profielmap: map, account_hash: hash, ingelogd_op: new Date(clock()).toISOString() });
+        } finally {
+            // Before the write only this attempt knows the folder; from then on the config decides.
+            if (poging.schrijft) ruimMap(map);
+            else try { fs.rmSync(map, { recursive: true, force: true }); } catch { /* again at the next start */ }
+        }
     }
 
-    // The same folder can be written in two ways (a link in the path).
-    const echtPad = map => { try { return fs.realpathSync(map); } catch { return path.resolve(map); } };
-    const isOnze = map => path.dirname(echtPad(map)) === echtPad(instelling.profielen);
+    // Follows links, also when the last part does not exist. Anything else that cannot be read throws: unknown.
+    function echtPad(map) {
+        try { return fs.realpathSync(map); } catch (error) {
+            const boven = path.dirname(map);
+            if (error.code !== "ENOENT" || boven === map) throw error;
+            return path.join(echtPad(boven), path.basename(map));
+        }
+    }
+    const ligtIn = (map, boven) => { const r = path.relative(boven, map); return r !== ".." && !r.startsWith(".." + path.sep) && !path.isAbsolute(r); };
+    // Made by login() below: that name, directly in our own folder, and not a link.
+    const isOnze = map => /^login-[0-9a-f]{16}$/.test(path.basename(map)) && fs.lstatSync(map).isDirectory()
+        && path.dirname(echtPad(map)) === echtPad(instelling.profielen);
+    // Is it the folder of this meter, is that folder in it (also by way of a link in it), or around it?
+    function raakt(meter, map) {
+        if (!meter?.profielmap) return false;
+        const doel = echtPad(map), zijn = echtPad(path.resolve(meter.profielmap));
+        for (let p = path.resolve(meter.profielmap); p !== path.dirname(p); p = path.dirname(p)) if (echtPad(p) === doel) return true;
+        return ligtIn(zijn, doel) || ligtIn(doel, zijn);
+    }
 
-    // Removes a folder, unless a meter in the config uses it (also one that is off or not valid). Unknown: it stays.
+    const meldMap = () => console.error("usage-api: een oude inlogmap is blijven staan; wis hem zelf als niets hem gebruikt");
+    const bestaat = map => { try { return !!fs.lstatSync(map); } catch (error) { return error.code !== "ENOENT"; } };
+
+    // Removes a login folder of our own that no meter in the config touches (also one that is off or not valid).
+    // Unknown: it stays, said in the log (true), and it is tried again at the next start.
     function ruimMap(map) {
         try {
-            if (!isOnze(map)) return;
-            if (leesMeters().some(m => m?.profielmap && echtPad(m.profielmap) === echtPad(map))) return;
-            fs.rmSync(map, { recursive: true, force: true });
-        } catch { /* left behind, not used; again at the next start */ }
+            if (bestaat(map) && isOnze(map) && !leesMeters().some(m => raakt(m, map))) fs.rmSync(map, { recursive: true, force: true });
+            return false;
+        } catch { meldMap(); return true; }
     }
 
     // The folder a meter used before its last login. Only here, when the config names the new one, it goes.
     function ruimOud() {
         for (const { account, oude_map } of lijst()) if (oude_map) {
-            ruimMap(oude_map);
-            if (!fs.existsSync(oude_map) || !isOnze(oude_map)) bewaarMeter({ account, oude_map: undefined });
+            if (ruimMap(oude_map)) continue;
+            const staat = bestaat(oude_map);
+            if (staat) meldMap();
+            if (!staat || !isOnze(oude_map)) bewaarMeter({ account, oude_map: undefined });
         }
     }
 
-    // Every route to a changed login goes through here; nothing can come between magDoor and the one write that counts.
-    async function neemOver(poging, meter) {
-        const oude_map = lijst().find(m => m.account === meter.account)?.profielmap;
-        // An existing meter keeps the rest as it is in the config now; it may have been changed during the login.
-        const { account, profielmap, account_hash, ingelogd_op, bestandslogin } = meter;
-        const nieuw = oude_map ? { account, profielmap, account_hash, ingelogd_op, bestandslogin } : meter;
-        if (geldigeMeters([meter]).length !== 1) mislukt("opslag");
-        try { opSchijf(meter.profielmap); } catch { mislukt("opslag"); }
-        await meters.vervang(meter, () => {
+    // Every route to a changed login goes through here; nothing can come between the checks and the one write that counts.
+    // begin: the meter as it was when the login started. The config of now decides; the login only adds its own fields.
+    async function neemOver(poging, begin, login) {
+        const { account } = begin, { profielmap, account_hash } = login;
+        try { systeem.opSchijf(profielmap); } catch { mislukt("opslag"); }
+        await meters.vervang(() => {
             magDoor(poging);
-            if (lijst().some(m => m.account !== meter.account && m.soort === meter.soort && m.account_hash === meter.account_hash)) mislukt("dubbel");
-            try { bewaarMeter({ ...nieuw, oude_map }); } catch { mislukt("opslag"); }
+            const keur = (nu, nieuw) => {
+                const geldig = geldigeMeters(nu), meter = geldig.find(m => m.account === account);
+                if (!begin.profielmap) { if (nu.some(m => m?.account === account)) mislukt("bestaat"); }
+                else if (nu.filter(m => m?.account === account).length !== 1 || meter?.profielmap !== begin.profielmap || meter.soort !== begin.soort || (meter.account_hash ?? account_hash) !== account_hash) mislukt("gewijzigd");
+                if (geldig.some(m => m.account !== account && m.soort === begin.soort && m.account_hash === account_hash)) mislukt("dubbel");
+                if (geldigeMeters([nieuw]).length !== 1) mislukt("opslag");
+                poging.schrijft = true;
+            };
+            try { return bewaarMeter({ ...(begin.profielmap ? { account } : begin), ...login, oude_map: begin.profielmap }, keur); }
+            catch (error) { throw error instanceof MeterFout ? error : new MeterFout("opslag"); }
         }, () => leesNa(poging));
         try { ruimOud(); } catch { /* again at the next start */ }
     }
@@ -237,8 +268,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         pogingen.set(id, poging);
         try {
             onthoud(id, gelezen);
-            const meter = await wachtOpBeurt(poging, vraag);
-            await login(poging, { ...meter, ...DIENSTEN[meter.soort].velden });
+            await login(poging, await wachtOpBeurt(poging, vraag));
             einde = { stap: "gelukt" };
         } catch (error) { einde = { stap: "fout", fout: error instanceof MeterFout ? error.code : "programma" }; }
         clearTimeout(limiet);
@@ -291,7 +321,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
 
     // Once per start of the service, without the database: stops logins that go on without us and removes unused folders.
     const begin = () => begonnen ??= (async () => {
-        await stopEenheden(eenheid).catch(() => { /* none */ });
+        await systeem.stopEenheden(eenheid).catch(() => { /* none */ });
         try {
             for (const naam of fs.readdirSync(instelling.profielen)) if (/^login-[0-9a-f]{16}$/.test(naam)) ruimMap(path.join(instelling.profielen, naam));
             ruimOud();
@@ -332,20 +362,27 @@ function bewaarEcht(doel) {
 }
 
 // Replaces a file in one step: always the whole old or the whole new one.
-function vervangBestand(doel, inhoud) {
+// oud: what was read from it; if something else is in it by now, that stays.
+function vervangBestand(doel, inhoud, oud) {
     fs.writeFileSync(`${doel}.deel`, inhoud, { mode: 0o600, flush: true });
+    if (oud !== undefined && fs.readFileSync(doel, "utf8") !== oud) { fs.rmSync(`${doel}.deel`); mislukt("gewijzigd"); }
     fs.renameSync(`${doel}.deel`, doel);
 }
 
-// Adds or replaces one meter in config.json, in one step; the rest of the file stays as it is.
-export function bewaarInConfig(configPath, meter) {
-    const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+// Adds or changes one meter in config.json, in one step; the rest of the file stays as it is. Gives the whole meter back.
+// keur(meters now, the whole meter) sees what was just read and may throw; then nothing is written.
+export function bewaarInConfig(configPath, meter, keur) {
+    const oud = fs.readFileSync(configPath, "utf8"), config = JSON.parse(oud);
+    if (!config || typeof config !== "object" || Array.isArray(config)) mislukt("opslag");
     config.meters = [...(config.meters ?? [])];
-    const plek = config.meters.findIndex(m => m?.account === meter.account);
-    if (plek < 0) config.meters.push(meter); else config.meters[plek] = { ...config.meters[plek], ...meter };
-    vervangBestand(configPath, JSON.stringify(config, null, 2) + "\n");
+    const plek = config.meters.findIndex(m => m?.account === meter.account), nieuw = { ...config.meters[plek], ...meter };
+    keur?.([...config.meters], nieuw);
+    if (plek < 0 && !meter.profielmap) return;      // removed in the meantime: not back with half its fields
+    config.meters[plek < 0 ? config.meters.length : plek] = nieuw;
+    vervangBestand(configPath, JSON.stringify(config, null, 2) + "\n", oud);
     // From here on it counts, so nothing below may look like a failure.
     try { bewaarEcht(path.dirname(configPath)); } catch { /* the old or the new file, both are whole */ }
+    return nieuw;
 }
 
 // Removes what a route that is off left in meta. Nothing waits for it and no stream is needed: tried at the start and,
@@ -379,6 +416,6 @@ export function laadInlogApp({ config, configPath, meters }) {
         const sleutel = leesSleutel(path.resolve(path.dirname(configPath), instelling.sleutel_bestand ?? "inlog-sleutel"));
         return createInlogApp({ meters, sleutel, instelling, accounts: config.accounts, gebruikt: path.join(path.dirname(configPath), "inlog-gebruikt.json"),
             leesMeters: () => JSON.parse(fs.readFileSync(configPath, "utf8")).meters ?? [],
-            bewaarMeter: meter => bewaarInConfig(configPath, meter) });
+            bewaarMeter: (...a) => bewaarInConfig(configPath, ...a) });
     } catch { console.error("usage-api: inlog_app is niet goed ingesteld en staat uit"); return null; }
 }

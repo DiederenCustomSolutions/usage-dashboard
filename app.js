@@ -3333,7 +3333,7 @@ function setupEventListeners() {
                     };
                     const current = isSyncClient();
                     if (!mayReplacePairing(current, config)) return;
-                    inlogNeemSleutel(urlVal, otherPairing(current, config));
+                    inlogNeemSleutel(urlVal, otherPairing(current, config), true);
                     localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
                     CookieStorage.set("lt_sync_client_config", config);
                     
@@ -7845,7 +7845,7 @@ function handleQRResult(rawUrl) {
         const config = { pairingKey: key, binId: bin, provider, enabled: true };
         const current = isSyncClient();
         if (!mayReplacePairing(current, config)) return;
-        inlogNeemSleutel(rawUrl, otherPairing(current, config));
+        inlogNeemSleutel(rawUrl, otherPairing(current, config), true);
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
 
