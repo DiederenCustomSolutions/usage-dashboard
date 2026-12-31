@@ -6,7 +6,8 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ## Nog niet uitgebracht
 - Een nieuwe gebruiker logt in via de app op telefoon of pc, zonder terminal: "Add user" in het profielmenu, naam, Codex of Antigravity, officiële inlogpagina. Een verlopen login gaat vanaf de tegel. Claude volgt later. Staat het aan, dan toont het profielmenu alleen "Add user" en staan de Chrome-knoppen onder Settings. Standaard uit; eerst `inlog_app` instellen (zie `agent-api/README.md`).
-- De usage-api opent nu echt de stroom voor inlogverzoeken. De dienst wachtte bij de start op zichzelf, waardoor "Log in" op een tegel en "Add measuring profile" geen antwoord kregen.
+- Inloggen via een meet-Chrome ("Log in" op een tegel, "Add measuring profile") staat standaard uit en is dan niet zichtbaar. Aanzetten: `chrome_inlog` (zie `agent-api/README.md`). De dienst antwoordt er dan ook echt op; hij wachtte bij de start op zichzelf.
+- Een link of QR-code met een andere inlogsleutel vraagt eerst om bevestiging. Een andere koppeling of uitnodiging wist de oude inlogsleutel.
 - Namen en andere gegevens uit de gedeelde database worden overal als gewone tekst getoond. De pagina voert alleen nog eigen scriptbestanden uit.
 - Een koppellink of QR-code vraagt eerst om bevestiging als dit apparaat of dit Chrome-profiel al anders gekoppeld is. Zonder ja blijft de oude koppeling staan.
 - "Open login" opent alleen nog adressen van de eigen agents-pc.
