@@ -122,10 +122,17 @@ if (g.vloed) { const vol = () => { while (process.stdout.write("x".repeat(65536)
 if (g.stopt) process.exit(3);
 if (g.hangt) { process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); }
 else if (process.argv[2] === "app-server") {
+    // volgorde "eerst": both answers, then the error. "daarna": the error, then both answers while systemd stops the unit.
+    const geheugenOp = () => spawn("/usr/bin/python3", ["-c", "bytearray(1200 * 2**20)"], { stdio: "ignore" });
+    const stuk = () => { if (g.fout === "oom-kill") geheugenOp(); setInterval(() => {}, 1000); };
+    const uitgesteld = [];
+    const antwoord = klaar => process.stdout.write(uitgesteld.join(""), klaar);
+    if (g.volgorde) process.on("SIGTERM", () => g.volgorde === "daarna" ? antwoord(() => process.exit(0)) : process.exit(0));
     require("readline").createInterface({ input: process.stdin }).on("line", regel => {
         const { id } = JSON.parse(regel);
         if (id === 1) console.log('{"method":"configWarning","params":{}}\\ngeen json\\n{"id":1,"result":{}}');
-        else if (id) console.log(JSON.stringify(g.antwoorden[id]));
+        else if (id && !g.volgorde) console.log(JSON.stringify(g.antwoorden[id]));
+        else if (id && uitgesteld.push(JSON.stringify(g.antwoorden[id]) + "\\n") === 2) g.volgorde === "eerst" ? antwoord(stuk) : stuk();
     });
 } else {
     const uit = g[process.argv[2]];
@@ -237,6 +244,23 @@ test("measurement: a hanging program is stopped, children included, and the next
     assert.ok(pids.length >= 5);
     assert.deepEqual(pids.filter(leeft), [], "no process left");
     assert.equal(eenheden(), "", "no unit left");
+});
+
+test("measurement: a timeout or oom-kill from systemd wins over complete output, in both orders", linux, async t => {
+    // The memory cases get ample time: on a busy machine the time limit would otherwise come first.
+    for (const [fout, foutcode, tijdslimiet_s] of [["timeout", "timeout", 1], ["oom-kill", "geheugen", 20]]) {
+        const f = await opstelling(t, { meter: { tijdslimiet_s } });
+        for (const volgorde of ["eerst", "daarna"]) {
+            f.zet("codex", { fout, volgorde });
+            assert.deepEqual((await binnen(f.meet(), 25000))[0], [ACC, "mislukt", foutcode], `${fout} ${volgorde}`);
+            assert.deepEqual(await f.rijen(`SELECT account FROM limieten WHERE account = '${ACC}' UNION ALL SELECT account FROM tegoeden`), []);
+            f.klok.nu += 1000;
+        }
+        // Normal end after complete output: measured, and right after a failure, so no five minutes of waiting.
+        f.zet("codex", { fout: null, volgorde: null });
+        assert.deepEqual((await binnen(f.meet(), 25000))[0], GEMETEN[0]);
+    }
+    assert.equal(eenheden(), "");
 });
 
 test("measurement: two requests share one run, programs run one by one, and 5 minutes without a repeat", linux, async t => {

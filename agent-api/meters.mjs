@@ -183,11 +183,11 @@ function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [] }) {
             for (const stroom of child.stdio) stroom?.destroy();
             const resultaat = /^Finished with result: (\S+)$/m.exec(stderr)?.[1];
             if (reden) reject(new MeterFout(reden));
-            else if (compleet) resolve({ code, stdout, stderr });
             else if (!/^Running as unit: /m.test(stderr) || code === 126 || code === 127) reject(new MeterFout("start"));
+            // Also after complete output: systemd says the program did not end well.
             else if (resultaat === "timeout") reject(new MeterFout("timeout"));
             else if (resultaat === "oom-kill") reject(new MeterFout("geheugen"));
-            else if (gesprek) reject(new MeterFout("programma"));
+            else if (gesprek && !compleet) reject(new MeterFout("programma"));
             else resolve({ code, stdout, stderr });
         };
         child.on("exit", code => {
