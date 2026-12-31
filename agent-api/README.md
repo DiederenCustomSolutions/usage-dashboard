@@ -238,7 +238,7 @@ Optioneel: `sleutel_bestand` en `tijdslimiet_s` (standaard 900).
 
 **Eénmalig na het instellen:** `node agent-api/inlog-geheim.mjs` maakt de inlogsleutel (bestand, 0600) en toont hem niet. Herstart daarna de dienst. Zo komt de sleutel op een apparaat:
 - Pc: `node agent-api/inlog-geheim.mjs --link` geeft de inloglink, met de koppeling uit `sync.json` erbij. Roep dat aan vanuit een snelkoppeling die hem alleen op het klembord zet, open `#login-key` van de webapp en plak. De app maakt het klembord daarna leeg.
-- Telefoon: "Add a phone" in Settings toont twee codes. De camera opent de eerste (alleen de koppeling). De tweede is de inloglink; scan die in de app, met "Scan" in Settings. Browsers zonder ingebouwde codelezer (zoals Safari op iPhone) kunnen dat niet; daar moet je hem plakken.
+- Telefoon: "Add a phone" in Settings toont twee codes. De camera opent de eerste (alleen de koppeling). De tweede is de inloglink; scan die in de app, met "Scan" in Settings. Heeft de browser zelf geen codelezer (Safari op iPhone), dan leest de app hem met `lib/jsQR-1.4.0.js`.
 
 De inloglink is tekst (`usage-login:?…#lk=…`) en geen webadres: een browser bewaart een adres in zijn geschiedenis, ook als de pagina het uit de adresbalk haalt, en deelt die met andere apparaten. De app neemt een sleutel uit een webadres daarom niet aan. Stuur de inloglink niet via mail of chat: wie hem heeft, kan een login starten. De app vraagt bij elke sleutel om bevestiging. Zeg alleen ja als je de link zelf hebt gemaakt; anders bewaart de app niets. Staat `inlog_app` uit, dan neemt de app geen sleutel aan.
 

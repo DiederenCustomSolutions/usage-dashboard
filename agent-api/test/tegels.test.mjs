@@ -343,3 +343,22 @@ test("asked to refresh through the API while measuring fails: once per two minut
     f.nu += 2 * MIN; await d.get("/v1/usage?ververs=1");
     assert.equal(f.gemeten.length, 2);
 });
+
+test("the first start of this version with a meter that is already in use: its tile is there, nothing is measured", async t => {
+    const f = await opstelling(t, { accounts: [BEN], meters: [meter("rol", "antigravity"), meter("nieuw", "antigravity")] });
+    f.metingen.rol = { pct: 25 };
+    let d = await f.start();
+    await d.store.meters.meet(["rol"]); await f.meetChrome(d, "pid-b", 20); await d.stop();
+    // "nieuw" logged in with 0.48: that version did not keep the figure of its check.
+    f.nu += 3 * UUR; f.gemeten.length = 0;
+    d = await f.start(); const tegels = f.tegels(d);
+    assert.deepEqual(f.status, {}, "0.48 wrote no tiles");
+    tegels.begin(); await tegels.verwerk();
+    assert.deepEqual([f.gemeten, Object.keys(f.status).sort(), f.meta.meterKnop], [[], ["meter-nieuw", "meter-rol"], true]);
+    const { rol, nieuw } = { rol: f.status["meter-rol"], nieuw: f.status["meter-nieuw"] };
+    assert.deepEqual([rol.syncStatus.antigravity.pctRemaining5h, rol.syncStatus.antigravity.lastSynced, rol.meter.fout], [75, NU, null]);
+    assert.deepEqual([nieuw.syncStatus.antigravity.lastSynced, nieuw.meter.fout], [null, null], "the app says: Not measured yet");
+    assert.equal((await d.get("/v1/usage")).accounts[0].week.gebruikt_pct, 20, "the accounts of Chrome as they were");
+    f.metingen.nieuw = { pct: 5 }; knop(f); await tegels.verwerk();
+    assert.deepEqual([f.gemeten, f.status["meter-nieuw"].syncStatus.antigravity.pctRemaining5h], [["rol", "nieuw"], 95]);
+});

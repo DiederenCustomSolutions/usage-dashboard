@@ -9,6 +9,11 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 - Per account kiest `bron` in `config.json` wat leidt: `chrome` (standaard) of `meter`. Dat geldt voor de tegel, `/v1/…` en de MCP tegelijk. De andere bron vult nooit aan en blijft op te vragen met `?bron=`. Zolang alles op `chrome` staat, veranderen de antwoorden niet, met één uitzondering: had een meter dezelfde naam als een account, dan telden zijn cijfers daar in quota, pace, resets en trend mee. Dat doen ze nu alleen nog met `bron: meter`.
 - Antwoordt de server niet op de verversknop, dan stopt de app na 90 seconden met wachten en zegt dat. Heeft een nieuwe gebruiker de naam van een bestaande tegel, dan vraagt de app eerst of dat klopt.
 
+## [0.48.2] — 2026-12-31
+- Codes scannen werkt nu ook in browsers zonder eigen codelezer, zoals Safari op iPhone, met de camera of een foto. De app laadt daarvoor jsQR 1.4.0 (Apache-2.0) uit de eigen map, en alleen als het nodig is.
+- Scan je op een gekoppelde telefoon de eerste code van "Add a phone", dan vraagt de app om de andere.
+- De camera gaat altijd uit als het scanvenster sluit, ook als de toestemming pas daarna komt of de pagina naar de achtergrond gaat.
+
 ## [0.48.1] — 2026-12-31
 - De inlogsleutel komt niet meer via een webadres op een apparaat, want een browser bewaart en deelt dat adres. Plak de inloglink in Settings of scan hem daar in de app; de vraag vooraf blijft. Na het plakken maakt de app het klembord leeg.
 - "Add a phone" toont een aparte code voor de inlogsleutel, te scannen in de app.
