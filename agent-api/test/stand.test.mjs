@@ -117,7 +117,7 @@ test("one current state: a passed reset gives no figure and keeps the error code
     for (const v of alle([rij(91, -5 * MIN, -2 * MIN)], { meterstand: login })) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, "login"]);
     // Repeated after the reset, without a reset time, with the old one, or lower without one: still no figure.
     for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN)])) assert.deepEqual([...kern(v), v.nieuwer_zonder_reset.pct], [null, 91, "11:55", "api", false, null, 91]);
-    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN, -2 * MIN)])) assert.deepEqual(kern(v), [null, 91, "11:55", "api", false, null]);
+    for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(91, -MIN, -2 * MIN)])) assert.deepEqual(kern(v), [null, 91, "11:59", "api", false, null]);
     for (const v of alle([rij(91, -5 * MIN, -2 * MIN), rij(0, -MIN)])) assert.deepEqual([...kern(v), v.nieuwer_zonder_reset.pct], [null, 91, "11:55", "api", false, null, 0]);
 });
 
@@ -147,6 +147,11 @@ test("one current state: an early reset, mixed sources and seconds of difference
     // A source that still sees an unused window must not make a too low figure certain.
     const uur5 = (...args) => rij(...args, { venster: "5u" });
     for (const v of alle([uur5(2, -10 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(10, -MIN, 290 * MIN)])) assert.equal(v.betrouwbaar, false);
+    // Also when that source reports last, or at the same moment.
+    for (const v of alle([uur5(2, -10 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(10, -3 * MIN, 290 * MIN), uur5(0, -MIN, 299 * MIN)])) assert.equal(v.onbetrouwbaar_omdat, "bronnen oneens over de reset");
+    for (const v of alle([uur5(2, -10 * MIN, 290 * MIN), uur5(0, -MIN, 299 * MIN), uur5(10, -MIN, 290 * MIN)])) assert.equal(v.betrouwbaar, false);
+    // A clock that runs a few minutes ahead, just before the reset.
+    for (const v of alle([uur5(40, -10 * MIN, 2 * MIN), uur5(95, 3 * MIN, 2 * MIN)])) assert.equal(v.gebruikt_pct, 95);
 });
 
 test("one current state: a drop with the same reset time is shown, but not as certain", () => {

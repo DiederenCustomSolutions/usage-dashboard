@@ -6,6 +6,8 @@ const MIN = 60000, UUR = 60 * MIN, DAG = 24 * UUR;
 // Two reset times this close are the same window. Seen in the real history: sources differ by at most 5 seconds,
 // and two windows in use were never less than 3 minutes apart.
 const MARGE = MIN;
+// A pc clock may run this much ahead; the intake accepts the same (MAX_KLOKVERSCHIL_MS in server.mjs).
+const KLOKVERSCHIL = 5 * MIN;
 // Before this part of the window has passed, one rounded percent decides the whole forecast.
 const VROEG = 0.05;
 
@@ -42,7 +44,7 @@ export function deelIn(rijen) {
     return rijen.map(rij => {
         const reset = ms(rij.reset_op), pct = rij.gebruikt_pct, lengte = vensterLengte(rij.venster);
         if (reset === null || (lengte !== null && reset - ms(rij.gemeten_op) > lengte + MARGE)) return { soort: "onbekend" };
-        if (anker !== null && (reset < anker - MARGE || reset <= ms(rij.gemeten_op))) return { soort: "oud" };
+        if (anker !== null && (reset < anker - MARGE || reset + KLOKVERSCHIL <= ms(rij.gemeten_op))) return { soort: "oud" };
         const nieuw = anker === null || reset > anker + MARGE;
         const deel = { soort: "lopend", gereset: nieuw && gebruikt, gedaald: !nieuw && pct < vorig,
             punten: anker === null ? null : nieuw ? pct : Math.max(0, pct - vorig) };
@@ -69,8 +71,8 @@ export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
     const reden = !rij ? "reset onbekend"
         : voorbij ? "reset voorbij"
         : nieuwer ? "nieuwere meting zonder bruikbare resettijd"
-        // A newer measurement names an earlier reset that is still to come: early reset or not, nothing here tells.
-        : rijen.some((r, i) => delen[i].soort === "oud" && ms(r.gemeten_op) > gemeten && ms(r.reset_op) > ms(r.gemeten_op)) ? "bronnen oneens over de reset"
+        // Another recent measurement names an earlier reset that is still to come: early reset or not, nothing here tells.
+        : rijen.some((r, i) => delen[i].soort === "oud" && gemeten - ms(r.gemeten_op) <= recent && ms(r.reset_op) > ms(r.gemeten_op)) ? "bronnen oneens over de reset"
         : now - gemeten > recent ? "meting te oud"
         // A window only fills up: a drop is an early reset or an old figure, and the reset time does not tell which.
         : rijen.some((r, i) => delen[i].gedaald && gemeten - ms(r.gemeten_op) <= recent) ? "gedaald binnen het venster"
