@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.47.4";
+const APP_VERSION = "0.47.5";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -187,7 +187,7 @@ function renderSyncDevices() {
                         : "");
                 rows.push(row(name, c.appVersion, c.lastSeen ? formatTimeAgo(c.lastSeen) : "—", latest));
             });
-            if (!DB.isExtension && pwaDeviceName()) rows[0] = rows[0].replace("This device", `This device · ${escapeHtmlSafe(pwaDeviceName())}`);
+            if (!DB.isExtension && pwaDeviceName()) rows[0] = rows[0].replace("This device", () => `This device · ${escapeHtmlSafe(pwaDeviceName())}`);
 
             const anyOutdated = devices.some(d => deviceVersionBehind(d?.appVersion, latest));
             if (anyOutdated) {
@@ -802,7 +802,7 @@ async function runSelfUpdate() {
         const sameExtension = diskManifest && (me.key ? diskManifest.key === me.key : diskManifest.name === me.name);
         if (!sameExtension) {
             try { await selfUpdateDb("delete"); } catch (e) {}
-            await selfUpdateFail(`<p>The folder <b>${dir.name}</b> is not the folder of this extension (its <code>manifest.json</code> is missing or belongs to something else). Nothing was changed.</p>${SELF_UPDATE_FOLDER_HELP}`);
+            await selfUpdateFail(`<p>The folder <b>${escapeHtmlSafe(dir.name)}</b> is not the folder of this extension (its <code>manifest.json</code> is missing or belongs to something else). Nothing was changed.</p>${SELF_UPDATE_FOLDER_HELP}`);
             return;
         }
 
@@ -816,7 +816,7 @@ async function runSelfUpdate() {
         let isGitCheckout = false;
         try { await dir.getDirectoryHandle(".git"); isGitCheckout = true; } catch (e) {}
         if (isGitCheckout) {
-            await selfUpdateFail(`<p>This extension runs from a <b>git checkout</b> (<b>${dir.name}</b>). Get the new version there with <code>git pull</code> (or wait until Google Drive has synced it), then press the button again — it will then only reload the extension.</p>`);
+            await selfUpdateFail(`<p>This extension runs from a <b>git checkout</b> (<b>${escapeHtmlSafe(dir.name)}</b>). Get the new version there with <code>git pull</code> (or wait until Google Drive has synced it), then press the button again — it will then only reload the extension.</p>`);
             return;
         }
 
@@ -832,7 +832,7 @@ async function runSelfUpdate() {
 
         // 6. File lists of the running and the new release.
         const [targetTree, currentTree] = await Promise.all([fetchReleaseTree(target), fetchReleaseTree(running)]);
-        if (!targetTree) { await selfUpdateFail(`<p>v${target} is on GitHub Pages, but its release tag is not there yet. Try again in a few minutes.</p>`); return; }
+        if (!targetTree) { await selfUpdateFail(`<p>v${escapeHtmlSafe(target)} is on GitHub Pages, but its release tag is not there yet. Try again in a few minutes.</p>`); return; }
         if (!currentTree) { await selfUpdateFail(`<p>Cannot find the release of the version that runs now (v${running}) on GitHub, so local changes cannot be checked. Nothing was changed.</p>`); return; }
 
         // 7. Plan: which files change, and has anyone edited a file by hand? Then stop, write nothing.
@@ -848,7 +848,7 @@ async function runSelfUpdate() {
             else edited.push(path);
         }
         if (edited.length) {
-            await selfUpdateFail(`<p>These files in <b>${dir.name}</b> were changed by hand, so the update would overwrite someone's work:</p><ul>${edited.map(p => `<li><code>${p}</code></li>`).join("")}</ul><p>Nothing was changed.</p>`);
+            await selfUpdateFail(`<p>These files in <b>${escapeHtmlSafe(dir.name)}</b> were changed by hand, so the update would overwrite someone's work:</p><ul>${edited.map(p => `<li><code>${escapeHtmlSafe(p)}</code></li>`).join("")}</ul><p>Nothing was changed.</p>`);
             return;
         }
 
@@ -872,7 +872,7 @@ async function runSelfUpdate() {
         await finishSelfUpdate(running, target);
     } catch (err) {
         console.error("[Self-update]", err);
-        await selfUpdateFail(`<p>${(err && err.message) || err}</p><p>The extension keeps running v${running}.</p>`);
+        await selfUpdateFail(`<p>${escapeHtmlSafe((err && err.message) || err)}</p><p>The extension keeps running v${running}.</p>`);
     } finally {
         selfUpdateBusy = false;
     }
@@ -963,6 +963,13 @@ function isSyncClient() {
     }
 }
 
+const samePairing = (a, b) => a.pairingKey === b.pairingKey && a.binId === b.binId && (a.provider || "npoint") === (b.provider || "npoint");
+
+// Every link or QR code that sets a pairing goes through here: another pairing is only replaced after a yes.
+function mayReplacePairing(current, next, question = "Replace the current pairing?") {
+    return !current || !current.pairingKey || samePairing(current, next) || confirm(question);
+}
+
 function initApp() {
     // 1. Check for sync parameters in URL (for mobile pairing link)
     const urlParams = new URLSearchParams(window.location.search);
@@ -970,37 +977,36 @@ function initApp() {
     const urlBin = urlParams.get("bin");
     const urlProvider = urlParams.get("provider") || "npoint";
     const isInviteJoin = urlParams.get("join") === "1";
-    const pendingInviteInstallUrl = getPendingInviteInstallUrl();
+    const inviteUrl = window.location.href;
+    const current = isSyncClient();
+    const config = urlKey && urlBin ? { pairingKey: urlKey, binId: urlBin, provider: urlProvider, enabled: true } : null;
 
-    if (isInviteJoin && urlKey && urlBin && !DB.isExtension) {
-        const inviteUrl = window.location.href;
-        rememberPendingInviteInstallUrl(inviteUrl);
-        clearMobileSyncClientConfig();
+    if (config) {
+        // The key leaves the address bar, whatever the answer below is.
         const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
         window.history.replaceState({ path: cleanUrl }, "", cleanUrl);
+    }
+    // An invite is for the extension: here it only ends the pairing.
+    const isInvite = isInviteJoin && !DB.isExtension;
+    const accepted = config && mayReplacePairing(current, config, isInvite ? "Remove the current pairing?" : undefined);
+
+    if (accepted && isInvite && !(current && samePairing(current, config))) {
+        rememberPendingInviteInstallUrl(inviteUrl);
+        clearMobileSyncClientConfig();
         showExtensionInviteInstallMessage(inviteUrl);
         return;
     }
 
-    if (pendingInviteInstallUrl && !DB.isExtension) {
-        clearMobileSyncClientConfig();
+    const pendingInviteInstallUrl = getPendingInviteInstallUrl();
+    if (pendingInviteInstallUrl && !DB.isExtension && !current && !accepted) {
         showExtensionInviteInstallMessage(pendingInviteInstallUrl);
         return;
     }
 
-    if (urlKey && urlBin) {
-        const config = {
-            pairingKey: urlKey,
-            binId: urlBin,
-            provider: urlProvider,
-            enabled: true
-        };
+    if (accepted) {
+        clearPendingInviteInstallUrl();
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
-        
-        // Clean URL parameters for a clean experience
-        const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
-        window.history.replaceState({ path: cleanUrl }, "", cleanUrl);
     }
 
     // 2. Check if we are running as a synced mobile client
@@ -1643,7 +1649,7 @@ function renderPsmProfileList() {
         const onlineSt = profileOnlineStatus(p.lastSeen);
         const isMe = id === state.myProfileId;
         const active = state.selectedProfileId === id || (ids.length === 1 && !state.selectedProfileId) ? "active" : "";
-        html += `<button class="psm-profile-item ${active}" data-psm-pid="${id}">
+        html += `<button class="psm-profile-item ${active}" data-psm-pid="${escapeHtmlSafe(id)}">
             <span class="psm-dot" style="background:${onlineSt.color};"></span>
             <span class="psm-name">${escapeHtmlSafe(p.label || id)}</span>
             ${isMe ? `<i class="fa-solid fa-desktop" style="font-size:0.65rem;opacity:0.5;flex-shrink:0;"></i>` : ""}
@@ -2769,14 +2775,14 @@ function renderLogsList() {
             li.className = "log-item";
             li.innerHTML = `
                 <div class="log-item-left">
-                    <span class="model-indicator indicator-${l.model}"></span>
+                    <span class="model-indicator indicator-${escapeHtmlSafe(l.model)}"></span>
                     <div class="log-item-meta">
-                        <span class="model-name">${providerDisplayName(l.model)}</span>
-                        <span class="thread-name">${description}</span>
+                        <span class="model-name">${escapeHtmlSafe(providerDisplayName(l.model))}</span>
+                        <span class="thread-name">${escapeHtmlSafe(description)}</span>
                     </div>
                 </div>
                 <div class="log-item-right">
-                    ${l.model === "claude" && l.tokens > 0 ? `<span class="log-item-tokens">${formatNumber(l.tokens)} t</span>` : ""}
+                    ${l.model === "claude" && l.tokens > 0 ? `<span class="log-item-tokens">${escapeHtmlSafe(formatNumber(l.tokens))} t</span>` : ""}
                     <span class="log-item-time">${formatTimeAgo(l.timestamp)}</span>
                 </div>
             `;
@@ -2802,13 +2808,13 @@ function renderLogsList() {
         let rows = shownLogs.map(l => {
             const noteText = l.note || (l.model === "claude" ? "Automatic token logging" : "Automatic prompt logging");
             return `<tr>
-                <td><input type="checkbox" class="log-checkbox" data-id="${l.id}"></td>
+                <td><input type="checkbox" class="log-checkbox" data-id="${escapeHtmlSafe(l.id)}"></td>
                 <td class="font-mono">${new Date(l.timestamp).toLocaleString("en-GB")}</td>
-                <td><span class="badge badge-${l.model}">${providerDisplayName(l.model)}</span></td>
-                <td>${noteText}</td>
-                <td class="font-mono">${providerUsageText(l)}</td>
+                <td><span class="badge badge-${escapeHtmlSafe(l.model)}">${escapeHtmlSafe(providerDisplayName(l.model))}</span></td>
+                <td>${escapeHtmlSafe(noteText)}</td>
+                <td class="font-mono">${escapeHtmlSafe(providerUsageText(l))}</td>
                 <td>
-                    <button class="btn-text text-red btn-delete-single-log" data-id="${l.id}">
+                    <button class="btn-text text-red btn-delete-single-log" data-id="${escapeHtmlSafe(l.id)}">
                         <i class="fa-solid fa-trash-can"></i>
                     </button>
                 </td>
@@ -3298,24 +3304,29 @@ function setupEventListeners() {
                 // Try parsing as full URL first
                 let key = null;
                 let bin = null;
+                let provider = null;
                 
                 if (urlVal.startsWith("http://") || urlVal.startsWith("https://")) {
                     const url = new URL(urlVal);
                     key = url.searchParams.get("key");
                     bin = url.searchParams.get("bin");
+                    provider = url.searchParams.get("provider");
                 } else {
                     // Try parsing as parameters query string directly
                     const urlParams = new URLSearchParams(urlVal.includes("?") ? urlVal.split("?")[1] : urlVal);
                     key = urlParams.get("key");
                     bin = urlParams.get("bin");
+                    provider = urlParams.get("provider");
                 }
                 
                 if (key && bin) {
                     const config = {
                         pairingKey: key,
                         binId: bin,
+                        provider: provider || "npoint",
                         enabled: true
                     };
+                    if (!mayReplacePairing(isSyncClient(), config)) return;
                     localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
                     CookieStorage.set("lt_sync_client_config", config);
                     
@@ -4857,47 +4868,6 @@ function renderProfileChips(elementId, model) {
     // We laten de container altijd leeg.
     const container = document.getElementById(elementId);
     if (container) container.innerHTML = "";
-    return;
-    // eslint-disable-next-line no-unreachable
-    const profiles = state.cloudProfiles;
-    const profileIds = Object.keys(profiles || {});
-
-    // Niet tonen als er 0 of 1 profiel is (geen meerwaarde)
-    if (profileIds.length <= 1) {
-        container.innerHTML = "";
-        return;
-    }
-
-    const now = Date.now();
-    const staleMs = 6 * 60 * 60 * 1000;
-
-    container.innerHTML = profileIds.map(id => {
-        const p = profiles[id];
-        const age = now - (p.lastSeen || 0);
-        const stale = age > staleMs;
-        const label = p.label || id;
-        const initials = label.split(/[\s\-_]+/).map(w => w[0] || "").join("").toUpperCase().slice(0, 2) || "??";
-
-        let pct = null;
-        if (!stale && p.syncStatus) {
-            if (model === "claude" && p.syncStatus.claude) pct = p.syncStatus.claude.pctRemaining;
-            if (model === "chatgpt" && p.syncStatus.chatgpt) pct = p.syncStatus.chatgpt.pctRemaining5h;
-        }
-
-        let chipClass = "chip-grey";
-        if (pct !== null && pct !== undefined) {
-            if (pct > 50)      chipClass = "chip-green";
-            else if (pct > 20) chipClass = "chip-yellow";
-            else               chipClass = "chip-red";
-        }
-
-        const timeAgo = stale ? "stale" : formatTimeAgo(p.lastSeen);
-        const tooltip = `${label} · ${pct !== null ? pct + "% left" : "no data"} · ${timeAgo}`;
-
-        return `<span class="profile-chip ${chipClass}" title="${tooltip}">
-            <span class="chip-dot"></span>${initials}
-        </span>`;
-    }).join("");
 }
 
 /* ==========================================================================
@@ -5027,15 +4997,15 @@ function renderProfileBar() {
         const now = Date.now();
         allIds.forEach(id => {
             const p = allProfiles[id];
-            const label = p.label || "Profile";
+            const label = escapeHtmlSafe(p.label || "Profile"), pid = escapeHtmlSafe(id);
             const isMe = id === myId;
             const active = state.selectedProfileId === id ? "active" : (allIds.length === 1 ? "active" : "");
             const onlineSt = profileOnlineStatus(p.lastSeen);
             const dotColor = onlineSt.color;
             const stale = (now - (p.lastSeen || 0)) > 6 * 60 * 60 * 1000;
             const title = `${label}${isMe ? " (this device)" : ""} — ${onlineSt.label}`;
-            const deleteBtn = !isMe ? `<span class="ptab-delete" data-del-pid="${id}" title="Remove ${label}" role="button" aria-label="Remove profile">&times;</span>` : "";
-            html += `<button class="profile-tab ${active}" data-pid="${id}" title="${title}">
+            const deleteBtn = !isMe ? `<span class="ptab-delete" data-del-pid="${pid}" title="Remove ${label}" role="button" aria-label="Remove profile">&times;</span>` : "";
+            html += `<button class="profile-tab ${active}" data-pid="${pid}" title="${title}">
                 <span class="ptab-dot" style="background:${dotColor};"></span>${label}${isMe ? " <i class='fa-solid fa-desktop' style='font-size:0.65rem;opacity:0.6;'></i>" : ""}${deleteBtn}
             </button>`;
         });
@@ -5642,7 +5612,7 @@ function buildSnapshotCard(provider, profile) {
 
     return `
     <div class="glass-panel provider-card ${meta.cls}-card mp-card" data-tile-key="${escapeHtmlSafe(tileKey(profile.id, provider))}">
-        <button class="mp-hide" data-mp-pid="${profile.id}" data-mp-provider="${provider}" title="Remove this block from your dashboard">
+        <button class="mp-hide" data-mp-pid="${escapeHtmlSafe(profile.id)}" data-mp-provider="${provider}" title="Remove this block from your dashboard">
             <i class="fa-solid fa-xmark"></i>
         </button>
         <div class="provider-header">
@@ -5652,7 +5622,7 @@ function buildSnapshotCard(provider, profile) {
                     <h3>${meta.name}</h3>
                     <span class="provider-meta">
                         <span class="card-label-display">${escapeHtmlSafe(displayLabel)}${profile.isMe ? " <i class='fa-solid fa-desktop' style='opacity:0.6;font-size:0.7rem;'></i>" : ""}</span>
-                        <button class="card-label-edit-btn" data-mp-pid="${profile.id}" data-mp-provider="${provider}" title="Label aanpassen"><i class="fa-solid fa-pen-to-square"></i></button>
+                        <button class="card-label-edit-btn" data-mp-pid="${escapeHtmlSafe(profile.id)}" data-mp-provider="${provider}" title="Label aanpassen"><i class="fa-solid fa-pen-to-square"></i></button>
                     </span>
                     ${accountLine}
                 </div>
@@ -5690,6 +5660,9 @@ function buildSnapshotCard(provider, profile) {
    zijn stream, start de inloglink van die meet-Chrome en zet de link in meta.loginLinks[pid].
    Dan wordt de knop "Open login" (+ kopieer). De link werkt alleen op apparaten in het tailnet.
    ====================================================================== */
+// The only addresses a login link may have: the agents pc itself, as usage-inloglink makes them (tailnet, or Funnel on 8443).
+const LOGIN_URL_RE = /^(http:\/\/agents-controller\.tail00aec2\.ts\.net:(879\d|8[89]\d\d)\/[0-9a-f]{48}|https:\/\/agents-controller\.tail00aec2\.ts\.net:8443\/[0-9a-f]{64})$/;
+const isLoginUrl = url => typeof url === "string" && LOGIN_URL_RE.test(url);
 const LOGIN_REQUEST_MAX_MS = 5 * 60000;   // zoals usage-api: een oud verzoek telt niet meer
 
 function loginErrorNeedsLogin(err) {
@@ -5699,7 +5672,7 @@ function loginErrorNeedsLogin(err) {
 // Pure: wat de knop toont. Testbaar zonder DOM.
 function loginButtonState(pid, now, requests, links) {
     const link = (links || {})[pid], req = (requests || {})[pid];
-    if (link && link.url && link.until > now) return { kind: "ready", url: link.url };
+    if (link && isLoginUrl(link.url) && link.until > now) return { kind: "ready", url: link.url };
     if (req && now - req.at < LOGIN_REQUEST_MAX_MS && !(link && link.at >= req.at)) return { kind: "pending" };
     if (link && link.error && now - link.at < LOGIN_REQUEST_MAX_MS) return { kind: "failed", error: link.error };
     return { kind: "idle" };
@@ -5741,7 +5714,7 @@ document.addEventListener("click", (e) => {
     const pid = btn.getAttribute("data-login-pid"), act = btn.getAttribute("data-login-act");
     const link = (state.loginLinks || {})[pid];
     if (act === "request") requestLoginLink(pid);
-    else if (link && link.url && link.until > Date.now()) {
+    else if (link && isLoginUrl(link.url) && link.until > Date.now()) {
         if (act === "open") window.open(link.url, "_blank", "noopener");
         else navigator.clipboard.writeText(link.url).then(() => showToast(`<i class="fa-solid fa-copy"></i> Login link copied.`)).catch(() => {});
     }
@@ -5764,7 +5737,7 @@ function addMeasuringState(now, requests, results) {
     const open = Object.values(requests || {}).some(r => r && now - r.at < LOGIN_REQUEST_MAX_MS);
     if (open) return { kind: "pending" };
     const res = Object.values(results || {}).filter(Boolean).sort((a, b) => b.at - a.at)[0];
-    if (res && res.url && res.until > now) return { kind: "ready", url: res.url, name: res.name, pub: !!res.public };
+    if (res && isLoginUrl(res.url) && res.until > now) return { kind: "ready", url: res.url, name: res.name, pub: !!res.public };
     if (res && res.error && now - res.at < ADD_ERROR_SHOW_MS) return { kind: "failed", error: res.error };
     return { kind: "idle" };
 }
@@ -5864,7 +5837,7 @@ function resetCreditsHTML(pid, rc, now) {
             return `<li><span class="rc-name">${escapeHtmlSafe(it.title || "Full reset")}</span><span class="rc-when">${when}</span></li>`;
         }).join("")
         : `<li><span class="rc-name">Expiry dates not loaded yet</span><span class="rc-when">press refresh</span></li>`;
-    const label = rc.count + " reset" + (rc.count === 1 ? "" : "s");
+    const label = escapeHtmlSafe(rc.count) + " reset" + (rc.count === 1 ? "" : "s");
     return `<button type="button" class="reset-credits-btn${soon ? " soon" : ""}" data-rc-pid="${escapeHtmlSafe(pid)}" title="Show when these limit resets expire"><i class="fa-solid fa-rotate-left"></i> ${label}</button>
         <div class="reset-credits-pop" data-rc-pop="${escapeHtmlSafe(pid)}" hidden>
             <div class="rc-title">ChatGPT limit resets</div>
@@ -6763,7 +6736,7 @@ function deleteCloudProfile(profileId) {
             if (state.cloudProfiles) delete state.cloudProfiles[profileId];
             if (state.selectedProfileId === profileId) state.selectedProfileId = null;
             delete _archiveCache[profileId];
-            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile "${label}" removed.`);
+            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile "${escapeHtmlSafe(label)}" removed.`);
             renderProfileBar();
             renderDashboardProgress();
         };
@@ -6824,7 +6797,7 @@ function saveDashboardProfileName() {
                 DB.set({ lt_users: users, lt_current_user: label }, () => {
                     state.currentUser = label;
                     document.getElementById("display-username") && (document.getElementById("display-username").innerText = label);
-                    showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile name saved: "${label}"`);
+                    showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile name saved: "${escapeHtmlSafe(label)}"`);
                     renderProfileBar();
                     renderMobileSyncSettings();
                     renderGettingStartedBanner();
@@ -6832,7 +6805,7 @@ function saveDashboardProfileName() {
             });
         } else {
             document.getElementById("display-username") && (document.getElementById("display-username").innerText = label);
-            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile name saved: "${label}"`);
+            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile name saved: "${escapeHtmlSafe(label)}"`);
             renderProfileBar();
             renderMobileSyncSettings();
             renderGettingStartedBanner();
@@ -6889,7 +6862,7 @@ function processNormalizedCloudDoc(doc, syncClient, isManual) {
         console.error("[Cloud Sync] processNormalizedCloudDoc error:", err);
         stopSpinners();
         updateMobileSyncIndicator(false);
-        if (isManual) showToast(`<i class="fa-solid fa-circle-exclamation" style="color: var(--accent-red);"></i> Sync failed: ${err.message || err}`);
+        if (isManual) showToast(`<i class="fa-solid fa-circle-exclamation" style="color: var(--accent-red);"></i> Sync failed: ${escapeHtmlSafe(err.message || err)}`);
         triggerSyncRetry();
     }
 }
@@ -6957,7 +6930,7 @@ function loadCloudUserData(isManual = false, metaRead) {
             if (btnSyncAll)    { const i = btnSyncAll.querySelector("i");    if (i) i.classList.remove("fa-spin"); }
             if (btnMobRefresh) { const i = btnMobRefresh.querySelector("i"); if (i) i.classList.remove("fa-spin"); }
             updateMobileSyncIndicator(false);
-            if (isManual) showToast(`<i class="fa-solid fa-circle-exclamation" style="color: var(--accent-red);"></i> Sync failed: ${err.message || err}`);
+            if (isManual) showToast(`<i class="fa-solid fa-circle-exclamation" style="color: var(--accent-red);"></i> Sync failed: ${escapeHtmlSafe(err.message || err)}`);
             triggerSyncRetry();
         });
 }
@@ -7428,7 +7401,7 @@ function renderMobileSyncSettings() {
             const fullPwaUrl = `${hostUrl}/index.html?key=${config.pairingKey}&bin=${config.binId}${providerParam}`;
             pwaLink.href = fullPwaUrl;
             const hostLabel = hostUrl.replace(/^https?:\/\//, "");
-            pwaLink.innerHTML = `${hostLabel} <i class="fa-solid fa-up-right-from-square"></i>`;
+            pwaLink.innerHTML = `${escapeHtmlSafe(hostLabel)} <i class="fa-solid fa-up-right-from-square"></i>`;
             document.getElementById("sync-qrcode").innerHTML = pairingQrSvg(fullPwaUrl);
 
             // Vul het bewerkbare host-veld
@@ -7455,11 +7428,11 @@ function renderMobileSyncSettings() {
                         const dot = stale ? "⚫" : (claudePct !== undefined && claudePct < 20 ? "🔴" : claudePct !== undefined && claudePct < 50 ? "🟡" : "🟢");
                         return `<div class="profile-list-item${isMe ? " this-device" : ""}">
                             <div>
-                                <div class="profile-name">${dot} ${label}${isMe ? " <span style='font-size:0.65rem;color:var(--color-gemini);font-weight:400;'>(this device)</span>" : ""}</div>
+                                <div class="profile-name">${dot} ${escapeHtmlSafe(label)}${isMe ? " <span style='font-size:0.65rem;color:var(--color-gemini);font-weight:400;'>(this device)</span>" : ""}</div>
                                 <div class="profile-meta">
                                     Last seen: ${timeAgo}
-                                    ${claudePct !== undefined ? ` · Claude: ${claudePct}%` : ""}
-                                    ${chatgptPct !== undefined ? ` · ChatGPT: ${chatgptPct}%` : ""}
+                                    ${claudePct !== undefined ? ` · Claude: ${escapeHtmlSafe(claudePct)}%` : ""}
+                                    ${chatgptPct !== undefined ? ` · ChatGPT: ${escapeHtmlSafe(chatgptPct)}%` : ""}
                                 </div>
                             </div>
                         </div>`;
@@ -7532,7 +7505,7 @@ function saveProfileLabel() {
     // display-username en lt_current_user synchroon lopen met het profiellabel.
     const doSave = () => {
         DB.set({ lt_profile_label: label }, () => {
-            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile name saved: "${label}"`);
+            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Profile name saved: "${escapeHtmlSafe(label)}"`);
             renderMobileSyncSettings();
             renderProfileBar();
             const usernameEl = document.getElementById("display-username");
@@ -7583,9 +7556,12 @@ function joinExistingSync(urlOrCode) {
             return;
         }
         const config = { enabled: true, pairingKey: key, binId: bin, provider };
-        DB.set({ lt_sync_config: config }, () => {
-            showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Joined sync! This Chrome profile will now push its data to the shared bin.`);
-            renderMobileSyncSettings();
+        DB.get(["lt_sync_config"], (res) => {
+            if (!mayReplacePairing(res.lt_sync_config, config)) return;
+            DB.set({ lt_sync_config: config }, () => {
+                showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Joined sync! This Chrome profile will now push its data to the shared bin.`);
+                renderMobileSyncSettings();
+            });
         });
     } catch (e) {
         alert("Could not parse the URL. Please paste the full pairing URL.");
@@ -7848,6 +7824,7 @@ function handleQRResult(rawUrl) {
         }
 
         const config = { pairingKey: key, binId: bin, provider, enabled: true };
+        if (!mayReplacePairing(isSyncClient(), config)) return;
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
 
