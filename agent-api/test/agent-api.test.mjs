@@ -1849,6 +1849,26 @@ test("limits HTTP: use just after a reset counts in all four answers, a late row
     assert.deepEqual((await vier()).standen, Array(4).fill([2, 1, true]));
 });
 
+test("limits HTTP: a 5-hour window that is no longer reported keeps its own reason until it comes back", async t => {
+    const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+    const rij = (account, venster, min, reset) => limitRow({ account, dienst: "chatgpt", venster, bron: "api", gebruikt_pct: 5,
+        gemeten_op: new Date(NOW + min * 60000).toISOString(), reset_op: reset === null ? null : new Date(NOW + reset * 60000).toISOString() });
+    const send = rijen => f.post({ tabel: "limieten", protocol: 5, rijen });
+    const vier = async () => {
+        const json = async url => (await f.get(url)).json(), van = a => a.accounts[0].vensters.find(v => v.venster === "5u");
+        const r = await json("/v1/resets?account=nieuw");
+        return [van(await json("/v1/quota?account=nieuw")), van(await json("/v1/quota?account=nieuw&venster=5u")), van(await json("/v1/pace?account=nieuw")),
+            [...r.resets, ...r.nog_niet_gemeten, ...r.reset_onbekend].find(v => v.venster === "5u"), (await json("/v1/trend?account=nieuw&venster=5u")).stand]
+            .map(v => [v.onbetrouwbaar_omdat, v.gebruikt_pct]);
+    };
+    await send([rij("nieuw", "5u", -3000, null), rij("nieuw", "week", -9, 2000), rij("nieuw", "week", -1, 2000)]);
+    assert.deepEqual(await vier(), Array(5).fill(["reset onbekend", null]), "nothing shows yet that this source reports the window");
+    await send([rij("ander", "5u", -4000, -3800)]);
+    assert.deepEqual(await vier(), Array(5).fill(["niet meer gemeld", null]));
+    await send([rij("nieuw", "5u", 0, 300)]);
+    assert.deepEqual(await vier(), Array(5).fill([null, 5]));
+});
+
 test("limits HTTP: contradicting sources at the same moment give the same answer whatever their names or order", async t => {
     for (const [vol, leeg] of [["codex-cli", "api"], ["api", "codex-cli"]]) for (const om of [false, true]) {
         const f = await innameFixture(t, {}, undefined, { clock: () => NOW });

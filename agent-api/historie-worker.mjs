@@ -207,6 +207,9 @@ try {
         (SELECT MAX(gemeten_op) FROM limieten WHERE account = ?1 AND venster = ?2 AND gemeten_op < ?3 AND reset_op IS NOT NULL)`);
     const newestLimit = db.prepare(`SELECT COALESCE(MAX(gemeten_op) FILTER (WHERE reset_op IS NOT NULL), MAX(gemeten_op)) AS op
         FROM limieten WHERE account = ? AND venster = ?`);
+    // Sources that have shown they report a 5-hour window, per service.
+    const fiveHourSources = db.prepare("SELECT DISTINCT dienst, bron FROM limieten WHERE venster = '5u' AND reset_op IS NOT NULL");
+    const serviceOf = db.prepare("SELECT dienst FROM accounts WHERE id = ?");
     const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
     const currentRows = (account, venster) => {
         const { op } = newestLimit.get(account, venster);
@@ -375,11 +378,14 @@ try {
                     const data = {
                         rijen: [...ervoor, ...limitRange.all(account, venster, begin, grens(opties.eind))],
                         huidig: currentRows(account, venster),
+                        ...(venster === "5u" ? { week: currentRows(account, "week"),
+                            bronnen: fiveHourSources.all().filter(b => b.dienst === serviceOf.get(account)?.dienst).map(b => b.bron) } : {}),
                         meterstand: db.prepare("SELECT * FROM meterstand WHERE account = ?").all(account)
                     };
                     bereken = () => trend(data, opties);
                 } else {
                     const data = {
+                        bronnen: fiveHourSources.all(),
                         vensters: db.prepare("SELECT DISTINCT account, venster FROM limieten ORDER BY account, venster").all()
                             .filter(v => account === null || v.account === account).map(v => currentRows(v.account, v.venster)),
                         accounts: db.prepare("SELECT * FROM accounts").all(),

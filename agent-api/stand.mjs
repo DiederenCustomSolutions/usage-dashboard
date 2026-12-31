@@ -118,13 +118,27 @@ export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
     };
 }
 
+// An account can lose its 5-hour limit; its last row then stays behind for ever. Absence is only proof when a source that
+// does report the window (bronnen, for this service) left it out twice in a row, the first time more than five hours after
+// the window was last seen, and its week figure is certain. Reported again, or a failed last attempt: the window counts.
+function vijfuur(v, rijen, week, bronnen, opties) {
+    if (!week?.length || opties.foutcode !== null) return v;
+    const stand = actueel(week, opties);
+    if (!stand.betrouwbaar || !bronnen.includes(stand.bron)) return v;
+    const laatste = rijen.reduce((a, b) => ms(b.gemeten_op) > ms(a.gemeten_op) ? b : a);
+    const eigen = week.filter(rij => rij.bron === stand.bron).sort((a, b) => ms(b.gemeten_op) - ms(a.gemeten_op));
+    const vorige = eigen.find(rij => ms(rij.gemeten_op) < ms(eigen[0].gemeten_op));
+    if (!vorige?.reset_op || ms(vorige.gemeten_op) - ms(laatste.gemeten_op) <= vensterLengte("5u") + MARGE) return v;
+    return { ...v, ...herkomst(laatste, opties.now), betrouwbaar: false, onbetrouwbaar_omdat: "niet meer gemeld" };
+}
+
 function poging(rijen) {
     const laatste = rijen.reduce((a, b) => !a || b.laatst_geprobeerd > a.laatst_geprobeerd ? b : a, null);
     return laatste && { op: iso(ms(laatste.laatst_geprobeerd)), pc: laatste.pc,
         laatst_gelukt: iso(ms(laatste.laatst_gelukt)), foutcode: laatste.foutcode };
 }
 
-// stand.vensters: per window its rows, see actueel().
+// stand.vensters: per window its rows, see actueel(). stand.bronnen: { dienst, bron } of every source that has reported a 5-hour window.
 export function quota(stand, { now, maxMin = 15, account = null, dienst = null, venster = null }) {
     const bekend = new Map(stand.accounts.map(rij => [rij.id, rij]));
     // A meter that never succeeded has no row in accounts.
@@ -139,7 +153,11 @@ export function quota(stand, { now, maxMin = 15, account = null, dienst = null, 
             const laatste = poging(stand.meterstand.filter(m => m.account === rij.id));
             const eigen = stand.vensters.filter(([v]) => v.account === rij.id);
             const vensters = eigen.filter(([v]) => venster === null || v.venster === venster)
-                .map(rijen => actueel(rijen, { now, maxMin, foutcode: laatste?.foutcode ?? null }));
+                .map(rijen => {
+                    const opties = { now, maxMin, foutcode: laatste?.foutcode ?? null }, v = actueel(rijen, opties);
+                    return v.venster !== "5u" ? v : vijfuur(v, rijen, eigen.find(([w]) => w.venster === "week"),
+                        (stand.bronnen ?? []).filter(b => b.dienst === rij.dienst).map(b => b.bron), opties);
+                });
             const melding = [
                 rij.beeindigd_op ? "abonnement beëindigd" : null,
                 !eigen.length ? "nog nooit gemeten" : !vensters.length ? "dit venster is nooit gemeten" : null
@@ -223,7 +241,8 @@ export function trendPeriode({ van, tot, per }) {
     return { begin, eind, vakken: (eind - begin) / STAPPEN[per] };
 }
 
-// data: { rijen: rows of the period with a run-up before begin, huidig: rows for actueel(), meterstand }
+// data: { rijen: rows of the period with a run-up before begin, huidig: rows for actueel(), meterstand,
+// for the 5-hour window also week: rows of the week window, and bronnen: sources of this service that report a 5-hour window }
 export function trend(data, { now, maxMin = 15, account, venster, per, begin, eind }) {
     const stap = STAPPEN[per], { rijen, huidig } = data;
     const vakken = [];
@@ -261,10 +280,11 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
         if (i && !vakken[i - 1].metingen) { gaten.at(-1).tot = iso(ms(vak.start) + stap); gaten.at(-1).perioden++; }
         else gaten.push({ van: vak.start, tot: iso(ms(vak.start) + stap), perioden: 1 });
     });
-    const laatste = poging(data.meterstand);
+    const laatste = poging(data.meterstand), opties = { now, maxMin, foutcode: laatste?.foutcode ?? null };
+    const stand = huidig.length ? actueel(huidig, opties) : null;
     return {
         nu: iso(now), account, venster, per, van: iso(begin), tot: iso(eind),
-        stand: huidig.length ? actueel(huidig, { now, maxMin, foutcode: laatste?.foutcode ?? null }) : null,
+        stand: stand && venster === "5u" ? vijfuur(stand, huidig, data.week, data.bronnen ?? [], opties) : stand,
         laatste_poging: laatste,
         ...(!huidig.length ? { melding: "dit account of venster is nooit gemeten" }
             : vakken.some(vak => vak.metingen) ? {} : { melding: "geen metingen in deze periode" }),
