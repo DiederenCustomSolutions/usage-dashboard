@@ -156,8 +156,24 @@ async function main() {
             assert.deepEqual([await nuGekoppeld(), vragen], ['LT-ANDER ander', ['Replace the current pairing?']]);
             await p.ga(koppel(KEY, 'proef')); assert.equal(await nuGekoppeld(), goed);
             await p.ga(koppel('LT-ANDER', 'ander', '&join=1&from=x'));
-            assert.deepEqual([await p.js('isSyncClient()'), vragen.length], [null, 3]);
-            await p.js('sessionStorage.clear()'); await p.ga(koppel(KEY, 'proef')); assert.equal(vragen.length, 3);
+            assert.deepEqual([await p.js('isSyncClient()'), vragen.length, vragen[2]], [null, 3, 'Remove the current pairing?']);
+            await p.ga(koppel(KEY, 'proef')); assert.equal(vragen.length, 3);
+            await p.js('clearMobileSyncClientConfig()'); await p.ga(basis);
+            assert.equal(await p.js("!!document.querySelector('.invite-install-message')"), false, 'the invite is over');
+            await p.ga(koppel(KEY, 'proef')); assert.equal(await nuGekoppeld(), goed);
+        });
+        await proef('invite over a page: asks when the extension has a pairing', async () => {
+            const bron = fs.readFileSync(path.join(repo, 'background.js'), 'utf8'), begin = bron.indexOf('function showInviteOverlay');
+            const neemAan = replaces => p.js(`(() => {
+                ${bron.slice(begin, bron.indexOf('function acceptInvite'))}
+                const oud = window.chrome, gestuurd = []; window.chrome = { runtime: { sendMessage: (m, klaar) => { gestuurd.push(m); klaar({ status: 'success' }); } } };
+                showInviteOverlay({ key: 'k', bin: 'b', provider: 'firebase', from: 'x', replaces: ${replaces} });
+                const vak = document.getElementById('usage-dashboard-invite-overlay'); vak.querySelector('input').value = 'Test'; vak.querySelectorAll('button')[1].click(); vak.remove();
+                window.chrome = oud; return gestuurd.map(m => m.replace);
+            })()`);
+            vragen.length = 0; ja = false;
+            assert.deepEqual([await neemAan(false), await neemAan(true), vragen.length], [[false], [], 1]);
+            ja = true; assert.deepEqual([await neemAan(true), vragen], [[true], Array(2).fill('Replace the current pairing?')]);
         });
         await proef('login links: only our own server', async () => {
             const uit = await p.js(`(() => {
