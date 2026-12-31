@@ -87,7 +87,7 @@ function createHistory(historyFile, config, backupMap) {
         if (worker) return true;
         try {
             worker = new Worker(new URL("./historie-worker.mjs", import.meta.url), {
-                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map }, stderr: true
+                workerData: { bestand: historyFile, backupMap: backupMap ?? config.backup_map, accounts: config.accounts }, stderr: true
             });
             // Failures are reported explicitly; do not forward experimental
             // SQLite warnings or duplicate worker diagnostics to stderr.
@@ -133,7 +133,10 @@ function createHistory(historyFile, config, backupMap) {
                         reset_tegoeden_json: Array.isArray(credits?.items) ? JSON.stringify(credits.items) : null
                     };
                 }).filter(row => row.laatst_gezien);
-                worker.postMessage({ type: "bewaar", rows });
+                // Subscription ended (402 in the extension); null again once it is measured without that mark.
+                const beeindigd = config.accounts.filter(def => profiles[def.profiel]?.syncStatus)
+                    .map(def => ({ id: def.id, op: iso(profiles[def.profiel].syncStatus.ended?.[def.dienst]) }));
+                worker.postMessage({ type: "bewaar", rows, beeindigd });
             } catch (error) { fail(error); }
         },
         verloop: (options = {}) => request({ type: "verloop", ...options }),
@@ -281,9 +284,28 @@ function tokenOk(header, token) {
 
 const RONDE_PROTOCOL = 3;
 const PRIJS_PROTOCOL = 4;
+const LIMIET_PROTOCOL = 5;
+const MAX_KLOKVERSCHIL_MS = 5 * 60000;
+
+const tekst = (value, pattern) => typeof value === "string" && pattern.test(value);
+const optioneel = (value, ok) => value === undefined || value === null || ok(value);
+// Not later than the server clock (plus a small margin): one future time would stay "newest" for ever.
+const gemeten = (value, now) => typeof value === "string" && isoTimestamp(value) && Date.parse(value) <= now + MAX_KLOKVERSCHIL_MS;
+const NAAM = /^[\w:.-]{1,64}$/;
+// Limit rows straight from a meter; a key, code or name only, never free text.
+const limietTabellen = {
+    limieten: (row, now) => tekst(row.dienst, NAAM) && tekst(row.venster, NAAM) && tekst(row.bron, NAAM)
+        && Number.isFinite(row.gebruikt_pct) && row.gebruikt_pct >= 0 && row.gebruikt_pct <= 100
+        && gemeten(row.gemeten_op, now) && optioneel(row.reset_op, value => typeof value === "string" && isoTimestamp(value)),
+    tegoeden: (row, now) => tekst(row.bron, NAAM) && gemeten(row.gemeten_op, now)
+        && Number.isSafeInteger(row.aantal) && row.aantal >= 0
+        && optioneel(row.items, value => Array.isArray(value) && value.length <= 100),
+    meterstand: (row, now) => gemeten(row.laatst_geprobeerd, now) && optioneel(row.laatst_gelukt, value => gemeten(value, now))
+        && optioneel(row.foutcode, value => tekst(value, NAAM))
+};
 
 // Bounded streaming: Content-Length is only an early check, never trusted as a limit.
-async function readInname(req) {
+async function readInname(req, now) {
     const limit = 8 * 1024 * 1024;
     if (Number(req.headers["content-length"]) > limit) { req.resume(); return { status: 413 }; }
     const chunks = [];
@@ -296,13 +318,23 @@ async function readInname(req) {
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
     catch { return { status: 400 }; }
-    const protocol = body?.protocol === PRIJS_PROTOCOL ? PRIJS_PROTOCOL
+    const limits = typeof body?.tabel === "string" && Object.hasOwn(limietTabellen, body.tabel) ? limietTabellen[body.tabel] : null;
+    const probe = body?.tabel === "klussen" && Array.isArray(body.rijen) && body.rijen.length === 0;
+    // Protocol 5 only means something for the limit tables and the probe; elsewhere nothing changes.
+    const protocol = body?.protocol === LIMIET_PROTOCOL && (limits || probe) ? LIMIET_PROTOCOL
+        : body?.protocol === PRIJS_PROTOCOL ? PRIJS_PROTOCOL
         : body?.protocol === RONDE_PROTOCOL ? RONDE_PROTOCOL : 2;
     if (body?.protocol === protocol && body.tabel === "klussen"
         && Array.isArray(body.rijen) && body.rijen.length === 0 && body.positie === 0) {
         return { peiling: true, protocol };
     }
     const rounds = body?.tabel === "klus_rondes";
+    if (limits) {
+        const valid = body.protocol === LIMIET_PROTOCOL && Array.isArray(body.rijen) && body.rijen.length >= 1 && body.rijen.length <= 5000
+            && body.rijen.every(row => row && typeof row === "object" && !Array.isArray(row) && tekst(row.account, NAAM) && limits(row, now))
+            && (body.positie === undefined || (Number.isSafeInteger(body.positie) && body.positie >= 0));
+        return valid ? { body, protocol } : { status: 400 };
+    }
     if (!body || !["berichten", "codex", "klussen", "codex_verwijderd", "klus_rondes"].includes(body.tabel)
         || (body.tabel === "codex_verwijderd" && body.protocol !== protocol)
         || (rounds && body.protocol !== RONDE_PROTOCOL)
@@ -369,7 +401,7 @@ export function createServer({ config, token, store, innameFile = config.inname_
                 reloadInname();
                 const pc = pcVoorToken(req.headers.authorization, inname);
                 if (!pc) return send(401, { fout: "token ontbreekt of klopt niet" });
-                const { body, status, peiling, protocol } = await readInname(req);
+                const { body, status, peiling, protocol } = await readInname(req, clock());
                 if (status) return send(status, { fout: status === 413 ? "body te groot" : "ongeldige inname" });
                 if (peiling) {
                     const latest = await laatsteBackup(backupMap).catch(() => null);
