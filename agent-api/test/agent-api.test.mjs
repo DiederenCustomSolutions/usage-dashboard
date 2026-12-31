@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { utcTijd } from "../utc-tijd.mjs";
@@ -250,7 +251,7 @@ import { createHash } from "node:crypto";
 import { pcVoorToken } from "../inname-token.mjs";
 import { Worker } from "node:worker_threads";
 import { gunzipSync } from "node:zlib";
-const tmpDir = () => fs.mkdtempSync(path.join(here, "usage-prof-"));
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "usage-prof-"));
 const exampleList = () => JSON.parse(fs.readFileSync(path.join(here, "..", "profielen.example.json"), "utf8"));
 
 test("profile list: example matches the four live profiles; validation; pids", async () => {
@@ -432,9 +433,9 @@ echo "tailscale $*" >> "${log}"`);
     assert.notEqual(run(["nobody"]).status, 0);
 });
 
-// Keep even temporary SQLite files inside the authorized workspace.
+// In the temporary folder of the system: a run that is broken off leaves nothing in the repo.
 function historyFixture(t, overrides = {}) {
-    const dir = fs.mkdtempSync(path.join(here, "historie-test-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "historie-test-"));
     const state = { profiles: profiles(), reads: 0, metaReads: 0 };
     const cfg = { ...config, cache_s: 0, backup_map: path.join(dir, "backup"), ...overrides };
     const secrets = { dbUrl: "https://fake.invalid", binId: "bin", pairingKey: KEY };
