@@ -1875,6 +1875,9 @@ test("limits HTTP: a window the subscription does not have, until any source mea
     await codex(-3);
     assert.equal((await limitRows(f.historyFile, "WHERE account = 'met' AND venster = '5u' AND bron = 'codex'")).length, 1);
     assert.ok((await vier("met")).every(reden => reden && reden !== "niet in abonnement"));
+    // A newer line with an unreadable time does not hide it.
+    await withDatabase(f.historyFile, db => db.exec("UPDATE codex SET tijd = 'zzz' WHERE id = 'c-2900'"));
+    assert.ok((await vier("met")).every(reden => reden && reden !== "niet in abonnement"));
     // From any other source, without a reset time.
     await withDatabase(f.historyFile, db => db.exec("DELETE FROM codex WHERE id = 'c-3'"));
     assert.deepEqual(await vier("met"), alle("niet in abonnement"));

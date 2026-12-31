@@ -211,7 +211,7 @@ try {
     // Codex lines themselves: one with the same figures as the line before it adds no row to limieten.
     const lastLimit = db.prepare("SELECT MAX(gemeten_op) AS op FROM limieten WHERE account = ? AND venster = ?");
     const lastCodex = Object.fromEntries([["5u", "vijf_uur_pct"], ["week", "week_pct"]].map(([venster, pct]) => [venster,
-        db.prepare(`SELECT utc_tijd(tijd) AS op FROM codex WHERE account = ? AND ${pct} IS NOT NULL AND tijd >= ? ORDER BY tijd DESC LIMIT 1`)]));
+        db.prepare(`SELECT utc_tijd(tijd) AS op FROM codex WHERE account = ? AND ${pct} IS NOT NULL AND tijd >= ? AND utc_tijd(tijd) IS NOT NULL ORDER BY tijd DESC LIMIT 1`)]));
     const withoutWindow = () => (workerData.zonder ?? []).map(z => ({ ...z, laatst: [lastLimit.get(z.account, z.venster).op,
         lastCodex[z.venster]?.get(z.account, z.vastgesteld_op)?.op].filter(Boolean).sort().at(-1) ?? null }));
     const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
