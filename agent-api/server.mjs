@@ -2,7 +2,7 @@
 // GET /v1/usage uses a read token; POST /v1/inname uses a token per pc.
 // Which account an agent takes is decided
 // on the agents side (agents-infra), not here. Reads the same encrypted
-// status nodes the dashboard reads; never measures itself. A request is the trigger:
+// status nodes the dashboard reads. Only POST /v1/meting measures itself (meters.mjs). A request is the trigger:
 // stale data asks the measuring Chromes for a refresh (like the dashboard's refresh
 // button) and the answer comes from cache right away. No timers.
 import http from "node:http";
@@ -17,6 +17,7 @@ import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import { pcVoorToken } from "./inname-token.mjs";
 import { utcTijd } from "./utc-tijd.mjs";
+import { createMeters } from "./meters.mjs";
 
 const HOME = os.homedir();
 const DEFAULT_BACKUP_MAP = path.join(HOME, ".local", "share", "usage-api", "backup");
@@ -144,6 +145,7 @@ function createHistory(historyFile, config, backupMap) {
         verbruik: (options) => request({ type: "verbruik", ...options }),
         klussen: (options = {}) => request({ type: "klussen", ...options }),
         inname: (options) => request({ type: "inname", ...options }),
+        meterstand: (pc) => request({ type: "meterstand", pc }),
         async close() {
             if (!worker || disabled) { await stopping; return; }
             await request({ type: "close" });
@@ -156,13 +158,14 @@ function createHistory(historyFile, config, backupMap) {
     };
 }
 
-export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap } = {}) {
+export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const url = sub => `${db}/profiles/${secrets.binId}/${sub}.json`;
     let cache = null; // { profiles, readAt }
     let cacheWriteFailed = false;
     let lastRefreshAsk = 0;
     const history = createHistory(historyFile, config, backupMap);
+    const meters = createMeters(config.meters, history, { clock });
     if (cacheFile) { try { cache = JSON.parse(fs.readFileSync(cacheFile, "utf8")); } catch (e) { cache = null; } }
 
     async function getJson(u, timeoutMs, headers = {}) {
@@ -256,7 +259,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, inname: history.inname, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, inname: history.inname, meet: meters.meet, close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +401,13 @@ export function createServer({ config, token, store, innameFile = config.inname_
             if (!clientAllowed(req.socket.remoteAddress, config.toegestaan)) return send(403, { fout: "niet vanaf dit adres" });
             if (!["GET", "POST"].includes(req.method)) return send(405, { fout: "alleen GET/POST" });
             if (req.method === "POST") {
-                if (u.pathname !== "/v1/inname") return send(405, { fout: "POST alleen op /v1/inname" });
+                if (u.pathname === "/v1/meting") {
+                    req.resume();
+                    if (!tokenOk(req.headers.authorization, token)) return send(401, { fout: "token ontbreekt of klopt niet" });
+                    const result = await store.meet();
+                    return send(result.fout ? 503 : 200, result);
+                }
+                if (u.pathname !== "/v1/inname") return send(405, { fout: "POST alleen op /v1/inname en /v1/meting" });
                 reloadInname();
                 const pc = pcVoorToken(req.headers.authorization, inname);
                 if (!pc) return send(401, { fout: "token ontbreekt of klopt niet" });
@@ -459,7 +468,7 @@ export function createServer({ config, token, store, innameFile = config.inname_
                 if (since !== null && !isoTimestamp(since)) return send(400, { fout: "sinds moet een ISO-tijdstip met tijdzone zijn" });
                 return send(200, await store.verloop({ account, sinds: since === null ? null : new Date(since).toISOString(), max, bron: u.searchParams.get("bron") }));
             }
-            return send(404, { fout: "onbekend pad; gebruik /v1/usage, /v1/verloop, /v1/verbruik, /v1/klussen, /v1/backup, POST /v1/inname" });
+            return send(404, { fout: "onbekend pad; gebruik /v1/usage, /v1/verloop, /v1/verbruik, /v1/klussen, /v1/backup, POST /v1/inname, POST /v1/meting" });
         } catch (e) {
             if (res.headersSent) res.destroy();
             else if (!res.destroyed) send(500, { fout: "interne fout" });

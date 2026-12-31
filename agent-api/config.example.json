@@ -13,6 +13,7 @@
   "ververs_na_min": 5,
   "ververs_vraag_min_s": 120,
   "inlog_min": 30,
+  "meters": [],
   "accounts": [
     { "id": "account1", "naam": "ChatGPT Rob", "eigenaar": "Rob", "dienst": "chatgpt", "abonnement": "team", "profiel": "pid-mufadq04-gpx8xl" },
     { "id": "account2", "naam": "ChatGPT KB PRO", "eigenaar": "Kevin", "dienst": "chatgpt", "abonnement": "prolite", "profiel": "pid-muqmwdvt-wifr8o" },
