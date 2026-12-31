@@ -145,6 +145,9 @@ async function main() {
         const kaart = p => js(`(() => { const k = document.getElementById('card-${p}'); return [document.getElementById('pct-${p}').innerText, k.querySelector('.badge').style.display, document.getElementById('sync-time-${p}').innerText, k.style.display]; })()`);
         await js('state.cloudProfiles = {}'); zetStatus(beide);
         await tot(async () => (await kaart('chatgpt')).join() === '91%,none,Login expired,', 'vaste kaart'); assert.deepEqual(await kaart('antigravity'), ['92%', 'none', '', '']);
+        // Another meter for the same account, not measured yet: the figure of the previous one goes, without a reload.
+        zetStatus({ 'pid-b': beide['pid-b'], 'meter-codex-c': { ...meter('Voorbeeld B', 'chatgpt', {}, { voor: 'pid-b' }), syncStatus: { chatgpt: { source: 'meter', lastSynced: null } } } });
+        await tot(async () => (await kaart('chatgpt'))[2] === 'Not measured yet', 'andere meter');
         const lang = nu - 9 * uur, oud = { 'meter-codex-los': { ...meter('Los', 'chatgpt', { lastSynced: lang, pctRemaining5h: 9, pctRemainingWeekly: 9 }), lastSeen: lang } };
         await js('state.cloudProfiles = {}'); zetStatus(oud);
         await tot(async () => { const k = await kaart('chatgpt'); return k[0] === '91%' && k[1] === 'none' && k[2] === 'Measured 9h ago' && k[3] === ''; }, 'lang geleden');
@@ -152,6 +155,8 @@ async function main() {
         await js('state.cloudProfiles = {}'); zetStatus(beide); await tot(async () => (await kaart('chatgpt'))[2] === 'Login expired', 'terug op B');
         await js(`state.myProfileId = 'pid-b'; state.syncStatus = ${JSON.stringify(beide['pid-b'].syncStatus)}; renderDashboardProgress()`);
         assert.deepEqual((await kaart('chatgpt')).slice(0, 3), ['91%', 'none', 'Login expired']);
+        // Its own profile is not in the database yet: nothing of the only other one.
+        await js("state.myProfileId = 'pid-nieuw'; renderDashboardProgress()"); assert.notEqual((await kaart('chatgpt'))[2], 'Login expired');
         await js('state.myProfileId = null; state.cloudProfiles = {}'); zetStatus(leidt); await wordt(b, x => /91%/.test(x), 'terug op het raster');
         chrome['pid-b'].syncStatus.chatgpt.lastSynced = nu - 20 * 60e3;
         zetStatus(chrome); await wordt(b, x => /60%/.test(x) && /Last seen/.test(x), 'terug');
@@ -165,7 +170,7 @@ async function main() {
         assert.match(await tegel(sleutel('meter-x', 'chatgpt')), /Measuring failed/);
 
         // The button asks for the meters; the answer of the server ends the wait. Without one it stops, with a short text.
-        zetStatus(los_); await tot(async () => (await sleutels()).length === 5, 'tegels');
+        zetStatus(los_); await tot(async () => (await sleutels()).length === 5 && js('meterTileShown()'), 'tegels');
         const toasts = tekst => js(`window.__toasts.filter(t => t.includes(${JSON.stringify(tekst)})).length`), draait = () => js('fastPollIntervalId !== null');
         const klaar = () => js('if (fastPollIntervalId) { clearInterval(fastPollIntervalId); fastPollIntervalId = null; } remoteRefreshInFlight = false; window.__toasts = []; undefined');
         await klaar();
@@ -179,10 +184,15 @@ async function main() {
         assert.equal(await toasts('from your PC'), 0);
         // Only meters: no pc to wait for.
         const alleen = Object.fromEntries(Object.entries(los_).filter(([k]) => k.startsWith('meter-')));
-        await klaar(); await js('state.cloudProfiles = {}'); zetStatus(alleen); await tot(async () => (await sleutels()).length === 2, 'alleen meters');
+        await klaar(); await js('state.cloudProfiles = {}'); zetStatus(alleen); await tot(async () => (await sleutels()).length === 2 && js('meterTileShown()'), 'alleen meters');
         const vorig = meta.meterRefreshAt; await js('refreshAll(true)'); await tot(() => meta.meterRefreshAt !== vorig && draait(), 'gevraagd');
         schrijf({ ...meta, meterAntwoordAt: meta.meterRefreshAt }); await tot(async () => !(await draait()), 'klaar zonder pc'); assert.equal(await toasts('No answer'), 0);
-        await klaar(); await js('state.cloudProfiles = {}'); zetStatus(los_); await tot(async () => (await sleutels()).length === 5, 'tegels');
+        // Every meter off on the server: it will not answer, so the button only waits for the pc.
+        const { meterKnop, meterRefreshAt, meterAntwoordAt, ...uit } = meta;
+        await klaar(); await js('state.cloudProfiles = {}'); schrijf(uit); zetStatus(los_); await tot(async () => (await sleutels()).length === 5 && js('meterTileShown()'), 'tegels');
+        await js('refreshAll(true)'); await tot(() => meta.refreshRequestedAt !== uit.refreshRequestedAt && draait(), 'gevraagd'); assert.equal(meta.meterRefreshAt, undefined);
+        zetStatus(vers); schrijf({ ...meta, refreshRequested: false }); await tot(async () => !(await draait()), 'klaar met de pc'); assert.equal(await toasts('No answer'), 0);
+        await klaar(); await js('state.cloudProfiles = {}'); schrijf({ ...meta, meterKnop: true }); zetStatus(los_); await tot(async () => (await sleutels()).length === 5 && js('meterTileShown()'), 'tegels');
         await js('window.__toasts = []; refreshAll(true)');
         await tot(() => toasts('No answer. Showing older figures'), 'geen antwoord'); assert.equal(await draait(), false); assert.match(await tegel(anna), /19%/, 'what was there stays');
         // Meters off on the server: the message is as it always was.

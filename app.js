@@ -4637,7 +4637,7 @@ function mergeNewerProfiles(current, incoming) {
     for (const pid of Object.keys(incoming || {})) {
         const n = incoming[pid] || {}, o = (current || {})[pid];
         // Another source leads since then: nothing of the previous one may stay.
-        if (!o || METER_PROVIDERS.some(p => !meterMark(o, p) !== !meterMark(n, p))) { out[pid] = n; continue; }
+        if (!o || METER_PROVIDERS.some(p => (meterMark(o, p) || {}).key !== (meterMark(n, p) || {}).key)) { out[pid] = n; continue; }
         const merged = Object.assign({}, n, { syncStatus: cs2NewerSyncStatus(o.syncStatus, n.syncStatus) });
         if ((o.lastSeen || 0) > (n.lastSeen || 0)) merged.lastSeen = o.lastSeen;
         out[pid] = merged;
@@ -4701,7 +4701,7 @@ function placeMeterTiles(profiles) {
             sync.resetCredits = { count: credits.count, items: (Array.isArray(credits.items) ? credits.items : []).slice(0, 100)
                 .filter(i => i && typeof i === "object").map(i => ({ title: typeof i.title === "string" ? i.title.slice(0, 80) : "", expiresAt: meterNumber(i.expiresAt) })) };
         }
-        const mark = { failed: !!info.fout, login: info.fout === "login" };
+        const mark = { key: pid, failed: !!info.fout, login: info.fout === "login" };
         const lastSeen = meterNumber(node.lastSeen) || 0;
         const target = typeof info.voor === "string" && !info.voor.startsWith("meter-") && own(info.voor) ? out[info.voor] : null;
         if (!target) {
@@ -4734,7 +4734,7 @@ function withMeter(pid, syncStatus) {
 // Whose figures the fixed cards show: the chosen profile, else this one, else the only one there is.
 function shownProfile() {
     const cloud = state.cloudProfiles || {}, ids = Object.keys(cloud);
-    return cloud[state.selectedProfileId] || cloud[state.myProfileId] || (ids.length === 1 ? cloud[ids[0]] : null);
+    return cloud[state.selectedProfileId] || cloud[state.myProfileId] || (!state.myProfileId && ids.length === 1 ? cloud[ids[0]] : null);
 }
 
 // The fixed cards of a single profile: the same rule as on its tile, only a note when something is off.
@@ -7087,8 +7087,12 @@ let remoteRefreshInFlight = false;
 // The meters on the server measure for the button only: opening the app never starts one.
 const meterTileShown = () => Object.values(state.cloudProfiles || {}).some(p => p && p.meters);
 const chromeSyncedAt = sync => (sync && sync.source !== "meter" && sync.lastSynced) || 0;
-function askMeters(m, at, fromButton) {
-    if (fromButton && m.meterKnop === true) m.meterRefreshAt = at;
+// asked: called when the server will answer. With all meters off nobody does, so then there is nothing to wait for.
+function askMeters(m, at, fromButton, asked) {
+    if (fromButton && m.meterKnop === true) {
+        m.meterRefreshAt = at;
+        if (meterTileShown()) asked();
+    }
     return m;
 }
 
@@ -7116,7 +7120,7 @@ function requestRemoteRefresh(metaRead, fromButton) {
         chatgpt: chromeSyncedAt(state.syncStatus?.chatgpt),
         newest:  newestProfileSync(state.cloudProfiles),
         // With the tile of a meter on the screen, the button is done when the server has answered too.
-        meterAskedAt: fromButton && meterTileShown() ? askedAt : 0
+        meterAskedAt: 0
     };
 
     const proceed = () => {
@@ -7141,7 +7145,7 @@ function requestRemoteRefresh(metaRead, fromButton) {
         const writes = [
             cs2UpdateEnc(syncClient, "meta", (m) => {
                 m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = askedAt;
-                m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, askedAt, fromButton);
+                m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, askedAt, fromButton, () => { baseline.meterAskedAt = askedAt; });
             }, 5, metaRead)
         ];
         if (CS2_WRITE_LEGACY) {
@@ -7173,12 +7177,13 @@ function requestRefreshFromOtherPcs(fromButton) {
         if (!config || !config.enabled || !config.binId || !config.pairingKey || !cs2IsFirebase(config)) return;
         const reqTime = Date.now();
         DB.set({ lt_last_handled_refresh_at: reqTime });
+        let asked = false;
         cs2UpdateEnc(config, "meta", (m) => {
             m.schema = CS2_SCHEMA; m.refreshRequested = true; m.refreshRequestedAt = reqTime;
-            m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, reqTime, fromButton);
+            m.refreshClaimedBy = null; m.refreshClaimedAt = null; return askMeters(m, reqTime, fromButton, () => { asked = true; });
         }).then(() => {
             // The stream brings the new figures; one look after the wait tells whether the server answered at all.
-            if (!fromButton || !meterTileShown()) return;
+            if (!asked) return;
             setTimeout(() => cs2ReadEnc(config, "meta").then(({ obj }) => {
                 if (!((meterNumber(obj.meterAntwoordAt) || 0) >= reqTime)) showToast(NO_ANSWER_TOAST);
             }).catch(() => showToast(NO_ANSWER_TOAST)), NO_ANSWER_MS);
