@@ -231,6 +231,17 @@ test("a 5-hour window that is no longer reported: only on proof from a source th
     // A source that never reports the window proves nothing, nor does one that only does so for another service.
     for (const bronnen of [[], [{ dienst: "chatgpt", bron: "codex-cli" }]]) assert.equal(reden(oud, twee, { bronnen }), "reset onbekend");
     assert.equal(quota({ ...stand(), bronnen: [{ dienst: "claude", bron: "api" }], vensters: [oud, twee] }, { now: NOW }).accounts[0].vensters[0].onbetrouwbaar_omdat, "reset onbekend");
+    // Reading the screen can miss the card, so it is never proof; neither are two readings within a minute.
+    const scherm = { bron: "scraped" };
+    assert.equal(reden(oud, [week(-9 * MIN, scherm), week(-MIN, scherm)], { bronnen: [{ dienst: "chatgpt", bron: "scraped" }] }), "reset onbekend");
+    assert.equal(reden(oud, [week(-MIN - 1000), week(-MIN)]), "reset onbekend");
+    // With readings every half minute the one before that counts.
+    assert.equal(reden(oud, [week(-2 * MIN), week(-1.5 * MIN), week(-MIN)]), WEG);
+    // Two sources at the same moment: whichever proves it, whatever its name.
+    for (const bron of ["api", "codex-cli"]) assert.equal(reden(oud, ["api", "codex-cli"].flatMap(b => [week(-9 * MIN, { bron: b }), week(-MIN, { bron: b })]), { bronnen: [{ dienst: "chatgpt", bron }] }), WEG);
+    // The figure before the reset belongs to another row than the last time it was seen: left out.
+    const later = quota({ ...stand(), bronnen: [{ dienst: "chatgpt", bron: "api" }], vensters: [[uur5(80, -20 * UUR, -16 * UUR), uur5(0, -15 * UUR, null)], twee] }, { now: NOW }).accounts[0].vensters[0];
+    assert.deepEqual([later.onbetrouwbaar_omdat, later.gemeten_op, later.bron, "voor_reset_pct" in later], [WEG, "2026-12-30T21:00:00.000Z", "codex", false]);
     // An uncertain week or a failed last attempt proves nothing.
     assert.equal(reden(oud, [week(-40 * MIN), week(-20 * MIN)]), "reset onbekend");
     assert.equal(reden(oud, twee, { meterstand: login }), "reset onbekend");

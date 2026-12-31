@@ -118,18 +118,26 @@ export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
     };
 }
 
+// Sources that read the limits as data and leave out a window only when it is not there. Reading the screen can miss one.
+const VOLLEDIG = ["api", "codex-cli"];
 // An account can lose its 5-hour limit; its last row then stays behind for ever. Absence is only proof when a source that
-// does report the window (bronnen, for this service) left it out twice in a row, the first time more than five hours after
+// does report the window (bronnen, for this service) left it out twice in a row, at least a minute apart, the first time more than five hours after
 // the window was last seen, and its week figure is certain. Reported again, or a failed last attempt: the window counts.
 function vijfuur(v, rijen, week, bronnen, opties) {
     if (!week?.length || opties.foutcode !== null) return v;
     const stand = actueel(week, opties);
-    if (!stand.betrouwbaar || !bronnen.includes(stand.bron)) return v;
+    if (!stand.betrouwbaar) return v;
     const laatste = rijen.reduce((a, b) => ms(b.gemeten_op) > ms(a.gemeten_op) ? b : a);
-    const eigen = week.filter(rij => rij.bron === stand.bron).sort((a, b) => ms(b.gemeten_op) - ms(a.gemeten_op));
-    const vorige = eigen.find(rij => ms(rij.gemeten_op) < ms(eigen[0].gemeten_op));
-    if (!vorige?.reset_op || ms(vorige.gemeten_op) - ms(laatste.gemeten_op) <= vensterLengte("5u") + MARGE) return v;
-    return { ...v, ...herkomst(laatste, opties.now), betrouwbaar: false, onbetrouwbaar_omdat: "niet meer gemeld" };
+    // Any source that made the week measurement of this moment may prove it.
+    const bewijs = VOLLEDIG.filter(bron => bronnen.includes(bron)).some(bron => {
+        const eigen = week.filter(rij => rij.bron === bron).sort((a, b) => ms(b.gemeten_op) - ms(a.gemeten_op));
+        const nu = ms(eigen[0]?.gemeten_op), vorige = eigen.find(rij => ms(rij.gemeten_op) <= nu - MIN);
+        return nu === ms(stand.gemeten_op) && vorige?.reset_op
+            && ms(vorige.gemeten_op) - ms(laatste.gemeten_op) > vensterLengte("5u") + MARGE;
+    });
+    if (!bewijs) return v;
+    const { voor_reset_pct, ...rest } = v;
+    return { ...rest, ...(v.gemeten_op === iso(ms(laatste.gemeten_op)) && voor_reset_pct !== undefined ? { voor_reset_pct } : {}), ...herkomst(laatste, opties.now), betrouwbaar: false, onbetrouwbaar_omdat: "niet meer gemeld" };
 }
 
 function poging(rijen) {
@@ -175,7 +183,7 @@ export function quota(stand, { now, maxMin = 15, account = null, dienst = null, 
 function pace1(v, now) {
     const leeg = reden => ({ oordeel: null, reden, tijd_over_pct: null, verschil_punten: null, verwacht_bij_reset_pct: null, op_om: null });
     const lengte = vensterLengte(v.venster);
-    if (v.gebruikt_pct === null) return leeg(v.toestand);
+    if (v.gebruikt_pct === null) return leeg(v.onbetrouwbaar_omdat === "niet meer gemeld" ? v.onbetrouwbaar_omdat : v.toestand);
     if (lengte === null) return leeg("vensterlengte onbekend");
     // Whole percents and the time of now, like the bars on the screen.
     const reset = ms(v.reset_op), over = klem(100 - v.gebruikt_pct), tijd = klem((reset - now) / lengte * 100);
