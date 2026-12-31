@@ -51,11 +51,12 @@ function breekAf(poging, reden) {
 }
 
 // poging: { id, account, tot, stop, reden, einde, ... }. The server owns this state; the app only shows its answers.
-export function createInlogApp({ meters, sleutel, instelling, leesMeters, accounts = [], bewaarMeter, clock = Date.now, eenheid = instelling.eenheid ?? "usage-inlog" }) {
+export function createInlogApp({ meters, sleutel, instelling, leesMeters, accounts = [], bewaarMeter, gebruikt, clock = Date.now, eenheid = instelling.eenheid ?? "usage-inlog" }) {
     const pogingen = new Map();   // by attempt id, until the last answer is written
     const klaar = new Map();      // finished ids: an id works once
     const onverstuurd = new Map(); // last answers that could not be written; tried again on the next stream event
-    const opgestart = clock();    // older requests are refused, so a restart does not make an id work twice
+    const opgestart = clock();    // older requests are refused after a restart
+    const eerder = leesGebruikt(); // ids that started before, from disk: also refuses one from a phone whose clock runs ahead
     const tijdslimiet_s = instelling.tijdslimiet_s ?? TIJDSLIMIET_S;
     let kanaal, bezig = false, nogEens = false, begonnen = null;
     let gemeld = false;           // is inlogStand up to date, or on its way? If not: again on the next stream event
@@ -65,6 +66,14 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         const account = accounts.find(a => a.id === meter.account);
         return { account: meter.account, naam: meter.naam ?? account?.naam ?? meter.account, soort: meter.soort, ...(account?.profiel ? { pid: account.profiel } : {}) };
     };
+
+    function leesGebruikt() { try { return JSON.parse(fs.readFileSync(gebruikt, "utf8")); } catch { return {}; } }
+    // Before anything starts. An id is kept as long as its request could still count.
+    function onthoud(id, n) {
+        for (const [oud, op] of Object.entries(eerder)) if (clock() - op > VRAAG_MAX_MS) delete eerder[oud];
+        eerder[id] = n;
+        try { vervangBestand(gebruikt, JSON.stringify(eerder)); } catch { mislukt("opslag"); }
+    }
 
     // What the app may show: who logs in through the server and whose login no longer works.
     async function publiceer() {
@@ -220,6 +229,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         const limiet = setTimeout(() => breekAf(poging, "verlopen"), tijdslimiet_s * 1000);
         pogingen.set(id, poging);
         try {
+            onthoud(id, gelezen);
             const meter = await wachtOpBeurt(poging, vraag);
             await login(poging, { ...meter, ...DIENSTEN[meter.soort].velden });
             einde = { stap: "gelukt" };
@@ -258,7 +268,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
         for (const [id, bericht] of vragen) if (pogingen.has(id)) await volg(pogingen.get(id), bericht);
         for (const [id, bericht] of vragen) {
             if (pogingen.has(id)) continue;
-            const vraag = klaar.has(id) ? null : await ontsleutel(sleutel, id, "app", bericht);
+            const vraag = klaar.has(id) || Object.hasOwn(eerder, id) ? null : await ontsleutel(sleutel, id, "app", bericht);
             if (vraag?.type === "start" && bericht.n >= opgestart && Math.abs(clock() - bericht.n) < VRAAG_MAX_MS) start(id, vraag, bericht.n).catch(() => {});
             else weg.push(id);
         }
@@ -298,7 +308,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
     }
 
     meters.bijRonde(() => { if (kanaal) meldStand(); });
-    return { aan: true, begin, koppel: k => { kanaal = k; }, verwerk, lopend: () => [...pogingen.values()].filter(p => p.account).length, stop: id => breekAf(pogingen.get(id), "geannuleerd") };
+    return { begin, koppel: k => { kanaal = k; }, verwerk, lopend: () => [...pogingen.values()].filter(p => p.account).length, stop: id => breekAf(pogingen.get(id), "geannuleerd") };
 }
 
 // Written to disk for real, so a power cut cannot leave the config pointing at half a login.
@@ -314,48 +324,54 @@ function bewaarEcht(doel) {
     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
+// Replaces a file in one step: always the whole old or the whole new one.
+function vervangBestand(doel, inhoud) {
+    fs.writeFileSync(`${doel}.deel`, inhoud, { mode: 0o600, flush: true });
+    fs.renameSync(`${doel}.deel`, doel);
+}
+
 // Adds or replaces one meter in config.json, in one step; the rest of the file stays as it is.
 export function bewaarInConfig(configPath, meter) {
     const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
     config.meters = [...(config.meters ?? [])];
     const plek = config.meters.findIndex(m => m?.account === meter.account);
     if (plek < 0) config.meters.push(meter); else config.meters[plek] = { ...config.meters[plek], ...meter };
-    const deel = `${configPath}.deel`;
-    fs.writeFileSync(deel, JSON.stringify(config, null, 2) + "\n", { mode: 0o600, flush: true });
-    fs.renameSync(deel, configPath);
+    vervangBestand(configPath, JSON.stringify(config, null, 2) + "\n");
     // From here on it counts, so nothing below may look like a failure.
     try { bewaarEcht(path.dirname(configPath)); } catch { /* the old or the new file, both are whole */ }
 }
 
-// Switched off: the app shows "Add user" as long as inlogStand is there, so remove everything of ours, once.
-function uitgeschakeld(meters) {
-    const velden = ["inlogStand", "inlogVraag", "inlogAntwoord"];
-    let kanaal, bezig = null, schoon = false;
+// Removes what a route that is off left in meta. Nothing waits for it and no stream is needed: tried at the start and,
+// as long as it did not work, after every measurement.
+export function opruimer(meters, kanaal, velden) {
+    if (!velden.length) return;
+    let bezig = false, schoon = false;
     async function wis() {
+        if (bezig || schoon) return;
+        bezig = true;
         for (const pauze of HERKANSING_MS) {
             try {
                 const meta = (await kanaal.readMeta())?.meta;
-                schoon = !meta || (!velden.some(v => v in meta) || await kanaal.update(m => { for (const v of velden) delete m[v]; }));
-            } catch { /* no connection; again after the next measurement or stream event */ }
-            if (schoon) return;
+                schoon = !meta || !velden.some(v => v in meta) || await kanaal.update(m => { for (const v of velden) delete m[v]; });
+            } catch { /* no connection */ }
+            if (schoon) break;
             if (pauze) await slaap(pauze);
         }
+        bezig = false;
     }
-    const verwerk = async () => { if (!schoon) await (bezig ??= wis().finally(() => { bezig = null; })); };
-    meters.bijRonde(() => { if (kanaal) verwerk(); });
-    // Does not wait: nothing depends on it. No stream needed.
-    return { aan: false, koppel: k => { kanaal = k; }, begin: async () => { verwerk(); }, verwerk };
+    meters.bijRonde(wis);
+    wis();
 }
 
 // Without settings, or with settings that are not usable (one line in the log), it is off; the service itself keeps running.
 export function laadInlogApp({ config, configPath, meters }) {
-    if (!config.inlog_app) return uitgeschakeld(meters);
+    if (!config.inlog_app) return null;
     try {
         const instelling = config.inlog_app;
         if (!path.isAbsolute(instelling.profielen) || !fs.statSync(instelling.profielen).isDirectory()) throw new Error("profielen");
         const sleutel = leesSleutel(path.resolve(path.dirname(configPath), instelling.sleutel_bestand ?? "inlog-sleutel"));
-        return createInlogApp({ meters, sleutel, instelling, accounts: config.accounts,
+        return createInlogApp({ meters, sleutel, instelling, accounts: config.accounts, gebruikt: path.join(path.dirname(configPath), "inlog-gebruikt.json"),
             leesMeters: () => JSON.parse(fs.readFileSync(configPath, "utf8")).meters ?? [],
             bewaarMeter: meter => bewaarInConfig(configPath, meter) });
-    } catch { console.error("usage-api: inlog_app is niet goed ingesteld en staat uit"); return uitgeschakeld(meters); }
+    } catch { console.error("usage-api: inlog_app is niet goed ingesteld en staat uit"); return null; }
 }

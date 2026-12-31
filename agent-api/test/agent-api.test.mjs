@@ -193,7 +193,7 @@ test("login link: request becomes an encrypted link, request removed, rest of me
     const { server } = await fakeMetaDb(st);
     const calls = [];
     const run = async (name, min) => { calls.push([name, min]); return "http://agents.tailnet.ts.net:8792/" + "a".repeat(48); };
-    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { run });
+    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { run, chrome: true });
     try {
         st.conflictOnce = true;   // first write loses the ETag race: must retry from a fresh read
         await svc.check();
@@ -212,7 +212,7 @@ test("login link: failing script gives an error entry, never a half link", async
     const { createLoginService, runInlogLink } = await import("../inlog.mjs");
     const st = { puts: 0, meta: { schema: 2, loginRequests: { [PID_RAIMOND]: { at: Date.now() } } } };
     const { server } = await fakeMetaDb(st);
-    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { run: async () => { throw new Error("x"); } });
+    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { chrome: true, run: async () => { throw new Error("x"); } });
     try {
         await svc.check();
         assert.match(st.meta.loginLinks[PID_RAIMOND].error, /could not start/);
@@ -229,7 +229,7 @@ test("login link: the stream triggers the work (push); no request, no run", asyn
     const { server, sse } = await fakeMetaDb(st);
     const calls = [];
     const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY },
-        { run: async n => { calls.push(n); return "http://h.ts.net:8791/" + "c".repeat(48); } });
+        { chrome: true, run: async n => { calls.push(n); return "http://h.ts.net:8791/" + "c".repeat(48); } });
     const stream = svc.startStream();
     try {
         await waitFor(() => sse.size === 1);
@@ -351,7 +351,7 @@ test("login service: addRequests become an addResults entry; bad or taken names 
     const { server } = await fakeMetaDb(st);
     const ran = [];
     const runAdd = async n => { ran.push(n); if (n === "rob") throw Object.assign(new Error("x"), { code: 3 }); return "https://h.ts.net:8443/" + "e".repeat(64); };
-    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { runAdd });
+    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { runAdd, chrome: true });
     try {
         await svc.check();
         assert.deepEqual(ran.sort(), ["anna", "rob"]);                       // the bad name never reaches the command
@@ -370,7 +370,7 @@ test("login service: a pid that is not in the list yet is looked up on demand", 
     const st = { puts: 0, meta: { schema: 2, loginRequests: { "pid-anna-1": { at: Date.now() - 500 } } } };
     const { server } = await fakeMetaDb(st);
     const calls = [];
-    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, {
+    const svc = createLoginService(config, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "bin", pairingKey: KEY }, { chrome: true,
         profielen: () => list, resolve: () => { list.profielen.find(p => p.naam === "anna").pid = "pid-anna-1"; },
         run: async n => { calls.push(n); return "https://h.ts.net:8443/" + "f".repeat(64); } });
     try { await svc.check(); assert.deepEqual(calls, ["anna"]); assert.match(st.meta.loginLinks["pid-anna-1"].url, /^https:/); } finally { server.close(); }
@@ -619,7 +619,7 @@ test("history: unavailable history and disk cache do not fabricate measurements"
     const f = historyFixture(t);
     const cacheFile = path.join(f.dir, "cache.json");
     fs.writeFileSync(cacheFile, JSON.stringify({ profiles: profiles(), readAt: NOW }));
-    const store = createStore({ ...f.cfg, cache_s: 20 }, { dbUrl: "https://fake.invalid", binId: "bin", pairingKey: KEY }, {
+    const store = createStore({ ...f.cfg, cache_s: 20 }, { dbUrl: "https://fake.invalid", binId: "bin", pairingKey: KEY }, { chrome: true,
         cacheFile, historyFile: f.historyFile, fetchImpl: async () => { throw new Error("must not read Firebase"); }
     });
     t.after(() => store.close()); f.cleanup();

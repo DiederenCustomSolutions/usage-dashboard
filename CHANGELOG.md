@@ -7,6 +7,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 ## Nog niet uitgebracht
 - Een nieuwe gebruiker logt in via de app op telefoon of pc, zonder terminal: "Add user" in het profielmenu, naam, Codex of Antigravity, officiële inlogpagina. Een verlopen login gaat vanaf de tegel. Claude volgt later. Staat het aan, dan toont het profielmenu alleen "Add user" en staan de Chrome-knoppen onder Settings. Standaard uit; eerst `inlog_app` instellen (zie `agent-api/README.md`).
 - De usage-api opent nu echt de stroom voor inlogverzoeken. De dienst wachtte bij de start op zichzelf, waardoor "Log in" op een tegel en "Add measuring profile" geen antwoord kregen.
+- Namen en andere gegevens uit de gedeelde database worden overal als gewone tekst getoond. De pagina voert alleen nog eigen scriptbestanden uit.
+- Een koppellink of QR-code vraagt eerst om bevestiging als dit apparaat of dit Chrome-profiel al anders gekoppeld is. Zonder ja blijft de oude koppeling staan.
+- "Open login" opent alleen nog adressen van de eigen agents-pc.
 - De usage-api kan de limieten van Codex en Antigravity zelf meten met de officiële programma's, alleen op verzoek (`POST /v1/meting`). Standaard uit; scherm en bestaande endpoints veranderen niet.
 - De usage-api bewaart limieten ook in lange tabellen (`limieten`, `tegoeden`, `accounts`, `meterstand`; schema 6, WAL). Late metingen gaan niet meer verloren en de bestaande metingen zijn overgenomen. De bestaande endpoints antwoorden hetzelfde.
 - `release.ps1` werkt nu ook de usage-api op de agents-pc bij, controleert het antwoord en zet bij een fout de vorige versie terug. De dienst draaide ongemerkt nog v0.37.0.

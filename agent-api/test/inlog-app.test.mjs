@@ -50,9 +50,10 @@ test("encryption: app and server read each other; another key, direction, id or 
 
 test("app: the key is taken from the part after the #, and only official links are shown", () => {
     const { ctx, opslag } = browser(null), sleutel = "A".repeat(43);
-    assert.equal(ctx.inlogBewaarSleutel("https://x.invalid/index.html?key=a&bin=b#lk=" + sleutel), true);
+    ctx.inlogNeemSleutel("https://x.invalid/?lk=" + sleutel);
+    assert.equal(opslag.get("lt_inlog_sleutel"), null, "never from the query");
+    ctx.inlogNeemSleutel("https://x.invalid/index.html?key=a&bin=b#lk=" + sleutel);
     assert.equal(opslag.get("lt_inlog_sleutel"), sleutel);
-    assert.equal(ctx.inlogBewaarSleutel("https://x.invalid/?lk=" + sleutel), false, "never from the query");
     const ok = link => vm.runInContext(`INLOG_LINK_RE.test(${JSON.stringify(link)})`, ctx);
     assert.deepEqual([LINK.codex, LINK.antigravity, "javascript:alert(1)", "https://auth.openai.com.evil.invalid/", "http://auth.openai.com/"].map(ok), [true, true, false, false, false]);
 });
@@ -69,7 +70,7 @@ test("app: every reason the server can give has its own short text", () => {
 test("settings: a broken or missing login key switches the feature off without details in the log", t => {
     const regels = [];
     t.mock.method(console, "error", r => regels.push(r));
-    assert.equal(laadInlogApp({ config: { inlog_app: { profielen: os.tmpdir(), sleutel_bestand: "/bestaat/niet" } }, configPath: path.resolve("config.json"), meters: { bijRonde() {} } }).aan, false);
+    assert.equal(laadInlogApp({ config: { inlog_app: { profielen: os.tmpdir(), sleutel_bestand: "/bestaat/niet" } }, configPath: path.resolve("config.json"), meters: { bijRonde() {} } }), null);
     assert.deepEqual(regels, ["usage-api: inlog_app is niet goed ingesteld en staat uit"]);
 });
 
@@ -115,7 +116,7 @@ async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {},
     const m = createMeters(meters, { inname: async () => ({}), meterstand: async () => ({ rijen: stand }) });
     const app = createInlogApp({ meters: m, sleutel, eenheid, accounts, clock: () => Date.now() + db.later,
         instelling: { profielen, programmas: { codex: programma, antigravity: programma }, ...instelling },
-        leesMeters: () => config().meters, bewaarMeter: meter => { if (db.schijfVol) throw new Error("ENOSPC"); bewaarInConfig(configPath, meter); } });
+        gebruikt: path.join(dir, "gebruikt.json"), leesMeters: () => config().meters, bewaarMeter: meter => { if (db.schijfVol) throw new Error("ENOSPC"); bewaarInConfig(configPath, meter); } });
     const dienst = createLoginService({}, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "b", pairingKey: KOPPEL }, { app, profielen: () => ({ profielen: [] }) });
     const stroom = dienst.startStream();
     t.after(async () => {
@@ -381,7 +382,7 @@ test("restart of the service: a leftover attempt is closed and its folder remove
     const buiten = path.join(f.dir, "buiten"); fs.mkdirSync(buiten);
     const in_ = naam => path.join(f.profielen, naam), basis = { soort: "codex", programma: "/x", account_hash: "a".repeat(64) }, bewaard = [];
     const meters = [{ ...basis, account: "codex-anna", profielmap: in_(gebruikt), oude_map: in_(oudeMap) }, { account: "fout", profielmap: in_(kapot) }, { ...basis, account: "codex-b", profielmap: "/y", oude_map: buiten }];
-    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: f.sleutel, eenheid: f.eenheid + "x", leesMeters: () => meters, bewaarMeter: m => bewaard.push(m),
+    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: f.sleutel, eenheid: f.eenheid + "x", gebruikt: path.join(f.dir, "gebruikt.json"), leesMeters: () => meters, bewaarMeter: m => bewaard.push(m),
         instelling: { profielen: f.profielen, programmas: {} } });
     const oud = nieuwId();
     let meta = { inlogVraag: { [oud]: await versleutel(f.sleutel, oud, "app", Date.now() - 2000, { type: "start", ...ANNA }) }, inlogAntwoord: { [id]: await versleutel(f.sleutel, id, "server", Date.now() - 1000, { stap: "inloggen", link: LINK.codex }) } };
@@ -394,11 +395,40 @@ test("restart of the service: a leftover attempt is closed and its folder remove
     assert.deepEqual([meta.inlogVraag, app.lopend()], [{}, 0], "a request from before the restart does not start again");
 });
 
+test("a kept request does not start again after a restart, also when the clock of the phone runs ahead", { timeout: 20000 }, async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-id-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const sleutel = randomBytes(32).toString("base64url"), gebruikt = path.join(dir, "gebruikt.json"), voor = Date.now() + 4 * 60000;
+    let meta = { schema: 2 }, klok = 0;
+    const nieuw = pad => {
+        const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel, eenheid: "inlog-proef-id", gebruikt: pad, clock: () => Date.now() + klok, leesMeters: () => [], bewaarMeter() {}, instelling: { profielen: dir } });
+        app.koppel({ readMeta: async () => ({ meta: structuredClone(meta) }), update: async fn => { const m = structuredClone(meta); fn(m); meta = m; return true; } });
+        return app;
+    };
+    // An unknown service: it is refused at once, so nothing real starts here.
+    const vraag = async (id = nieuwId(), n = voor) => { meta = { schema: 2, inlogVraag: { [id]: await versleutel(sleutel, id, "app", n, { type: "start", naam: "anna", soort: "geen" }) } }; return id; };
+    const fout = async id => { await tot(() => meta.inlogAntwoord?.[id], "antwoord", 5000); return (await ontsleutel(sleutel, id, "server", meta.inlogAntwoord[id])).fout; };
+
+    const id = await vraag(), bewaard = structuredClone(meta);
+    await nieuw(gebruikt).verwerk();
+    assert.equal(await fout(id), "dienst");
+    meta = bewaard;
+    await nieuw(gebruikt).verwerk(); await slaap(100);
+    assert.deepEqual([meta.inlogVraag, meta.inlogAntwoord], [{}, undefined], "removed, not started");
+    klok = 10 * 60000;
+    await fout(await (async () => { const x = await vraag(undefined, voor + 6 * 60000 + 1000); await nieuw(gebruikt).verwerk(); return x; })());
+    assert.equal(Object.keys(JSON.parse(fs.readFileSync(gebruikt, "utf8"))).length, 1, "kept only as long as the request could count");
+    klok = 0;
+    const zonder = await vraag();
+    await nieuw(path.join(dir, "bestaat-niet", "x.json")).verwerk();
+    assert.equal(await fout(zonder), "opslag", "an id that cannot be kept does not start");
+});
+
 test("one failed read at the first publication does not hide Add user until the next measurement", { timeout: 20000 }, async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-stand-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     let meta = { schema: 2 }, gelezen = 0;
-    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: randomBytes(32).toString("base64url"), eenheid: "inlog-proef-stand", leesMeters: () => [], bewaarMeter() {}, instelling: { profielen: dir } });
+    const app = createInlogApp({ meters: { stand: async () => ({ rijen: [] }), bijRonde() {} }, sleutel: randomBytes(32).toString("base64url"), eenheid: "inlog-proef-stand", gebruikt: path.join(dir, "gebruikt.json"), leesMeters: () => [], bewaarMeter() {}, instelling: { profielen: dir } });
     app.koppel({ readMeta: async () => { if (!gelezen++) throw new Error("http 500"); return { meta: structuredClone(meta) }; }, update: async fn => { const m = structuredClone(meta); fn(m); meta = m; return true; } });
     await app.verwerk();
     await tot(() => meta.inlogStand, "stand", 5000);

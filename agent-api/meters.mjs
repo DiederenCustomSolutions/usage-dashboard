@@ -287,7 +287,7 @@ export function geldigeMeters(lijst) {
 // The one entrance: meet() measures every enabled meter in turn. A request during a run joins that run.
 export function createMeters(lijst, history, { clock = Date.now, pc = os.hostname() } = {}) {
     let meters = geldigeMeters(lijst).filter(meter => meter.aan === true);
-    let bezig = null, naRonde = () => {};
+    let bezig = null, naRonde = [];
 
     async function bewaar(uitkomst, op) {
         const { account, dienst, bron, foutcode, limieten, tegoeden } = uitkomst;
@@ -325,7 +325,7 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
             uitkomsten.push({ account: meter.account, dienst, bron, uitkomst: foutcode ? "mislukt" : "gemeten",
                 foutcode, laatst_gelukt: foutcode ? vorige : op });
         }
-        naRonde(uitkomsten);
+        for (const fn of naRonde) fn(uitkomsten);
         return { meters: uitkomsten };
     }
 
@@ -340,7 +340,7 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
         meters = [...meters.filter(m => m.account !== meter.account), ...(meter.aan === true ? [meter] : [])];
     }
 
-    return { meet: () => bezig ??= ronde().finally(() => { bezig = null; }), vervang, bijRonde: fn => { naRonde = fn; },
+    return { meet: () => bezig ??= ronde().finally(() => { bezig = null; }), vervang, bijRonde: fn => { naRonde.push(fn); },
         stand: () => history.meterstand(pc) };
 }
 

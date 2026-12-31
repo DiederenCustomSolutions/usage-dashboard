@@ -187,6 +187,7 @@ function maybeHandleInviteUrl(tabId, rawUrl) {
     chrome.storage.local.get(["lt_sync_config"], (res) => {
         const existing = res.lt_sync_config;
         if (existing && existing.enabled && existing.binId === invite.bin) return;
+        invite.replaces = !!(existing && existing.pairingKey);
 
         chrome.scripting.executeScript({
             target: { tabId },
@@ -281,6 +282,7 @@ function showInviteOverlay(invite) {
             return;
         }
         input.style.borderColor = "";
+        if (invite.replaces && !confirm("Replace the current pairing?")) return;
         accept.disabled = true;
         accept.textContent = "Connecting...";
         chrome.runtime.sendMessage({
@@ -288,7 +290,8 @@ function showInviteOverlay(invite) {
             key: invite.key,
             bin: invite.bin,
             provider: invite.provider || "npoint",
-            label: labelVal
+            label: labelVal,
+            replace: invite.replaces
         }, (response) => {
             if (response && response.status === "success") {
                 overlay.remove();
@@ -319,7 +322,12 @@ function acceptInvite(message, sender) {
             return;
         }
 
-        chrome.storage.local.get(["lt_profile_id", "lt_users"], (res) => {
+        chrome.storage.local.get(["lt_profile_id", "lt_users", "lt_sync_config"], (res) => {
+            const existing = res.lt_sync_config;
+            if (existing && existing.pairingKey && !message.replace && (existing.pairingKey !== key || existing.binId !== bin)) {
+                reject(new Error("Already paired."));
+                return;
+            }
             const profileId = res.lt_profile_id || "pid-" + Date.now().toString(36) + "-" + Math.random().toString(36).substr(2, 6);
             const config = { enabled: true, pairingKey: key, binId: bin, provider };
             const users = res.lt_users || {};

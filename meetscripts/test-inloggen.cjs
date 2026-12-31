@@ -91,7 +91,10 @@ async function main() {
         // Off: the menu as it always was. On: only "Add user"; the rest works from Settings. And back.
         const oudMenu = ['Add profile', 'Guided setup', 'Add measuring profile'];
         await laad(`${basis}?key=${KEY}&bin=proef&provider=firebase`);
-        await tot(async () => (await menu()).length === 3, 'menu uit');
+        await tot(async () => (await menu()).length === 2, 'menu uit');
+        assert.deepEqual(await menu(), oudMenu.slice(0, 2), 'no measuring profile while the server does not handle it');
+        schrijf({ ...meta, chromeInlog: true });
+        await tot(async () => (await menu()).length === 3, 'menu Chrome');
         assert.deepEqual(await menu(), oudMenu);
         const volgorde = () => js("[...document.querySelector('.sidebar-body').children].map(e => e.id)"), eerst = await volgorde();
         await stand([]);

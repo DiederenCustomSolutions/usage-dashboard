@@ -54,9 +54,9 @@ async function opstelling(t, { meta = {}, profielen = [], meters = [] } = {}) {
     const config = () => JSON.parse(fs.readFileSync(pad("config.json"), "utf8"));
 
     const diensten = new Set();
-    async function start({ aan = false, stap } = {}) {
+    async function start({ aan = false, chrome, stap } = {}) {
         const { inlog_app: _, ...rest } = config();
-        zet("config.json", aan ? { ...rest, inlog_app } : rest);
+        zet("config.json", { ...rest, ...(aan ? { inlog_app } : {}), ...(chrome === undefined ? {} : { chrome_inlog: chrome }) });
         const kind = spawn(process.execPath, [...(stap ? ["--import", pathToFileURL(path.join(hier, "onderbreek.mjs")).href] : []), path.join(hier, "..", "server.mjs")], { stdio: ["ignore", "pipe", "pipe"],
             env: { ...process.env, USAGE_API_CONFIG: pad("config.json"), USAGE_PROFIELEN: pad("profielen.json"), USAGE_PROEF_STAP: String(stap ?? ""), USAGE_PROEF_MAP: dir } });
         const d = { uitvoer: "", dood: false, einde: new Promise(r => kind.once("exit", () => { d.dood = true; diensten.delete(d); r(); })) };
@@ -77,20 +77,22 @@ async function opstelling(t, { meta = {}, profielen = [], meters = [] } = {}) {
 }
 
 // An invalid name is refused by the Chrome route itself, so nothing real can start here.
-const chromeVraag = () => ({ addRequests: { a1: { name: "!", at: Date.now() } } });
+const chromeVraag = () => ({ addRequests: { a1: { name: "!", at: Date.now() } }, loginRequests: { onbekend: { at: Date.now() } }, chromeInlog: true });
 const oudeStand = { inlogStand: { id: "a", n: 1 }, inlogVraag: { a: {} }, inlogAntwoord: { a: {} } };
 
-for (const [wat, profielen, aan] of [["off, no profiles", [], false], ["on, no profiles", [], true], ["off, two profiles", [ANNA, BEN], false], ["on, two profiles", [ANNA, BEN], true]]) {
-    test(`start with a waiting Chrome request: ${wat}`, { timeout: 40000 }, async t => {
-        const vraag = chromeVraag(), f = await opstelling(t, { profielen, meta: { ...vraag, ...oudeStand } });
-        await f.start({ aan });
+// The Chrome route has its own setting. Without it, or without a measuring profile, no request of it is ever handled.
+for (const aan of [false, true]) for (const [wat, profielen, chrome] of [["not set, two profiles", [ANNA, BEN], undefined], ["\"true\" as text", [ANNA, BEN], "true"], ["on, no profiles", [], true], ["on, two profiles", [ANNA, BEN], true]]) {
+    test(`start with waiting Chrome requests: app login ${aan ? "on" : "off"}, Chrome ${wat}`, { timeout: 40000 }, async t => {
+        const vraag = chromeVraag(), mag = chrome === true && profielen.length > 0, f = await opstelling(t, { profielen, meta: { ...vraag, ...oudeStand } });
+        await f.start({ aan, chrome });
         if (aan) await tot(() => f.db.meta.inlogStand?.d, "stand geschreven");
         else await tot(() => !f.db.meta.inlogStand, "stand gewist");
-        if (profielen.length) await tot(() => f.db.meta.addResults, "verzoek beantwoord");
+        if (mag) await tot(() => f.db.meta.addResults && f.db.meta.loginLinks, "verzoeken beantwoord");
+        else await tot(() => !f.db.meta.chromeInlog, "app weet dat het uit staat");
         await slaap(500);
-        if (profielen.length) assert.equal(f.db.meta.addResults.a1.error, "invalid name");
-        else assert.deepEqual([f.db.meta.addResults, f.db.meta.addRequests], [undefined, vraag.addRequests], "not handled");
-        assert.equal(f.db.stromen, profielen.length || aan ? 1 : 0, "a stream only when there is something to listen for");
+        if (mag) assert.deepEqual([f.db.meta.addResults.a1.error, f.db.meta.chromeInlog], ["invalid name", true]);
+        else assert.deepEqual([f.db.meta.addResults, f.db.meta.loginLinks, f.db.meta.addRequests, f.db.meta.loginRequests], [undefined, undefined, vraag.addRequests, vraag.loginRequests], "not handled");
+        assert.equal(f.db.stromen, mag || aan ? 1 : 0, "a stream only when there is something to listen for");
         if (!aan) assert.ok(!["inlogStand", "inlogVraag", "inlogAntwoord"].some(v => v in f.db.meta));
     });
 }
