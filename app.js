@@ -833,7 +833,7 @@ async function runSelfUpdate() {
 
         // 6. File lists of the running and the new release.
         const [targetTree, currentTree] = await Promise.all([fetchReleaseTree(target), fetchReleaseTree(running)]);
-        if (!targetTree) { await selfUpdateFail(`<p>v${target} is on GitHub Pages, but its release tag is not there yet. Try again in a few minutes.</p>`); return; }
+        if (!targetTree) { await selfUpdateFail(`<p>v${escapeHtmlSafe(target)} is on GitHub Pages, but its release tag is not there yet. Try again in a few minutes.</p>`); return; }
         if (!currentTree) { await selfUpdateFail(`<p>Cannot find the release of the version that runs now (v${running}) on GitHub, so local changes cannot be checked. Nothing was changed.</p>`); return; }
 
         // 7. Plan: which files change, and has anyone edited a file by hand? Then stop, write nothing.
@@ -967,8 +967,8 @@ function isSyncClient() {
 const samePairing = (a, b) => a.pairingKey === b.pairingKey && a.binId === b.binId && (a.provider || "npoint") === (b.provider || "npoint");
 
 // Every link or QR code that sets a pairing goes through here: another pairing is only replaced after a yes.
-function mayReplacePairing(current, next) {
-    return !current || !current.pairingKey || samePairing(current, next) || confirm("Replace the current pairing?");
+function mayReplacePairing(current, next, question = "Replace the current pairing?") {
+    return !current || !current.pairingKey || samePairing(current, next) || confirm(question);
 }
 
 const otherPairing = (current, next) => !!(current && current.pairingKey && !samePairing(current, next));
@@ -989,9 +989,11 @@ function initApp() {
         const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
         window.history.replaceState({ path: cleanUrl }, "", cleanUrl);
     }
-    const accepted = config && mayReplacePairing(current, config);
+    // An invite is for the extension: here it only ends the pairing.
+    const isInvite = isInviteJoin && !DB.isExtension;
+    const accepted = config && mayReplacePairing(current, config, isInvite ? "Remove the current pairing?" : undefined);
 
-    if (accepted && isInviteJoin && !DB.isExtension && !(current && samePairing(current, config))) {
+    if (accepted && isInvite && !(current && samePairing(current, config))) {
         rememberPendingInviteInstallUrl(inviteUrl);
         clearMobileSyncClientConfig();
         showExtensionInviteInstallMessage(inviteUrl);
@@ -1006,6 +1008,7 @@ function initApp() {
     }
 
     if (accepted) {
+        clearPendingInviteInstallUrl();
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
     }
