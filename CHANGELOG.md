@@ -5,6 +5,7 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 ---
 
 ## Nog niet uitgebracht
+- De usage-api heeft leesadressen voor agents: `/v1/quota`, `/v1/pace`, `/v1/resets` en `/v1/trend`, met leeftijd en bron bij elk cijfer. Pace volgt de regel van het scherm. Bestaande adressen veranderen niet.
 - De usage-api kan de limieten van Codex en Antigravity zelf meten met de officiële programma's, alleen op verzoek (`POST /v1/meting`). Standaard uit; scherm en bestaande endpoints veranderen niet.
 - De usage-api bewaart limieten ook in lange tabellen (`limieten`, `tegoeden`, `accounts`, `meterstand`; schema 6, WAL). Late metingen gaan niet meer verloren en de bestaande metingen zijn overgenomen. De bestaande endpoints antwoorden hetzelfde.
 - `release.ps1` werkt nu ook de usage-api op de agents-pc bij, controleert het antwoord en zet bij een fout de vorige versie terug. De dienst draaide ongemerkt nog v0.37.0.

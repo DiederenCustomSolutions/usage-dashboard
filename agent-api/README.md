@@ -144,9 +144,28 @@ Ongeldige parameters geven HTTP 400, een ontbrekend/verkeerd lees-token HTTP 401
 
 De eerste schrijfactie van elke UTC-dag maakt na de transactie een SQLite-back-up, standaard in `~/.local/share/usage-api/backup/usage-JJJJ-MM-DD.sqlite`. `backup_map` kiest een andere map. Relatieve paden voor `backup_map` en `inname_bestand` worden naast de config opgelost; `~` in een ingestelde waarde wordt niet uitgevouwen, dus gebruik een absoluut pad of laat de standaard gelden. `install.sh` maakt de back-upmap (0700) en een leeg `inname.json` (0600) aan als ze ontbreken. Bestaande dagbestanden blijven staan; back-ups met een bestandstijd ouder dan 14 dagen worden opgeruimd. Download via `/v1/backup`; het inname-antwoord noemt de back-updatum (of `null` als er geen is). Een back-upfout wordt één regel op stderr en houdt de inname niet tegen. Nieuwe Codex-regels leveren ook historie met bron `codex` op als hun limietpercentages afwijken van de vorige Codex-meting van dat account, inclusief oudere tijden en een weekreset naar nul.
 
+## Quota, pace, resets en trend
+
+Vier leesadressen op `limieten`, `tegoeden` en `meterstand`, met het lees-token en dezelfde adrescontrole. Ze lezen alleen de database: ze meten niet en vragen geen verversing. Vraag voor verse cijfers eerst `/v1/usage` (of `?ververs=1`).
+
+| Adres | Parameters (alle optioneel, tenzij anders vermeld) | Antwoord |
+| --- | --- | --- |
+| `GET /v1/quota` | `account`, `dienst`, `venster` | `accounts[]` met `vensters[]`: `gebruikt_pct`, `over_pct`, `reset_op`, `min_tot_reset` |
+| `GET /v1/pace` | als quota | quota plus `oordeel`, `tijd_over_pct`, `verschil_punten`, `verwacht_bij_reset_pct`, `op_om` |
+| `GET /v1/resets` | `account`, `binnen_uren` (alleen voor `resets`) | `resets[]` op volgorde, `nog_niet_gemeten[]`, `reset_onbekend[]`, `tegoeden[]` met verloopdatum, `zonder_cijfer[]` |
+| `GET /v1/trend` | `account` (verplicht), `venster` (`week`), `van` en `tot` (UTC-dagen, laatste 7), `per` (`uur`, `dag`, `week`; standaard `dag`) | `perioden[]` en `gaten[]`; hooguit 750 perioden |
+
+- **Elk cijfer** heeft `gemeten_op`, `leeftijd_min`, `bron`, `pc` en `betrouwbaar` (hooguit `betrouwbaar_max_min` oud en geen reset voorbij). In een trend: `laatste_meting`, `leeftijd_min` en `bronnen` per periode. De nieuwste meting wint, niet de laatst ontvangen.
+- **Reset voorbij:** `toestand` is `gereset, nog niet gemeten`, `gebruikt_pct` is `null` en `voor_reset_pct` is de laatste stand. Zonder bekende reset geldt dat zodra de meting ouder is dan het venster lang is.
+- **Reset uit een andere bron:** Codex-logs hebben geen resettijd. Dan komt die uit de laatste meting die hem wel heeft, met `reset_bron` en `reset_gemeten_op`. Is er sindsdien een reset geweest, dan blijft `reset_op` leeg.
+- **Ontbreekt iets**, dan zegt `melding` dat: `account onbekend`, `nog nooit gemeten`, `dit venster is nooit gemeten` of `abonnement beëindigd`. `laatste_poging` geeft de laatste `foutcode` uit `meterstand`, of `null` als er nooit een meter liep.
+- **Pace** volgt `paceStatusHTML` in `app.js` (een test vergelijkt ze): `op schema`, `let op` (tot 15 punten achter) of `te snel`. Zonder oordeel staat de `reden` erbij. De verwachting trekt het verbruik sinds het begin van het venster door en blijft leeg in de eerste 5% van het venster. `op_om` is het moment waarop het op is, als dat vóór de reset valt.
+- **Trend:** `verbruikt_punten` telt stijgingen op en is een ondergrens; verbruik tussen de laatste meting en een reset is niet te zien. Een daling tot 2 punten is ruis. Een sessie die binnen 15 minuten nog de oude stand meldt, telt niet mee. Een periode zonder meting heeft `null` en staat in `gaten`; `na_gat` betekent dat de punten deels uit dat gat komen. Codex-logs leveren alleen een regel bij een nieuwe stand, dus een gat kan ook stilstand zijn.
+- Een onbekende of ongeldige parameter geeft HTTP 400, geen historie HTTP 503.
+
 ## Meters
 
-`meters.mjs` vraagt de limieten op bij de officiële programma's `codex` en `agy`, zonder Chrome. `POST /v1/meting` met het lees-token is de enige ingang; er is geen timer. De cijfers komen in `limieten` en `tegoeden` met bron `codex-cli` of `agy-cli`. `/v1/usage` en `/v1/verloop` lezen ze nog niet.
+`meters.mjs` vraagt de limieten op bij de officiële programma's `codex` en `agy`, zonder Chrome. `POST /v1/meting` met het lees-token is de enige ingang; er is geen timer. De cijfers komen in `limieten` en `tegoeden` met bron `codex-cli` of `agy-cli`. `/v1/quota`, `/v1/pace`, `/v1/resets` en `/v1/trend` lezen ze; `/v1/usage` en `/v1/verloop` nog niet.
 
 - Meters lopen na elkaar. Een verzoek tijdens een meting krijgt de uitkomst van die meting. Na een geslaagde meting volgt 5 minuten geen nieuwe; een mislukte poging mag meteen opnieuw.
 - Elk programma draait als tijdelijke systemd-eenheid `usage-meter-<account>-<code>` met een kale omgeving, een eigen profielmap, 30 s (`tijdslimiet_s`, hooguit 120) en 1 GB geheugen. systemd ruimt de eenheid op met alles wat erin startte. Zolang er nog een eenheid van dat account bestaat, start er geen nieuwe. De dienst heeft daarom een systemd-gebruikerssessie nodig (versie 254 of nieuwer).
@@ -233,6 +252,7 @@ De tegel "Usage by model" krijgt Codex-cijfers langs deze weg: sessielogs op de 
 
 ```bash
 node --test agent-api/test/agent-api.test.mjs
+node --test agent-api/test/stand.test.mjs
 node --test agent-api/test/meters.test.mjs      # op Windows alleen de lezers
 bash agent-api/test/test-usage-api-update.sh   # alleen Linux
 ```
