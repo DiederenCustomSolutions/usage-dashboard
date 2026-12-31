@@ -129,7 +129,7 @@ async function isOpgeruimd(meter, soort, eenheid) {
 
 // gesprek(regel, schrijf) handles one output line and returns true when the conversation is complete.
 // For a login (inlog-app.mjs): eenheid = kind of unit, tekst = plain lines on both output streams and as input,
-// a conversation that lasts until the program ends, signaal = AbortSignal to cancel.
+// a conversation that lasts until the program ends. meter.signaal = AbortSignal to cancel.
 export async function draai(meter, args, opties = {}) {
     const soort = opties.eenheid ?? "usage-meter";
     let bezet;
@@ -145,9 +145,9 @@ export async function draai(meter, args, opties = {}) {
     return uitkomst;
 }
 
-function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [], tekst = false, signaal }) {
+function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [], tekst = false }) {
     return new Promise((resolve, reject) => {
-        const tijdslimiet = meter.tijdslimiet_s ?? TIJDSLIMIET_S;
+        const tijdslimiet = meter.tijdslimiet_s ?? TIJDSLIMIET_S, { signaal } = meter;
         const kaal = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: meter.profielmap, ...omgeving };
         const child = spawn("/usr/bin/systemd-run", ["--user", "--pipe", "--wait", "--collect", `--unit=${eenheid}`,
             `--description=Usage meter ${meter.account}`, "--service-type=exec", "--expand-environment=no",
@@ -211,9 +211,10 @@ function voerUit(meter, eenheid, args, { omgeving = {}, gesprek, begin = [], tek
     });
 }
 
-// The keyring is one per Linux user, so a second account would overwrite the first. With these, agy keeps the
-// login in its own HOME. Login and measurement must use the same.
-export const AGY_OMGEVING = { AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/dev/null" };
+// agy keeps its login in the keyring, one per Linux user, so a second account would overwrite the first. A login made
+// through the app (bestandslogin in the config) stays in its own HOME instead; every other meter works as before.
+export const agyOmgeving = meter => ({ AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    ...(meter.bestandslogin === true ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/dev/null" } : {}) });
 
 const soorten = {
     codex: {
@@ -243,7 +244,7 @@ const soorten = {
     antigravity: {
         dienst: "antigravity", bron: "agy-cli",
         async meet(meter) {
-            const omgeving = AGY_OMGEVING;
+            const omgeving = agyOmgeving(meter);
             const identiteit = leesAgyAccount(await draai(meter, ["login", "--status"], { omgeving }));
             const uitvoer = await draai(meter, ["usage", "--json"], { omgeving });
             return { identiteit, lees: () => leesAgy(uitvoer, Date.now()) };
@@ -329,8 +330,12 @@ export function createMeters(lijst, history, { clock = Date.now, pc = os.hostnam
     }
 
     // After a login: wissel() swaps folder and config (synchronous, may throw) while no measurement runs.
-    async function vervang(meter, wissel) {
-        while (bezig) await bezig.catch(() => {});
+    // vooraf() is the last look before it and may take time; a measurement that started meanwhile goes first.
+    async function vervang(meter, wissel, vooraf) {
+        do {
+            while (bezig) await bezig.catch(() => {});
+            await vooraf();
+        } while (bezig);
         wissel();
         meters = [...meters.filter(m => m.account !== meter.account), ...(meter.aan === true ? [meter] : [])];
     }

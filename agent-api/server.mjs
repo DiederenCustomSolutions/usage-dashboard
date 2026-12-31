@@ -498,10 +498,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
     // Login links on request: one stream on meta (push); nothing runs without a request.
-    const { loadProfielen } = await import("./profielen.mjs");
-    const app = config.inlog_app ? (await import("./inlog-app.mjs")).laadInlogApp({ config, configPath: DEFAULT_CONFIG_PATH, meters: store.meters }) : null;
-    if (app || loadProfielen().profielen.length) {
-        const { createLoginService } = await import("./inlog.mjs");
-        createLoginService(config, secrets, { app }).startStream({ onState: st => console.log(`login stream ${st}`) });
-    }
+    // Not awaited at the top level: inlog.mjs imports this file, so both would wait for each other forever.
+    (async () => {
+        const { loadProfielen } = await import("./profielen.mjs");
+        const { laadInlogApp } = await import("./inlog-app.mjs"), { createLoginService } = await import("./inlog.mjs");
+        const app = laadInlogApp({ config, configPath: DEFAULT_CONFIG_PATH, meters: store.meters }), login = createLoginService(config, secrets, { app });
+        if (app.aan || loadProfielen().profielen.length) login.startStream({ onState: st => console.log(`login stream ${st}`) });
+        else app.verwerk().catch(() => {});     // once: removes what an earlier start with inlog_app left in meta
+    })();
 }

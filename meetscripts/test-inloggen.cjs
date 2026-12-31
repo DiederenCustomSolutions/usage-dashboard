@@ -170,6 +170,31 @@ async function main() {
         const plek = p => tot(() => js(`!!document.querySelector('${p} [data-inlog-account=x]')`), p);
         await plek('[data-tile-key]');
         await js("removeBlockFromView('pid-b', 'chatgpt'); renderMultiProfileCards()"); await plek('#inlog-tegels:not([hidden])');
+        // The connection drops while the code is sent: the same attempt goes on, no second one.
+        await klik('[data-inlog-account=x]');
+        const z = await vraag('start', w.id), starts = () => Object.keys(meta.inlogVraag).length, eerder = starts();
+        await antwoord(z.id, { stap: 'inloggen', link: LINK.antigravity, plakken: true, tot: Date.now() + 9e5 });
+        await toont('Open login page');
+        await js("document.getElementById('inlog-code').value = 'verzonnen/code'");
+        offline = true; await klik('[data-inlog=code]'); await toont('No connection'); offline = false;
+        await klik('[data-inlog=opnieuw]'); await slaap(500);
+        assert.equal(starts(), eerder, 'no second attempt');
+        await toont('Open login page');
+        await js("document.getElementById('inlog-code').value = 'tweede/code'"); await klik('[data-inlog=code]');
+        assert.equal((await vraag('code', v.id)).code, 'tweede/code');
+        // A cancel without a connection is sent as soon as there is one, before the next login.
+        offline = true; await klik('[data-inlog=sluit]'); await weg(); await slaap(300); offline = false;
+        await js("inlogOpen({ account: 'x', naam: 'b', soort: 'codex' })");
+        const nieuw = await tot(async () => { for (const [id, b] of Object.entries(meta.inlogVraag)) { const q = ![z.id, w.id].includes(id) && await ontsleutel(SLEUTEL, id, 'app', b); if (q?.type === 'start') return id; } }, 'nieuwe start');
+        assert.equal((await ontsleutel(SLEUTEL, z.id, 'app', meta.inlogVraag[z.id])).type, 'stop');
+        await antwoord(nieuw, { stap: 'fout', fout: 'opslag' }); await toont('Could not save');
+        await klik('[data-inlog=sluit]'); await weg();
+        // Switched off: the three old buttons, no tile, no small tile.
+        const uit = { ...meta }; delete uit.inlogStand; schrijf(uit);
+        await tot(async () => (await menu()).length === 3, 'menu uit na gebruik');
+        assert.deepEqual(await menu(), oudMenu);
+        await tot(() => js("!document.querySelector('[data-inlog-account]')"), 'geen oude tegels');
+        await stand([]);
         // No connection.
         offline = true;
         await js("inlogOpen({ account: 'x', naam: 'b', soort: 'codex' })"); await toont('No connection');

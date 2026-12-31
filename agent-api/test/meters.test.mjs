@@ -206,6 +206,19 @@ test("measurement: both meters fill the tables under their own source, in a bare
     assert.equal(omgeving.HOME, path.join(f.dir, "codex"));
 });
 
+test("antigravity: the keyring as always; only a login made through the app uses its own folder", linux, async t => {
+    const omgeving = f => JSON.parse(fs.readFileSync(path.join(f.dir, "agy", "omgeving.json"), "utf8"));
+    const f = await opstelling(t);
+    assert.deepEqual(await f.meet(), GEMETEN);
+    const { HOME, ...oud } = omgeving(f);
+    assert.equal(HOME, path.join(f.dir, "agy"));
+    assert.deepEqual(oud, { AGY_CLI_DISABLE_AUTO_UPDATE: "true", LANG: "C.UTF-8", PATH: "/usr/bin:/bin" });
+    const app = await opstelling(t, { meter: { bestandslogin: true } });
+    assert.deepEqual(await app.meet(), GEMETEN);
+    assert.equal(omgeving(app).AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+    assert.equal(omgeving(app).DBUS_SESSION_BUS_ADDRESS, "unix:path=/dev/null");
+});
+
 test("measurement: not signed in, wrong account and unreadable output store a code and no figure", linux, async t => {
     const f = await opstelling(t, {
         codex: { antwoorden: { 2: codexAccount(null), 3: { id: 3, error: { message: "authentication required" } } } },

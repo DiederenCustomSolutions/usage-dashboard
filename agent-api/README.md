@@ -181,7 +181,7 @@ Bij een foutcode wordt geen cijfer bewaard, behalve bij `opslag`: dan kan een de
 
 ## Inloggen via de app
 
-Met `inlog_app` in `config.json` log je een Codex- of Antigravity-account in vanuit het dashboard ("Add user", of "Log in" bij een verlopen login). Zonder die instelling doet dit niets. `inlog-app.mjs` start het officiële programma, `lib/inloggen.js` toont de link en de code. Niemand vraagt hier om een wachtwoord en geen token verlaat de server.
+Met `inlog_app` in `config.json` log je een Codex- of Antigravity-account in vanuit het dashboard ("Add user", of "Log in" bij een verlopen login). Zonder die instelling staat het uit: de dienst wist bij de start wat er nog van in `meta` staat en het profielmenu is weer zoals eerst. `inlog-app.mjs` start het officiële programma, `lib/inloggen.js` toont de link en de code. Niemand vraagt hier om een wachtwoord en geen token verlaat de server.
 
 ```json
 "inlog_app": {
@@ -197,13 +197,15 @@ Optioneel: `sleutel_bestand` en `tijdslimiet_s` (standaard 900).
 **Beveiliging**
 - De sleutel (256 bit, willekeurig) staat in de link achter `#`. Een browser stuurt dat deel nooit naar een server; de sleutel komt dus niet in Firebase.
 - Per poging en richting volgt met HKDF-SHA256 een eigen AES-256-GCM-sleutel. In Firebase staan alleen die versleutelde berichten (`meta.inlogVraag`, `inlogAntwoord`, `inlogStand`). De oude XOR-laag beschermt hier niets.
-- Zonder sleutel start er geen login. Een poging werkt één keer, stopt na 15 minuten en is te annuleren. Per account loopt er één tegelijk, in totaal hooguit drie.
+- Zonder sleutel start er geen login. De server houdt de toestand van elke poging bij; de app toont die alleen. Een poging werkt één keer, stopt na 15 minuten en is te annuleren. Per account loopt er één tegelijk, in totaal hooguit drie.
+- Direct vóór het vervangen leest de server nog één keer of er is geannuleerd en controleert hij de termijn. Kan hij dat niet lezen, dan blijft de oude login staan.
+- Hergebruik: elk bericht hoort bij één poging, richting en volgnummer. Een oud of dubbel bericht telt niet, ook niet na een herstart van de dienst.
 - Wie de sleutel later in handen krijgt, kan bewaarde oude berichten lezen; de codes daarin zijn dan verlopen.
 - Links, codes en accountgegevens komen niet in het log.
 
 **Bestaande login blijft heel.** De login draait in een nieuwe map `.poging-<code>` als systemd-eenheid `usage-inlog-<account>-<code>`. Pas als het programma daar het juiste account meldt, komt die map op de plaats van de oude en wordt `config.json` bijgewerkt; mislukt dat, dan komt de oude map terug. Een nieuw account krijgt een meter met `aan: true`, zonder herstart.
 
-**Antigravity bewaart zijn login normaal in de sleutelhanger van de Linux-gebruiker**, één voor alle accounts. Meter en inloggen zetten daarom `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (staat in het programma, niet in de documentatie), zodat elk account zijn eigen map gebruikt. Een Antigravity-login die buiten de app om is gemaakt, ziet de meter dus niet: log dat account opnieuw in via de app.
+**Antigravity** bewaart zijn login normaal in de sleutelhanger van de Linux-gebruiker, één voor alle accounts. Een login via de app krijgt daarom `bestandslogin: true` in de config en blijft in zijn eigen map (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`; staat in het programma, niet in de documentatie). Meters zonder dat veld gebruiken de sleutelhanger, precies zoals eerst.
 
 **Codex** vereist dat "device code login" aan staat in de ChatGPT-beveiligingsinstellingen.
 

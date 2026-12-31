@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createInlogApp, bewaarInConfig, laadInlogApp } from "../inlog-app.mjs";
@@ -19,6 +19,7 @@ import { decrypt, encrypt } from "../server.mjs";
 const linux = { skip: process.platform !== "linux" && "start echte systemd-eenheden; dat kan alleen op Linux", timeout: 60000 };
 const KOPPEL = "LT-PROEF1", CODE = "AAAA-BBBBB", PLAKCODE = "verzonnen/plakcode";
 const LINK = { codex: "https://auth.openai.com/verzonnen", antigravity: "https://accounts.google.com/verzonnen?proef=1" };
+const hier = path.dirname(fileURLToPath(import.meta.url));
 const slaap = ms => new Promise(r => setTimeout(r, ms));
 async function tot(fn, wat, ms = 15000) { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error("duurt te lang: " + wat); await slaap(25); } }
 
@@ -28,7 +29,7 @@ function browser(sleutel) {
     const ctx = vm.createContext({ crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array, atob, btoa, setTimeout, clearTimeout,
         localStorage: { getItem: k => opslag.get(k) ?? null, setItem: (k, v) => opslag.set(k, v), removeItem: k => opslag.delete(k) },
         location: { hash: "", pathname: "/", search: "" }, history: { replaceState() {} }, window: { addEventListener() {} }, document: { addEventListener() {} } });
-    vm.runInContext(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "lib", "inloggen.js"), "utf8"), ctx);
+    vm.runInContext(fs.readFileSync(path.join(hier, "..", "..", "lib", "inloggen.js"), "utf8"), ctx);
     return { ctx, opslag };
 }
 
@@ -56,10 +57,44 @@ test("app: the key is taken from the part after the #, and only official links a
     assert.deepEqual([LINK.codex, LINK.antigravity, "javascript:alert(1)", "https://auth.openai.com.evil.invalid/", "http://auth.openai.com/"].map(ok), [true, true, false, false, false]);
 });
 
+test("app: every reason the server can give has its own short text", () => {
+    const { ctx } = browser(null), bron = fs.readFileSync(path.join(hier, "..", "inlog-app.mjs"), "utf8");
+    const codes = new Set(["verlopen", "geannuleerd", "apparaatcode", "code", "programma", "afgebroken", "verbinding", ...[...bron.matchAll(/mislukt\("([a-z]+)"\)/g)].map(m => m[1])]);
+    for (const code of ["controle", "opslag", "account", "dubbel", "bezig"]) assert.ok(codes.has(code), code);
+    const teksten = vm.runInContext("INLOG_FOUTEN", ctx);
+    for (const code of codes) assert.ok(teksten[code] && teksten[code].split(/\s+/).length <= 8, `text for ${code}`);
+    assert.equal(new Set(Object.values(teksten)).size, Object.keys(teksten).length);
+});
+
+// The real service, with a made-up database: with the feature off (again) nothing of it may stay in meta.
+for (const [wat, profielen] of [["with measuring profiles", [{ naam: "anna", pid: "pid-a", diensten: ["claude"], start: "unit", debugpoort: 9301, webpoort: 6901, extern: false }]], ["without a stream", []]]) {
+    test(`switched off: the service removes what an earlier login service left, ${wat}`, { timeout: 30000 }, async t => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inlog-uit-")), db = { nr: 0, meta: { schema: 2, clients: { x: 1 }, inlogStand: { id: "a", n: 1 }, inlogVraag: { a: {} }, inlogAntwoord: { a: {} } } };
+        const server = http.createServer((req, res) => {
+            if (!req.url.includes("/meta.json")) return res.end("null");
+            if (req.headers.accept === "text/event-stream") { res.writeHead(200, { "content-type": "text/event-stream" }); return res.write("event: put\ndata: {}\n\n"); }
+            if (req.method === "GET") { res.writeHead(200, { etag: "e" + db.nr }); return res.end(JSON.stringify({ data: encrypt(JSON.stringify(db.meta), KOPPEL) })); }
+            let b = ""; req.on("data", c => (b += c)).on("end", () => { db.meta = JSON.parse(decrypt(JSON.parse(b).data, KOPPEL)); db.nr++; res.end("{}"); });
+        });
+        await new Promise(r => server.listen(0, "127.0.0.1", r));
+        const zet = (naam, inhoud) => fs.writeFileSync(path.join(dir, naam), typeof inhoud === "string" ? inhoud : JSON.stringify(inhoud));
+        zet("config.json", { poort: 20000 + Math.floor(Math.random() * 10000), accounts: [], backup_map: path.join(dir, "backup") });
+        zet("sync.json", { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "b", pairingKey: KOPPEL });
+        zet("token", "x"); zet("profielen.json", { profielen });
+        const dienst = spawn(process.execPath, [path.join(hier, "..", "server.mjs")], { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, USAGE_API_CONFIG: path.join(dir, "config.json"), USAGE_PROFIELEN: path.join(dir, "profielen.json") } });
+        t.after(async () => {
+            const uit = new Promise(r => dienst.once("exit", r)); dienst.kill(); await uit;
+            server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        });
+        await tot(() => !db.meta.inlogStand, "stand gewist", 8000);
+        assert.deepEqual(db.meta, { schema: 2, clients: { x: 1 } });
+    });
+}
+
 test("settings: a broken or missing login key switches the feature off without details in the log", t => {
     const regels = [];
     t.mock.method(console, "error", r => regels.push(r));
-    assert.equal(laadInlogApp({ config: { inlog_app: { profielen: os.tmpdir(), sleutel_bestand: "/bestaat/niet" } }, configPath: path.resolve("config.json"), meters: {} }), null);
+    assert.equal(laadInlogApp({ config: { inlog_app: { profielen: os.tmpdir(), sleutel_bestand: "/bestaat/niet" } }, configPath: path.resolve("config.json"), meters: {} }).aan, false);
     assert.deepEqual(regels, ["usage-api: inlog_app is niet goed ingesteld en staat uit"]);
 });
 
@@ -114,7 +149,7 @@ async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {},
     const config = () => JSON.parse(fs.readFileSync(configPath, "utf8"));
 
     // Fake Firebase: one meta node with ETag and a stream. weg = connection lost.
-    const db = { meta: { schema: 2, dashboardConfig: { x: 1 }, ...meta }, nr: 0, weg: false, geschreven: [] }, open = new Set();
+    const db = { meta: { schema: 2, dashboardConfig: { x: 1 }, ...meta }, nr: 0, weg: false, later: 0, geschreven: [] }, open = new Set();
     const server = http.createServer((req, res) => {
         if (db.weg) return req.socket.destroy();
         if (req.headers.accept === "text/event-stream") {
@@ -133,7 +168,7 @@ async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {},
 
     const sleutel = randomBytes(32).toString("base64url"), stand = [];
     const m = createMeters(meters, { inname: async () => ({}), meterstand: async () => ({ rijen: stand }) });
-    const app = createInlogApp({ meters: m, sleutel, eenheid, accounts,
+    const app = createInlogApp({ meters: m, sleutel, eenheid, accounts, clock: () => Date.now() + db.later,
         instelling: { profielen, programmas: { codex: programma, antigravity: programma }, ...instelling },
         lijst: () => geldigeMeters(config().meters), bewaarMeter: meter => { if (db.schijfVol) throw new Error("ENOSPC"); bewaarInConfig(configPath, meter); } });
     const dienst = createLoginService({}, { dbUrl: `http://127.0.0.1:${server.address().port}`, binId: "b", pairingKey: KOPPEL }, { app, profielen: () => ({ profielen: [] }) });
@@ -153,7 +188,7 @@ async function opstelling(t, { meters: begin = [], gedrag = {}, instelling = {},
         const stap = (...namen) => tot(async () => { const a = await lees(); return a && namen.includes(a.stap) && a; }, namen.join("/"));
         return { id, stuur, lees, stap, start: async v => { await stuur({ type: "start", ...v }); return stap("inloggen", "fout"); } };
     }
-    return { dir, profielen, db, schrijf, open, config, zet, toestel, m, stand, app, eenheid, sleutel,
+    return { stroom, dir, profielen, db, schrijf, open, config, zet, toestel, m, stand, app, eenheid, sleutel,
         akkoord: () => fs.writeFileSync(path.join(dir, "akkoord"), ""),
         starts: () => fs.readFileSync(path.join(dir, "log"), "utf8").split("\n").length - 1,
         login: naam => fs.readFileSync(path.join(profielen, naam, "login"), "utf8"),
@@ -174,6 +209,7 @@ test("codex: new user logs in with link and code; folder, config and meter are r
     f.akkoord();
     await a.stap("gelukt");
     const [meter] = f.config().meters;
+    assert.equal(meter.bestandslogin, undefined);
     assert.equal(meter.account, "codex-anna");
     assert.equal(meter.account_hash, accountHash("nieuw@example.invalid"));
     assert.equal(f.config().poort, 1);
@@ -211,6 +247,7 @@ test("antigravity: the pasted code reaches the program; a wrong code leaves the 
     assert.deepEqual(f.mappen(), ["antigravity-ben"]);
     assert.ok(!fs.existsSync(path.join(f.profielen, "antigravity-ben", "oud")), "replaced by the new folder");
     assert.ok(!f.db.geschreven.join("").includes("plakcode"));
+    assert.equal(f.config().meters[0].bestandslogin, true);
 });
 
 test("cancelled and expired: the program stops, the old login stays", linux, async t => {
@@ -283,7 +320,8 @@ test("connection lost during the login: the attempt goes on after the stream is 
     f.db.weg = true;
     f.zet({ wie: "ander@example.invalid" });
     f.akkoord();
-    await tot(() => f.config().meters.length === 2, "tweede login");
+    await slaap(1500);
+    assert.equal(f.config().meters.length, 1, "nothing is replaced while a cancel could be waiting");
     f.db.weg = false;
     await b.stap("gelukt");
     // Away longer than the retries: written as soon as the stream is back.
@@ -309,6 +347,40 @@ test("cancelled while a measurement runs: the old login stays", linux, async t =
     door();
     assert.equal((await a.stap("fout")).fout, "geannuleerd");
     assert.ok(fs.existsSync(path.join(f.profielen, "antigravity-ben", "oud")));
+});
+
+// Holds the swap until door(): as if a measurement keeps it waiting.
+function houdTegen(f) {
+    const echt = f.m.vervang, slot = {};
+    f.m.vervang = async (...a) => { await new Promise(r => { slot.door = r; }); return echt(...a); };
+    return slot;
+}
+test("too late or cancelled just before the swap: the old login stays, also when the message was not heard", linux, async t => {
+    for (const [wat, fout] of [["laat", "verlopen"], ["stop", "geannuleerd"]]) {
+        const f = await opstelling(t, { meters: [oudBen], gedrag: { wie: oudBen.wie } }), a = f.toestel(), slot = houdTegen(f);
+        fs.writeFileSync(path.join(f.profielen, "antigravity-ben", "oud"), "");
+        await a.start({ account: "antigravity-ben" });
+        await a.stuur({ type: "code", code: PLAKCODE });
+        await tot(() => slot.door, "wacht op meting");
+        f.stroom.close();                       // no app, no stream
+        if (wat === "laat") f.db.later = 920e3;  // 15 minutes and 20 seconds
+        else await a.stuur({ type: "stop" });
+        slot.door();
+        const einde = await a.stap("gelukt", "fout");
+        assert.deepEqual([einde.stap, einde.fout], ["fout", fout], wat);
+        assert.ok(fs.existsSync(path.join(f.profielen, "antigravity-ben", "oud")), wat);
+        assert.deepEqual(f.mappen(), ["antigravity-ben"]);
+    }
+});
+
+test("cancel and log in again at once: the new attempt waits for the old one instead of being refused", linux, async t => {
+    const f = await opstelling(t, { meters: [oudBen], gedrag: { wie: oudBen.wie } }), a = f.toestel(), b = f.toestel();
+    await a.start({ account: "antigravity-ben" });
+    await a.stuur({ type: "stop" });
+    assert.equal((await b.start({ account: "antigravity-ben" })).stap, "inloggen");
+    assert.equal((await a.stap("fout")).fout, "geannuleerd");
+    await b.stuur({ type: "code", code: PLAKCODE });
+    await b.stap("gelukt");
 });
 
 test("wrong or double account, full disk and services that are off change nothing", linux, async t => {

@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { AGY_OMGEVING, MeterFout, draai, geldigeMeters, meetEen, stopEenheden } from "./meters.mjs";
+import { MeterFout, agyOmgeving, draai, geldigeMeters, meetEen, stopEenheden } from "./meters.mjs";
 import { leesSleutel, nieuwId, ontsleutel, versleutel } from "./inlog-geheim.mjs";
 import { NAAM_RE } from "./profielen.mjs";
 
@@ -33,7 +33,8 @@ const DIENSTEN = {
     },
     antigravity: {
         args: ["login", "--no-browser"],
-        omgeving: () => AGY_OMGEVING,
+        velden: { bestandslogin: true },     // in its own folder, not in the shared keyring
+        omgeving: () => agyOmgeving({ bestandslogin: true }),
         plakken: true,
         lees: regel => /^https:\/\/accounts\.google\.com\/\S+$/.test(regel) ? { link: regel } : null,
         klaar: stand => stand.link,
@@ -41,8 +42,16 @@ const DIENSTEN = {
     }
 };
 
+// The one place that decides whether an attempt may go on. Ends once, for the first reason: cancelled, expired or a bad code.
+function breekAf(poging, reden) {
+    if (poging.reden) return;
+    poging.reden = reden;
+    poging.stop.abort();
+}
+
+// poging: { id, account, tot, stop, reden, einde, ... }. The server owns this state; the app only shows its answers.
 export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = [], bewaarMeter, clock = Date.now, eenheid = "usage-inlog" }) {
-    const pogingen = new Map();   // running, by attempt id
+    const pogingen = new Map();   // by attempt id, until the last answer is written
     const klaar = new Map();      // finished ids: an id works once
     const onverstuurd = new Map(); // last answers that could not be written; tried again on the next stream event
     const opgestart = clock();    // older requests are refused, so a restart does not make an id work twice
@@ -102,16 +111,32 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
         return { account, naam: vraag.naam, soort: vraag.soort, programma: instelling.programmas?.[vraag.soort] ?? mislukt("dienst"), profielmap, aan: true };
     }
 
-    async function login(id, poging, meter) {
+    // Reads what the app wrote last, for when the stream did not tell. No answer from the database: do not go on.
+    async function leesNa(poging) {
+        for (const pauze of HERKANSING_MS) {
+            const meta = (await kanaal.readMeta().catch(() => null))?.meta;
+            if (meta) return volg(poging, meta.inlogVraag?.[poging.id]);
+            if (pauze) await slaap(pauze);
+        }
+        mislukt("verbinding");
+    }
+
+    function magDoor(poging) {
+        if (clock() >= poging.tot) breekAf(poging, "verlopen");
+        if (poging.reden) mislukt(poging.reden);
+    }
+
+    async function login(poging, meter) {
+        const { id, tot } = poging, signaal = poging.stop.signal;
         const dienst = DIENSTEN[meter.soort];
         const tijdelijk = path.join(instelling.profielen, `.poging-${randomBytes(8).toString("hex")}`);
         try {
             fs.mkdirSync(tijdelijk, { mode: 0o700 });
             dienst.bereidVoor?.(tijdelijk);
-            const tot = clock() + tijdslimiet_s * 1000, stand = {};
+            const stand = {};
             let getoond = false;
-            const uitkomst = await draai({ ...meter, profielmap: tijdelijk, tijdslimiet_s }, dienst.args, {
-                eenheid, tekst: true, signaal: poging.stop.signal, omgeving: dienst.omgeving(tijdelijk),
+            const uitkomst = await draai({ ...meter, profielmap: tijdelijk, tijdslimiet_s, signaal }, dienst.args, {
+                eenheid, tekst: true, omgeving: dienst.omgeving(tijdelijk),
                 gesprek(regel, schrijf) {
                     poging.schrijf = schrijf;
                     Object.assign(stand, dienst.lees(zonderKleur(regel)));
@@ -122,26 +147,27 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
                     }
                     return false;
                 }
-            }).catch(error => mislukt(error.code === "timeout" ? "verlopen" : error.code === "geannuleerd" ? poging.reden ?? "geannuleerd" : "programma"));
+            }).catch(error => mislukt(error.code === "timeout" ? "verlopen" : poging.reden ?? "programma"));
             if (uitkomst.code !== 0) mislukt(dienst.fout(uitkomst.stdout + uitkomst.stderr, poging.codeGegeven));
 
             // Which account is this? The meter itself tells, in the new folder, before anything is replaced.
             antwoord(id, { stap: "controle" });
-            const { hash } = await meetEen({ ...meter, account: `poging-${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`, profielmap: tijdelijk });
-            if (poging.stop.signal.aborted) mislukt("geannuleerd");
+            const { hash } = await meetEen({ ...meter, account: `poging-${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`, profielmap: tijdelijk, signaal });
+            magDoor(poging);
             if (!hash) mislukt("controle");
             if (meter.account_hash && hash !== meter.account_hash) mislukt("account");
-            await neemOver({ ...meter, account_hash: hash, ingelogd_op: new Date(clock()).toISOString() }, tijdelijk, poging.stop.signal);
+            await neemOver(poging, { ...meter, account_hash: hash, ingelogd_op: new Date(clock()).toISOString() }, tijdelijk);
         } finally { fs.rmSync(tijdelijk, { recursive: true, force: true }); }
     }
 
-    async function neemOver(meter, tijdelijk, signaal) {
+    // Every route to a changed login goes through here; nothing can come between magDoor and the swap.
+    async function neemOver(poging, meter, tijdelijk) {
         if (geldigeMeters([meter]).length !== 1) mislukt("opslag");
         const vorige = `${meter.profielmap}.vorige-${clock()}`;
         const bekend = lijst().some(m => m.account === meter.account);
         let had = false;
         await meters.vervang(meter, () => {
-            if (signaal.aborted) mislukt("geannuleerd");     // while waiting for a measurement
+            magDoor(poging);
             if (lijst().some(m => m.account !== meter.account && m.soort === meter.soort && m.account_hash === meter.account_hash)) mislukt("dubbel");
             try {
                 if (fs.existsSync(meter.profielmap)) { fs.renameSync(meter.profielmap, vorige); had = true; }
@@ -154,36 +180,51 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
                 } else if (fs.existsSync(meter.profielmap)) fs.renameSync(meter.profielmap, tijdelijk);
                 mislukt("opslag");
             }
-        });
+        }, () => leesNa(poging));
         // A folder that was in no config stays: nobody checked what is in it.
         if (had && bekend) try { fs.rmSync(vorige, { recursive: true, force: true }); } catch { /* left behind, not used */ }
     }
 
-    async function start(id, vraag) {
-        const poging = { n: 0, rij: Promise.resolve(), stop: new AbortController() };
-        let einde;
+    // One attempt per account. One that was already broken off only has to be cleaned up: wait for it.
+    async function wachtOpBeurt(poging, vraag) {
+        const { account } = kiesMeter(vraag), lopend = [...pogingen.values()].filter(p => p.account);
+        const vorige = lopend.filter(p => p.account === account);
+        if (vorige.some(p => !p.reden) || lopend.filter(p => !p.reden).length >= MAX_TEGELIJK) mislukt("bezig");
+        poging.account = account;
+        await Promise.all(vorige.map(p => p.einde));
+        magDoor(poging);
+        return kiesMeter(vraag);
+    }
+
+    async function start(id, vraag, gelezen) {
+        let vrij, einde;
+        const poging = { id, gelezen, n: 0, rij: Promise.resolve(), stop: new AbortController(), tot: clock() + tijdslimiet_s * 1000, einde: new Promise(r => { vrij = r; }) };
+        const limiet = setTimeout(() => breekAf(poging, "verlopen"), tijdslimiet_s * 1000);
+        pogingen.set(id, poging);
         try {
-            const meter = kiesMeter(vraag);
-            if ([...pogingen.values()].some(p => p.account === meter.account) || pogingen.size >= MAX_TEGELIJK) mislukt("bezig");
-            poging.account = meter.account;
-            pogingen.set(id, poging);
-            await login(id, poging, meter);
+            const meter = await wachtOpBeurt(poging, vraag);
+            await login(poging, { ...meter, ...DIENSTEN[meter.soort].velden });
             einde = { stap: "gelukt" };
         } catch (error) { einde = { stap: "fout", fout: error instanceof MeterFout ? error.code : "programma" }; }
-        pogingen.set(id, poging);     // also a refused one: same path for the last answer
+        clearTimeout(limiet);
+        poging.account = null;        // free for the next one, also while the last answer is still on its way
+        vrij();
         klaar.set(id, clock());
         await antwoord(id, einde, true);
         pogingen.delete(id);
         if (einde.stap === "gelukt") await publiceer().catch(() => {});
     }
 
-    function volg(poging, vraag) {
-        if (vraag.type === "stop") poging.stop.abort();
+    async function volg(poging, bericht) {
+        if (!(bericht?.n > poging.gelezen)) return;
+        const vraag = await ontsleutel(sleutel, poging.id, "app", bericht);
+        if (!vraag) return;
+        poging.gelezen = Math.max(poging.gelezen, bericht.n);
+        if (vraag.type === "stop") breekAf(poging, "geannuleerd");
         else if (vraag.type === "code" && poging.plakken && !poging.codeGegeven) {
             poging.codeGegeven = true;
             if (typeof vraag.code === "string" && /^[\x21-\x7e]{4,4096}$/.test(vraag.code)) return poging.schrijf(vraag.code);
-            poging.reden = "code";
-            poging.stop.abort();
+            breekAf(poging, "code");
         }
     }
 
@@ -194,16 +235,14 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
         for (const [id, op] of klaar) if (clock() - op > ANTWOORD_MAX_MS) { klaar.delete(id); onverstuurd.delete(id); }
         for (const [id, schrijf] of onverstuurd) if (await schrijf().catch(() => false)) onverstuurd.delete(id);
         const weg = [];
-        for (const [id, bericht] of Object.entries(meta.inlogVraag ?? {})) {
-            const poging = pogingen.get(id);
-            if (poging && bericht?.n <= poging.gelezen) continue;
+        const vragen = Object.entries(meta.inlogVraag ?? {});
+        // Running attempts first: a cancel must count before the new start that came with it.
+        for (const [id, bericht] of vragen) if (pogingen.has(id)) await volg(pogingen.get(id), bericht);
+        for (const [id, bericht] of vragen) {
+            if (pogingen.has(id)) continue;
             const vraag = klaar.has(id) ? null : await ontsleutel(sleutel, id, "app", bericht);
-            if (poging) { if (vraag) { poging.gelezen = bericht.n; volg(poging, vraag); } }
-            else if (vraag?.type === "start" && bericht.n >= opgestart && Math.abs(clock() - bericht.n) < VRAAG_MAX_MS) {
-                start(id, vraag).catch(() => {});
-                const nieuw = pogingen.get(id);
-                if (nieuw) nieuw.gelezen = bericht.n;
-            } else weg.push(id);
+            if (vraag?.type === "start" && bericht.n >= opgestart && Math.abs(clock() - bericht.n) < VRAAG_MAX_MS) start(id, vraag, bericht.n).catch(() => {});
+            else weg.push(id);
         }
         if (weg.length) await kanaal.update(m => { for (const id of weg) if (m.inlogVraag) delete m.inlogVraag[id]; });
         // An attempt from before a restart of the service cannot go on.
@@ -246,7 +285,7 @@ export function createInlogApp({ meters, sleutel, instelling, lijst, accounts = 
     }
 
     meters.bijRonde(() => { if (kanaal) publiceer().catch(() => {}); });
-    return { koppel: k => { kanaal = k; }, verwerk, lopend: () => pogingen.size, stop: id => pogingen.get(id)?.stop.abort() };
+    return { aan: true, koppel: k => { kanaal = k; }, verwerk, lopend: () => [...pogingen.values()].filter(p => p.account).length, stop: id => breekAf(pogingen.get(id), "geannuleerd") };
 }
 
 // Adds or replaces one meter in config.json, in one step; the rest of the file stays as it is.
@@ -260,8 +299,26 @@ export function bewaarInConfig(configPath, meter) {
     fs.renameSync(deel, configPath);
 }
 
-// null (and one line in the log) when the settings are not usable; the service itself keeps running.
+// Switched off: the app shows "Add user" as long as inlogStand is there, so remove everything of ours, once.
+function uitgeschakeld() {
+    const velden = ["inlogStand", "inlogVraag", "inlogAntwoord"];
+    let kanaal, bezig = null, schoon = false;
+    async function wis() {
+        for (const pauze of HERKANSING_MS) {
+            try {
+                const meta = (await kanaal.readMeta())?.meta;
+                schoon = !!meta && (!velden.some(v => v in meta) || await kanaal.update(m => { for (const v of velden) delete m[v]; }));
+            } catch { /* no connection */ }
+            if (schoon) return;
+            if (pauze) await slaap(pauze);
+        }
+    }
+    return { aan: false, koppel: k => { kanaal = k; }, verwerk: async () => { if (!schoon) await (bezig ??= wis().finally(() => { bezig = null; })); } };
+}
+
+// Without settings, or with settings that are not usable (one line in the log), it is off; the service itself keeps running.
 export function laadInlogApp({ config, configPath, meters }) {
+    if (!config.inlog_app) return uitgeschakeld();
     try {
         const instelling = config.inlog_app;
         if (!path.isAbsolute(instelling.profielen) || !fs.statSync(instelling.profielen).isDirectory()) throw new Error("profielen");
@@ -269,5 +326,5 @@ export function laadInlogApp({ config, configPath, meters }) {
         return createInlogApp({ meters, sleutel, instelling, accounts: config.accounts,
             lijst: () => geldigeMeters(JSON.parse(fs.readFileSync(configPath, "utf8")).meters),
             bewaarMeter: meter => bewaarInConfig(configPath, meter) });
-    } catch { console.error("usage-api: inlog_app is niet goed ingesteld en staat uit"); return null; }
+    } catch { console.error("usage-api: inlog_app is niet goed ingesteld en staat uit"); return uitgeschakeld(); }
 }
