@@ -66,6 +66,32 @@ SQLite draait uitsluitend in één worker-thread. De tabellen zijn:
 | `klussen` | Opeenvolgende klusstanden; ontdubbeld via een vingerafdruk van de inhoud |
 | `klus_rondes` | Limietstanden, sessie, model, denkdiepte, weekresettijdstip en exitcode per `(pc, klus_id, ronde)` |
 | `inname_log` | Audit per blok: pc, tabel, tijd, ontvangen/nieuwe regels en positie |
+| `accounts` | Naam, persoon, dienst en abonnement uit de config; `actief` = staat in de config, `beeindigd_op` = abonnement gestopt |
+| `limieten` | Eén regel per account, venster (`5u`, `week`, `week:fable`, …), meettijd en bron |
+| `tegoeden` | Aantal reset-tegoeden met vervaldata (`items_json`) per meting |
+| `meterstand` | Per pc en account: laatst geprobeerd, laatst gelukt en foutcode |
+
+### Limieten (schema 6)
+
+`limieten`, `tegoeden`, `meterstand` en `accounts` staan naast `metingen`; de bestaande endpoints lezen nog uit `metingen`. Verschillen met `metingen`:
+
+- Een late meting blijft bewaard, ook als er al een nieuwere is. Dezelfde meting (account, venster, meettijd, bron) nog eens leveren doet niets.
+- Elke tijd heeft één vorm: `JJJJ-MM-DDTUU:MM:SS.ffffffZ`. Een meting in `metingen` met een tijd die daar niet in past, komt niet in `limieten`. Een onbekende reset blijft `NULL`.
+- Bij elke start vult de worker de tabellen aan uit `metingen`. Herhalen voegt niets toe, en regels die een oudere versie na een terugzetting schreef komen er zo ook in.
+
+De database staat in WAL-modus. Kopieer het bestand daarom nooit los terwijl de dienst draait; gebruik de dagelijkse back-up of `sqlite3 … .backup`.
+
+Een meter levert met `POST /v1/inname` en `protocol: 5` (verplicht voor deze drie tabellen; de peiling hieronder bevestigt het ook met 5):
+
+| `tabel` | Velden per rij |
+| --- | --- |
+| `limieten` | `account`, `dienst`, `venster`, `gebruikt_pct` (0–100), `gemeten_op`, `bron`, optioneel `reset_op` |
+| `tegoeden` | `account`, `aantal`, `gemeten_op`, `bron`, optioneel `items` |
+| `meterstand` | `account`, `laatst_geprobeerd`, optioneel `laatst_gelukt` en `foutcode` (code, geen vrije tekst) |
+
+`meterstand` bewaart de nieuwste poging met haar foutcode en los daarvan het nieuwste succes, ook als dat later binnenkomt.
+
+Tijden zijn UTC: `JJJJ-MM-DDTUU:MM:SS`, nul tot zes decimalen en `Z`. Een andere vorm, een tijd die niet bestaat of een meettijd meer dan 5 minuten in de toekomst weigert het hele blok (HTTP 400).
 
 `node agent-api/inname-token.mjs <pc>` maakt een inname-token voor een pc-naam van 1–32 kleine letters, cijfers of streepjes. Het token verschijnt één keer op stdout; bewaar het veilig. Alleen de SHA-256-hash komt in `inname.json` naast de config (modus 0600). Opnieuw uitvoeren vervangt het token voor die pc. `USAGE_API_CONFIG` kiest de config; `inname_bestand` kiest een ander tokenbestand. De dienst leest wijzigingen bij de volgende inname, zonder herstart of timer.
 

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
+import { utcTijd } from "./utc-tijd.mjs";
 
 // The order is also the canonical fingerprint order for a job snapshot.
 const columns = {
@@ -48,8 +49,15 @@ function fail() {
 try {
     const { DatabaseSync } = await import("node:sqlite");
     db = new DatabaseSync(workerData.bestand, { timeout: 5000 });
+    db.function("utc_tijd", { deterministic: true }, utcTijd);
     db.function("klusnaam", { deterministic: true }, werkmap => werkmap === null ? null
         : String(werkmap).replace(/[\\/]+$/, "").split(/[\\/]/).at(-1));
+    // WAL: readers no longer block a delivery. Without it (file in use) everything still works.
+    try { db.exec("PRAGMA journal_mode = WAL"); }
+    catch (error) {
+        if ((error.errcode & 0xff) !== 5) throw error;
+        parentPort.postMessage({ waarschuwing: "usage-api: WAL niet ingeschakeld (SQLite bezet)" });
+    }
     db.exec(`
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS metingen (
@@ -104,11 +112,49 @@ try {
             rij INTEGER PRIMARY KEY, pc TEXT, tabel TEXT, tijd TEXT,
             ontvangen INTEGER, nieuw INTEGER, positie INTEGER
         );
+        CREATE TABLE IF NOT EXISTS accounts (
+            id TEXT PRIMARY KEY, dienst TEXT, naam TEXT, persoon TEXT, abonnement TEXT,
+            actief INTEGER NOT NULL DEFAULT 0, beeindigd_op TEXT
+        );
+        CREATE TABLE IF NOT EXISTS limieten (
+            account TEXT NOT NULL, dienst TEXT, venster TEXT NOT NULL, gebruikt_pct REAL NOT NULL,
+            reset_op TEXT, gemeten_op TEXT NOT NULL, ontvangen_op TEXT, pc TEXT, bron TEXT NOT NULL,
+            PRIMARY KEY (account, venster, gemeten_op, bron)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS tegoeden (
+            account TEXT NOT NULL, aantal INTEGER, items_json TEXT, gemeten_op TEXT NOT NULL,
+            ontvangen_op TEXT, pc TEXT, bron TEXT NOT NULL,
+            PRIMARY KEY (account, gemeten_op, bron)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS meterstand (
+            pc TEXT NOT NULL, account TEXT NOT NULL, laatst_geprobeerd TEXT NOT NULL,
+            laatst_gelukt TEXT, foutcode TEXT, PRIMARY KEY (pc, account)
+        );
     `);
     if (!db.prepare("PRAGMA table_info(klussen)").all().some(column => column.name === "effort")) {
         db.exec("ALTER TABLE klussen ADD COLUMN effort TEXT");
     }
-    if (db.prepare("PRAGMA user_version").get().user_version < 5) db.exec("PRAGMA user_version = 5");
+    // Fill the long tables from metingen. At every start: repeating adds nothing, and it also picks up
+    // rows an older version wrote after a rollback. Unknown resets stay NULL; metingen is only read.
+    for (const [venster, pct, reset] of [["5u", "vijf_uur_pct", "vijf_uur_reset"], ["week", "week_pct", "week_reset"]]) {
+        db.exec(`INSERT OR IGNORE INTO limieten (account, dienst, venster, gebruikt_pct, reset_op, gemeten_op, ontvangen_op, bron)
+            SELECT account, dienst, '${venster}', ${pct}, utc_tijd(${reset}), utc_tijd(laatst_gezien), gelezen_op, COALESCE(bron, 'onbekend')
+            FROM metingen WHERE account IS NOT NULL AND ${pct} IS NOT NULL AND utc_tijd(laatst_gezien) IS NOT NULL ORDER BY id`);
+    }
+    db.exec(`INSERT OR IGNORE INTO tegoeden (account, aantal, items_json, gemeten_op, ontvangen_op, bron)
+        SELECT account, reset_tegoeden, reset_tegoeden_json, utc_tijd(laatst_gezien), gelezen_op, COALESCE(bron, 'onbekend')
+        FROM metingen WHERE account IS NOT NULL AND (reset_tegoeden IS NOT NULL OR reset_tegoeden_json IS NOT NULL)
+            AND utc_tijd(laatst_gezien) IS NOT NULL ORDER BY id`);
+    // actief = listed in the config. Accounts that left the config keep their history.
+    db.exec("UPDATE accounts SET actief = 0");
+    const configAccount = db.prepare(`INSERT INTO accounts (id, dienst, naam, persoon, abonnement, actief) VALUES (?, ?, ?, ?, ?, 1)
+        ON CONFLICT (id) DO UPDATE SET dienst=excluded.dienst, naam=excluded.naam, persoon=excluded.persoon,
+            abonnement=excluded.abonnement, actief=1`);
+    for (const a of workerData.accounts ?? []) {
+        configAccount.run(...[a.id, a.dienst, a.naam, a.eigenaar, a.abonnement].map(sqlValue));
+    }
+    db.exec("INSERT OR IGNORE INTO accounts (id, dienst) SELECT account, MAX(dienst) FROM limieten GROUP BY account");
+    if (db.prepare("PRAGMA user_version").get().user_version < 6) db.exec("PRAGMA user_version = 6");
     db.exec("COMMIT");
     try {
         const dates = fs.readdirSync(backupMap, { withFileTypes: true })
@@ -146,10 +192,43 @@ try {
     const codexMeasurement = db.prepare(`INSERT OR IGNORE INTO metingen
         (gelezen_op, account, dienst, laatst_gezien, vijf_uur_pct, week_pct, bron)
         VALUES (?, ?, 'chatgpt', ?, ?, ?, 'codex')`);
-    function saveCodexMeasurement(receivedAt, account, time, five, week) {
+    const insertLimit = db.prepare(`INSERT OR IGNORE INTO limieten
+        (account, dienst, venster, gebruikt_pct, reset_op, gemeten_op, ontvangen_op, pc, bron)
+        SELECT ?, ?, ?, ?, utc_tijd(?), t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
+    const insertCredits = db.prepare(`INSERT OR IGNORE INTO tegoeden
+        (account, aantal, items_json, gemeten_op, ontvangen_op, pc, bron)
+        SELECT ?, ?, ?, t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
+    const insertAccount = db.prepare("INSERT OR IGNORE INTO accounts (id, dienst) VALUES (?, ?)");
+    const setEnded = db.prepare("UPDATE accounts SET beeindigd_op = ? WHERE id = ? AND beeindigd_op IS NOT ?");
+    // The latest attempt (with its error) and the latest success are independent: deliveries may arrive late.
+    const upsertMeter = db.prepare(`INSERT INTO meterstand (pc, account, laatst_geprobeerd, laatst_gelukt, foutcode)
+        VALUES (?, ?, utc_tijd(?), utc_tijd(?), ?)
+        ON CONFLICT (pc, account) DO UPDATE SET
+            foutcode=CASE WHEN excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd THEN excluded.foutcode ELSE meterstand.foutcode END,
+            laatst_geprobeerd=MAX(excluded.laatst_geprobeerd, meterstand.laatst_geprobeerd),
+            laatst_gelukt=MAX(COALESCE(excluded.laatst_gelukt, meterstand.laatst_gelukt), COALESCE(meterstand.laatst_gelukt, excluded.laatst_gelukt))
+        WHERE excluded.laatst_geprobeerd > meterstand.laatst_geprobeerd
+            OR COALESCE(excluded.laatst_gelukt, '') > COALESCE(meterstand.laatst_gelukt, '')`);
+    const saveLimit = (row, receivedAt, pc) => row.gebruikt_pct == null || row.account == null ? 0
+        : Number(insertLimit.run(row.account, row.dienst ?? null, row.venster, row.gebruikt_pct, row.reset_op ?? null,
+            receivedAt, pc, row.bron ?? "onbekend", row.gemeten_op).changes);
+    const saveCredits = (row, receivedAt, pc) => row.aantal == null && row.items_json == null ? 0
+        : Number(insertCredits.run(row.account, row.aantal ?? null, row.items_json ?? null,
+            receivedAt, pc, row.bron ?? "onbekend", row.gemeten_op).changes);
+    const newTables = {
+        limieten: (row, receivedAt, pc) => { insertAccount.run(row.account, row.dienst); return saveLimit(row, receivedAt, pc); },
+        tegoeden: (row, receivedAt, pc) => saveCredits({ ...row,
+            items_json: row.items == null ? null : JSON.stringify(row.items) }, receivedAt, pc),
+        meterstand: (row, receivedAt, pc) => Number(upsertMeter.run(pc, row.account, row.laatst_geprobeerd,
+            row.laatst_gelukt ?? null, row.foutcode ?? null).changes)
+    };
+    function saveCodexMeasurement(receivedAt, account, time, five, week, pc) {
         const previous = previousCodex.get(account, time);
         if (!previous || previous.vijf_uur_pct !== five || previous.week_pct !== week) {
             codexMeasurement.run(receivedAt, account, time, five, week);
+            const row = { account, dienst: "chatgpt", gemeten_op: time, bron: "codex" };
+            saveLimit({ ...row, venster: "5u", gebruikt_pct: five }, receivedAt, pc);
+            saveLimit({ ...row, venster: "week", gebruikt_pct: week }, receivedAt, pc);
         }
     }
     const insert = db.prepare(`
@@ -162,16 +241,22 @@ try {
     parentPort.on("message", message => {
         try {
             if (message.type === "bewaar") {
-                db.exec("BEGIN");
                 try {
+                    db.exec("BEGIN IMMEDIATE");
                     for (const row of message.rows) {
                         insert.run(row.gelezen_op, row.account, row.dienst, row.laatst_gezien,
                             row.vijf_uur_pct, row.vijf_uur_reset, row.week_pct, row.week_reset,
                             row.bron, row.reset_tegoeden, row.reset_tegoeden_json, row.account, row.laatst_gezien);
+                        // Also a reading that metingen refuses because a later one is already there.
+                        const limit = { account: row.account, dienst: row.dienst, gemeten_op: row.laatst_gezien, bron: row.bron };
+                        saveLimit({ ...limit, venster: "5u", gebruikt_pct: row.vijf_uur_pct, reset_op: row.vijf_uur_reset }, row.gelezen_op, null);
+                        saveLimit({ ...limit, venster: "week", gebruikt_pct: row.week_pct, reset_op: row.week_reset }, row.gelezen_op, null);
+                        saveCredits({ ...limit, aantal: row.reset_tegoeden, items_json: row.reset_tegoeden_json }, row.gelezen_op, null);
                     }
+                    for (const { id, op } of message.beeindigd ?? []) setEnded.run(op, id, op);
                     db.exec("COMMIT");
                 } catch (error) {
-                    db.exec("ROLLBACK");
+                    if (db.isTransaction) db.exec("ROLLBACK");
                     // SQLITE_BUSY: the next Firebase read can write once the other writer is done.
                     if ((error.errcode & 0xff) !== 5) throw error;
                     parentPort.postMessage({ waarschuwing: "usage-api: metingen niet opgeslagen (SQLite bezet)" });
@@ -180,6 +265,19 @@ try {
                 dailyBackup();
             } else if (message.type === "inname") {
                 const { tabel, pc, positie = null, rijen, protocol } = message;
+                if (Object.hasOwn(newTables, tabel)) {
+                    const receivedAt = new Date().toISOString();
+                    let nieuw = 0;
+                    db.exec("BEGIN IMMEDIATE");
+                    try {
+                        for (const row of rijen) nieuw += newTables[tabel](row, receivedAt, pc);
+                        audit.run(pc, tabel, receivedAt, rijen.length, nieuw, positie);
+                        db.exec("COMMIT");
+                    } catch (error) { db.exec("ROLLBACK"); throw error; }
+                    dailyBackup();
+                    parentPort.postMessage({ id: message.id, result: { nieuw, backup } });
+                    return;
+                }
                 const fields = tabel === "codex_verwijderd" ? ["id"] : columns[tabel];
                 const supportsLimitCorrection = tabel === "codex" && protocol >= 2;
                 if (rijen.some(row => fields.some(key => row[key] !== null && typeof row[key] === "object")
@@ -190,10 +288,11 @@ try {
                     return;
                 }
                 const receivedAt = new Date().toISOString();
+                // IMMEDIATE: in WAL a transaction that starts with a read cannot wait for another writer.
                 const rows = tabel === "codex" ? [...rijen].sort((a, b) => String(a.tijd ?? "").localeCompare(String(b.tijd ?? ""))) : rijen;
                 let nieuw = 0;
                 const prijs_bevestigd = new Set(), prijs_tokenverschil = new Set();
-                db.exec("BEGIN");
+                db.exec("BEGIN IMMEDIATE");
                 try {
                     for (const row of rows) {
                         if (tabel === "codex_verwijderd") {
@@ -235,10 +334,10 @@ try {
                         }
                         if ((changes || corrected) && (row.week_pct != null || row.vijf_uur_pct != null)) {
                             const [account, time, five, week] = [row.account, row.tijd, row.vijf_uur_pct, row.week_pct].map(sqlValue);
-                            saveCodexMeasurement(receivedAt, account, time, five, week);
+                            saveCodexMeasurement(receivedAt, account, time, five, week, pc);
                             if (limitCorrection) {
                                 const next = nextCodex.get(account, time);
-                                if (next) saveCodexMeasurement(receivedAt, account, next.tijd, next.vijf_uur_pct, next.week_pct);
+                                if (next) saveCodexMeasurement(receivedAt, account, next.tijd, next.vijf_uur_pct, next.week_pct, pc);
                             }
                         }
                     }
