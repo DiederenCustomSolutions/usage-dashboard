@@ -104,12 +104,19 @@ test("resets: upcoming in order, others apart, credits with expiry", () => {
 });
 
 // Every answer about "now" has to come from the same place.
+// The order of the rows and the names of the sources may never matter: every case is also asked backwards and with other names.
 const alle = (rijen, extra) => {
+    const uit = alleEen(rijen, extra), zonderNaam = v => JSON.parse(JSON.stringify(v, (k, w) => k === "bron" || k === "pc" ? undefined : w));
+    const namen = { api: "codex-cli", "codex-cli": "api", codex: "zz" }, anders = rijen.map(r => ({ ...r, bron: namen[r.bron] }));
+    for (const variant of [rijen.toReversed(), anders, anders.toReversed()]) assert.deepEqual(zonderNaam(alleEen(variant, extra)), zonderNaam(uit));
+    return uit.slice(0, 4);
+};
+const alleEen = (rijen, extra) => {
     const data = stand(rijen, extra), opties = { now: NOW };
     const r = resets(data, opties);
+    const verloop = trend({ rijen, huidig: rijen, meterstand: data.meterstand }, vraag("2026-12-31", "2026-12-31", "dag"));
     return [quota(data, opties).accounts[0].vensters[0], pace(data, opties).accounts[0].vensters[0],
-        [...r.resets, ...r.nog_niet_gemeten, ...r.reset_onbekend][0],
-        trend({ rijen, huidig: rijen, meterstand: data.meterstand }, vraag("2026-12-31", "2026-12-31", "dag")).stand];
+        [...r.resets, ...r.nog_niet_gemeten, ...r.reset_onbekend][0], verloop.stand, verloop.perioden];
 };
 const kern = v => [v.gebruikt_pct, v.voor_reset_pct, v.gemeten_op.slice(11, 16), v.bron, v.betrouwbaar, v.foutcode];
 
@@ -154,6 +161,34 @@ test("one current state: an early reset, mixed sources and seconds of difference
     for (const v of alle([uur5(40, -10 * MIN, 2 * MIN), uur5(95, 3 * MIN, 2 * MIN)])) assert.equal(v.gebruikt_pct, 95);
 });
 
+test("one current state: sources that contradict each other at the same moment", () => {
+    const uur5 = (...args) => rij(...args, { venster: "5u" }), punten = rijen => alleEen(rijen)[4][0].verbruikt_punten;
+    const geval = (rijen, pct, reden) => { for (const v of alle(rijen)) assert.deepEqual([v.gebruikt_pct, v.betrouwbaar, v.onbetrouwbaar_omdat], [pct, reden === null, reden]); };
+    const RESET = "bronnen oneens over de reset", PCT = "bronnen oneens over het percentage";
+    const begin = uur5(2, -10 * MIN, 290 * MIN), vol = uur5(10, -MIN, 290 * MIN), leeg = uur5(0, -MIN, 299 * MIN);
+    geval([begin, vol, leeg], 10, RESET);
+    assert.equal(punten([begin, vol, leeg]), 8);
+    // Also when an earlier measurement already named the later reset; the points of 2 to 10 count once, the window is not left twice.
+    const heen = [begin, uur5(0, -5 * MIN, 295 * MIN), vol, leeg];
+    geval(heen, 10, RESET);
+    const [dag] = alleEen(heen)[4];
+    assert.deepEqual([dag.verbruikt_punten, dag.resets, dag.dalingen, dag.uit_ouder_venster], [8, 1, undefined, undefined]);
+    // Same window, other percentage; seconds of drift are no contradiction.
+    geval([begin, uur5(3, -MIN, 290 * MIN), vol], 10, PCT);
+    geval([begin, uur5(10, -MIN, 290 * MIN + 3000), vol], 10, null);
+    // Without a reset time it never becomes the figure, but it is shown.
+    geval([vol, uur5(40, -MIN, null)], 10, PCT);
+    for (const v of alle([vol, uur5(40, -MIN, null), uur5(4, -MIN, null)])) assert.equal(v.nieuwer_zonder_reset.pct, 40);
+    geval([vol, uur5(10, -MIN, null)], 10, null);
+    // A reset that has passed cannot be the current window, but the contradiction stays visible.
+    geval([uur5(80, -9 * MIN, -2 * MIN), uur5(80, -MIN, -2 * MIN), uur5(1, -MIN, 298 * MIN)], 1, RESET);
+    // The contradiction stays for a quarter of an hour.
+    geval([begin, uur5(10, -5 * MIN, 290 * MIN), uur5(0, -5 * MIN, 295 * MIN), uur5(11, -MIN, 290 * MIN)], 11, RESET);
+    // Three sources, and a very first moment.
+    geval([vol, leeg, uur5(5, -MIN, 295 * MIN)], 10, RESET);
+    geval([leeg, uur5(0, -MIN, 290 * MIN)], 0, RESET);
+});
+
 test("one current state: a drop with the same reset time is shown, but not as certain", () => {
     // Taken from 04-12 and 25-12: Claude gave the week back and kept the reset time.
     const rijen = [rij(88, -40 * MIN, DAG), rij(0, -20 * MIN, DAG), rij(0, -10 * MIN, DAG)];
@@ -188,7 +223,7 @@ test("the reset time decides the window: used points, resets, late and unplaced 
     assert.deepEqual(delen([rij(88, 0, DAG), rij(0, MIN, DAG), rij(3, UUR, DAG)]), ["null", "-0", "3"], "given back with the same reset time");
     assert.deepEqual(delen([rij(0, 0, DAG), rij(10, MIN, DAG + 57000), rij(11, 2 * MIN, DAG + 62000)]), ["null", "10", "1"], "the margin counts from the first use");
     assert.deepEqual(delen([rij(91, 0, MIN), rij(95, UUR, MIN)]), ["null", "oud"], "that window had already ended");
-    assert.deepEqual(delen([rij(5, 0), rij(5, 0, 7 * DAG + 61000), rij(5, 0, 7 * DAG + 60000)]), ["onbekend", "onbekend", "null"], "no window is that long");
+    assert.deepEqual(delen([rij(5, 0), rij(5, 0, 7 * DAG + 61000), rij(5, 0, 7 * DAG + 60000)]), ["onbekend", "null", "onbekend"], "no window is that long");
 });
 
 const vraag = (van, tot, per) => ({ now: NOW, account: "a", venster: "week", per, ...trendPeriode({ van, tot, per }) });

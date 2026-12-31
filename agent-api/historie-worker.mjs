@@ -200,11 +200,11 @@ try {
         (account, aantal, items_json, gemeten_op, ontvangen_op, pc, bron)
         SELECT ?, ?, ?, t, ?, ?, ? FROM (SELECT utc_tijd(?) AS t) WHERE t IS NOT NULL`);
     const limitFields = "account, venster, gebruikt_pct, reset_op, gemeten_op, pc, bron";
-    // Oldest first, by measurement time and not by receipt. At the same moment the row that knows its reset comes last and wins.
+    // By measurement time and not by receipt; stand.mjs judges the rows of the same moment together.
     const limitRange = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ?
-        AND gemeten_op >= ? AND gemeten_op < ? ORDER BY gemeten_op, reset_op IS NOT NULL, bron DESC`);
-    const limitBefore = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ? AND venster = ? AND gemeten_op < ?
-        AND reset_op IS NOT NULL ORDER BY gemeten_op DESC, bron LIMIT 1`);
+        AND gemeten_op >= ? AND gemeten_op < ? ORDER BY gemeten_op`);
+    const limitBefore = db.prepare(`SELECT ${limitFields} FROM limieten WHERE account = ?1 AND venster = ?2 AND gemeten_op =
+        (SELECT MAX(gemeten_op) FROM limieten WHERE account = ?1 AND venster = ?2 AND gemeten_op < ?3 AND reset_op IS NOT NULL)`);
     const newestLimit = db.prepare(`SELECT COALESCE(MAX(gemeten_op) FILTER (WHERE reset_op IS NOT NULL), MAX(gemeten_op)) AS op
         FROM limieten WHERE account = ? AND venster = ?`);
     const grens = ms => utcTijd(new Date(ms).toISOString()); // same form as in the table
@@ -371,9 +371,9 @@ try {
                 let bereken;
                 if (soort === "trend") {
                     // The run-up tells which window was running at the start of the period.
-                    const begin = grens(opties.begin - terugkijk(venster)), ervoor = limitBefore.get(account, venster, begin);
+                    const begin = grens(opties.begin - terugkijk(venster)), ervoor = limitBefore.all(account, venster, begin);
                     const data = {
-                        rijen: [...(ervoor ? [ervoor] : []), ...limitRange.all(account, venster, begin, grens(opties.eind))],
+                        rijen: [...ervoor, ...limitRange.all(account, venster, begin, grens(opties.eind))],
                         huidig: currentRows(account, venster),
                         meterstand: db.prepare("SELECT * FROM meterstand WHERE account = ?").all(account)
                     };

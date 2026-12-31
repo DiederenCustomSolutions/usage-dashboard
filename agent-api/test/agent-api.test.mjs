@@ -1848,3 +1848,19 @@ test("limits HTTP: use just after a reset counts in all four answers, a late row
     await f.post({ tabel: "limieten", protocol: 5, rijen: [rij(0, 3, -8)] });
     assert.deepEqual((await vier()).standen, Array(4).fill([2, 1, true]));
 });
+
+test("limits HTTP: contradicting sources at the same moment give the same answer whatever their names or order", async t => {
+    for (const [vol, leeg] of [["codex-cli", "api"], ["api", "codex-cli"]]) for (const om of [false, true]) {
+        const f = await innameFixture(t, {}, undefined, { clock: () => NOW });
+        const rij = (min, gebruikt_pct, reset, bron) => limitRow({ account: "nieuw", dienst: "chatgpt", venster: "5u", bron, gebruikt_pct,
+            gemeten_op: new Date(NOW + min * 60000).toISOString(), reset_op: new Date(NOW + reset * 60000).toISOString() });
+        const samen = [rij(-1, 10, 290, vol), rij(-1, 0, 299, leeg)];
+        await f.post({ tabel: "limieten", protocol: 5, rijen: [rij(-10, 2, 290, vol), ...(om ? samen.reverse() : samen)] });
+        const json = async url => (await f.get(url)).json();
+        const trend = await json("/v1/trend?account=nieuw&venster=5u&van=2026-10-29&tot=2026-10-29");
+        const standen = [(await json("/v1/quota?account=nieuw")).accounts[0].vensters[0], (await json("/v1/pace?account=nieuw")).accounts[0].vensters[0],
+            (await json("/v1/resets?account=nieuw")).resets[0], trend.stand];
+        assert.deepEqual(standen.map(v => [v.gebruikt_pct, v.over_pct, v.onbetrouwbaar_omdat]), Array(4).fill([10, 90, "bronnen oneens over de reset"]));
+        assert.equal(trend.perioden[0].verbruikt_punten, 8);
+    }
+});

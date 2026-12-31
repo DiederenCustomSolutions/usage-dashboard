@@ -34,27 +34,49 @@ export function paceOordeel(over, tijd) {
 }
 
 // The reset time tells which window a measurement belongs to, never the height of the percentage.
-// rijen: from old to new. The window with the latest reset so far is the running one. Per row:
+// Rows of the same moment are judged together, so neither their order nor the name of the source matters.
+// Returns the rows from old to new, each with its place:
 //   "onbekend"  no reset time, or one further away than the window is long: cannot be placed
 //   "oud"       a measurement of an earlier window, or of one that had already ended: changes nothing
-//   "lopend"    the running window; punten = used since the previous one (null for the very first),
-//               gereset = the window before it had been used, gedaald = lower than the previous one in the same window
+//   "naast"     another row of the same moment was chosen
+//   "lopend"    the figure of that moment; punten = used since the previous one in its window (null for the very first),
+//               gereset = the window before it had been used, gedaald = lower than the previous one in its window,
+//               oneens = what the rows of this moment contradict each other about, or null
 export function deelIn(rijen) {
-    let anker = null, vorig = null, gebruikt = false;
-    return rijen.map(rij => {
-        const reset = ms(rij.reset_op), pct = rij.gebruikt_pct, lengte = vensterLengte(rij.venster);
-        if (reset === null || (lengte !== null && reset - ms(rij.gemeten_op) > lengte + MARGE)) return { soort: "onbekend" };
-        if (anker !== null && (reset < anker - MARGE || reset + KLOKVERSCHIL <= ms(rij.gemeten_op))) return { soort: "oud" };
-        const nieuw = anker === null || reset > anker + MARGE;
-        const deel = { soort: "lopend", gereset: nieuw && gebruikt, gedaald: !nieuw && pct < vorig,
-            punten: anker === null ? null : nieuw ? pct : Math.max(0, pct - vorig) };
-        if (nieuw) gebruikt = false;
+    const delen = rijen.map(rij => ({ rij, tijd: ms(rij.gemeten_op), reset: ms(rij.reset_op), pct: rij.gebruikt_pct }));
+    // Within a moment the highest use comes last, then the latest reset. The names only decide which of two equal rows is shown.
+    const tekst = d => `${d.rij.bron} ${d.rij.pc}`;
+    delen.sort((a, b) => a.tijd - b.tijd || a.pct - b.pct || (a.reset ?? 0) - (b.reset ?? 0) || (tekst(a) < tekst(b) ? -1 : 1));
+    // Every window seen: its reset, last figure and whether it was used. The chosen row decides which one is running.
+    const vensters = [];
+    let loopt = null;
+    for (let i = 0, eind; i < delen.length; i = eind) {
+        const { tijd } = delen[i];
+        for (eind = i + 1; eind < delen.length && delen[eind].tijd === tijd;) eind++;
+        const samen = delen.slice(i, eind), lengte = vensterLengte(samen[0].rij.venster);
+        const plaatsbaar = samen.filter(d => d.reset !== null && (lengte === null || d.reset - tijd <= lengte + MARGE));
+        for (const d of samen) d.soort = plaatsbaar.includes(d) ? "oud" : "onbekend";
+        const lopend = plaatsbaar.filter(d => loopt === null || d.reset + KLOKVERSCHIL > tijd);
+        // Only rows of earlier windows: nothing new about the running one.
+        if (!lopend.some(d => loopt === null || d.reset >= loopt.reset - MARGE)) continue;
+        // In doubt the highest use, so the room left never looks too good. A reset still to come goes before one that has passed.
+        const deel = lopend.findLast(d => d.reset > tijd) ?? lopend.at(-1);
+        for (const d of lopend) d.soort = "naast";
+        const { reset, pct } = deel;
         // The reset of an unused window moves along with the clock; it is fixed at the first use.
-        if (!gebruikt) anker = reset;
-        vorig = pct;
-        gebruikt ||= pct > 0;
-        return deel;
-    });
+        const bekend = vensters.findLast(v => Math.abs(v.reset - reset) <= MARGE) ?? vensters.findLast(v => !v.gebruikt && v.reset < reset);
+        const venster = bekend ?? { reset, pct: 0, gebruikt: false };
+        if (!bekend) vensters.push(venster);
+        Object.assign(deel, { soort: "lopend", gereset: !bekend && loopt !== null && loopt.gebruikt, gedaald: pct < venster.pct,
+            punten: loopt === null ? null : Math.max(0, pct - venster.pct),
+            oneens: samen.some(d => d.reset !== null && Math.abs(d.reset - reset) > MARGE) ? "bronnen oneens over de reset"
+                : samen.some(d => d.pct !== pct) ? "bronnen oneens over het percentage" : null });
+        if (!venster.gebruikt) venster.reset = reset;
+        venster.pct = pct;
+        venster.gebruikt ||= pct > 0;
+        loopt = venster;
+    }
+    return delen;
 }
 
 const herkomst = (rij, now) => ({ gemeten_op: iso(ms(rij.gemeten_op)), leeftijd_min: leeftijd(ms(rij.gemeten_op), now), bron: rij.bron, pc: rij.pc });
@@ -63,19 +85,21 @@ const meting = (rij, now) => ({ pct: rij.gebruikt_pct, ...herkomst(rij, now) });
 // The current state of one window: value, time, source, reliability and error code together. The last measurement
 // of the running window counts. A newer one that cannot be placed is shown apart and makes the state unreliable.
 export function actueel(rijen, { now, maxMin = 15, foutcode = null }) {
-    const delen = deelIn(rijen), laatste = soort => rijen[delen.findLastIndex(deel => deel.soort === soort)];
-    const rij = laatste("lopend"), los = laatste("onbekend");
-    const gemeten = ms(rij?.gemeten_op), reset = ms(rij?.reset_op), recent = maxMin * MIN;
-    const nieuwer = los && (!rij || ms(los.gemeten_op) > gemeten) ? meting(los, now) : null;
+    const delen = deelIn(rijen), laatste = soort => delen.findLast(deel => deel.soort === soort);
+    const nu = laatste("lopend"), los = laatste("onbekend"), rij = nu?.rij;
+    const gemeten = nu?.tijd, reset = nu?.reset ?? null, recent = delen.filter(deel => gemeten - deel.tijd <= maxMin * MIN);
+    // At the same moment it only matters when it says something else.
+    const nieuwer = los && (!nu || los.tijd > gemeten || (los.tijd === gemeten && los.pct !== nu.pct)) ? meting(los.rij, now) : null;
     const voorbij = rij !== undefined && reset <= now, bekend = rij !== undefined && !voorbij;
     const reden = !rij ? "reset onbekend"
         : voorbij ? "reset voorbij"
-        : nieuwer ? "nieuwere meting zonder bruikbare resettijd"
+        : nieuwer && los.tijd > gemeten ? "nieuwere meting zonder bruikbare resettijd"
         // Another recent measurement names an earlier reset that is still to come: early reset or not, nothing here tells.
-        : rijen.some((r, i) => delen[i].soort === "oud" && gemeten - ms(r.gemeten_op) <= recent && ms(r.reset_op) > ms(r.gemeten_op)) ? "bronnen oneens over de reset"
-        : now - gemeten > recent ? "meting te oud"
+        : recent.some(deel => deel.soort === "oud" && deel.reset > deel.tijd) ? "bronnen oneens over de reset"
+        : recent.findLast(deel => deel.oneens)?.oneens ? recent.findLast(deel => deel.oneens).oneens
+        : now - gemeten > maxMin * MIN ? "meting te oud"
         // A window only fills up: a drop is an early reset or an old figure, and the reset time does not tell which.
-        : rijen.some((r, i) => delen[i].gedaald && gemeten - ms(r.gemeten_op) <= recent) ? "gedaald binnen het venster"
+        : recent.some(deel => deel.gedaald) ? "gedaald binnen het venster"
         : null;
     return {
         venster: rijen[0].venster,
@@ -206,8 +230,8 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
             ...(start + stap > now ? { loopt_nog: true } : {}) });
     }
     let vorigVak = null;
-    deelIn(rijen).forEach((deel, i) => {
-        const rij = rijen[i], nummer = Math.floor((ms(rij.gemeten_op) - begin) / stap), vak = vakken[nummer];
+    for (const deel of deelIn(rijen)) {
+        const { rij } = deel, nummer = Math.floor((deel.tijd - begin) / stap), vak = vakken[nummer];
         if (vak) vak.metingen++;
         if (vak && deel.soort === "onbekend") {
             // Not placed, but shown: for some accounts it is all there is.
@@ -216,7 +240,7 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
             if (!los.hoogste || rij.gebruikt_pct >= los.hoogste.pct) los.hoogste = meting(rij, now);
         }
         if (vak && deel.soort === "oud") vak.uit_ouder_venster = (vak.uit_ouder_venster ?? 0) + 1;
-        if (deel.soort !== "lopend") return;
+        if (deel.soort !== "lopend") continue;
         if (vak) {
             // Each figure keeps its own time and source.
             vak.laatste = meting(rij, now);
@@ -228,7 +252,7 @@ export function trend(data, { now, maxMin = 15, account, venster, per, begin, ei
             if (vorigVak !== null && nummer - vorigVak > 1) vak.na_gat = true;
         }
         vorigVak = nummer;
-    });
+    }
     const gaten = [];
     vakken.forEach((vak, i) => {
         if (vak.metingen) return;
