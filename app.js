@@ -7725,6 +7725,7 @@ function applyMobileSyncUI() {
    ========================================================================== */
 let _qrStream = null;
 let _qrAnimFrame = null;
+let _qrOpening = 0;       // number of this opening; closing takes the next one, so a camera that comes later is stopped
 
 function initQRScanner() {
     const btnOpen = document.getElementById("btn-open-qr-scanner");
@@ -7733,6 +7734,12 @@ function initQRScanner() {
 
     if (btnOpen) btnOpen.addEventListener("click", openQRScanner);
     if (btnClose) btnClose.addEventListener("click", closeQRScanner);
+    window.addEventListener("popstate", closeQRScanner);
+    window.addEventListener("pagehide", closeQRScanner);
+    document.addEventListener("visibilitychange", () => {
+        // Taking a photo hides the page as well; the camera is off then and the window waits for the photo.
+        if (document.visibilityState === "hidden" && document.getElementById("qr-file-fallback").style.display !== "block") closeQRScanner();
+    });
     if (fileInput) fileInput.addEventListener("change", handleQRFileInput);
 
     // Draai chevron-icoon van <details> open/dicht
@@ -7798,40 +7805,47 @@ function qrIsOwnPairing(text) {
 function openQRScanner() {
     const modal = document.getElementById("qr-scanner-modal");
     if (!modal) return;
+    closeQRScanner();
+    const opening = _qrOpening;
     modal.style.display = "flex";
+    document.getElementById("qr-file-fallback").style.display = "none";
 
     setQRScannerMsg("Point your camera at the QR code shown on your PC.");
 
     // Probeer camera te openen
     (navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } }) : Promise.reject(new Error("camera")))
         .then(stream => {
+            if (_qrOpening !== opening) { stream.getTracks().forEach(t => t.stop()); return; }
             _qrStream = stream;
             const video = document.getElementById("qr-video");
             video.srcObject = stream;
             video.style.display = "block";
-            document.getElementById("qr-file-fallback").style.display = "none";
-            video.addEventListener("loadedmetadata", () => startLiveQRScan(video), { once: true });
+            video.addEventListener("loadedmetadata", () => startLiveQRScan(video, stream), { once: true });
         })
         .catch(() => {
+            if (_qrOpening !== opening) return;
             // Camera geweigerd of niet beschikbaar — toon file-fallback
+            closeQRScanner();
+            modal.style.display = "flex";
             document.getElementById("qr-video").style.display = "none";
             document.getElementById("qr-file-fallback").style.display = "block";
             document.getElementById("qr-scanner-msg").textContent = "Camera access denied. Take a photo instead:";
         });
 }
 
-function startLiveQRScan(video) {
-    const stream = _qrStream;
+function startLiveQRScan(video, stream) {
     const next = () => { if (_qrStream === stream) _qrAnimFrame = requestAnimationFrame(scan); };
     const scan = () => {
-        if (!stream || _qrStream !== stream) return; // Scanner gesloten
+        if (_qrStream !== stream) return; // Scanner gesloten
         qrReader().then(read => read(video)).then(text => {
             if (_qrStream !== stream) return;
             if (text && !qrIsOwnPairing(text)) handleQRResult(text);
             else next();
         }).catch(e => {
-            if (e.message === "reader") setQRScannerMsg("No connection. Try again", true);
-            else next();
+            if (_qrStream !== stream) return;
+            if (e.message !== "reader") return next();
+            closeQRScanner();
+            showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> No connection. Try again`);
         });
     };
     next();
@@ -7897,7 +7911,9 @@ function handleQRResult(rawUrl) {
     }
 }
 
+// Every way out of the window comes here: Cancel, a code, an error, back and hiding the page.
 function closeQRScanner() {
+    _qrOpening++;
     const modal = document.getElementById("qr-scanner-modal");
     if (modal) modal.style.display = "none";
 

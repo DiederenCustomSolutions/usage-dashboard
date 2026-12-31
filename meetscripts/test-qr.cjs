@@ -97,6 +97,32 @@ async function main() {
                 await p.js('openQRScanner()'); await gevonden(p); assert.ok(!gevraagd.some(f => /jsQR/.test(f)));
             });
             await proef('a browser with a reader that knows no QR codes', 'window.BarcodeDetector = class { static getSupportedFormats() { return Promise.resolve([]); } detect() { return Promise.reject(new Error("no")); } };', async p => { await p.js('openQRScanner()'); await gevonden(p); });
+            // The camera comes only when the test allows it. Whatever way the window closes, no track may stay active.
+            const traag = `{ const echt = MediaDevices.prototype.getUserMedia; window.__sporen = []; window.__vraag = []; window.__fout = false;
+                MediaDevices.prototype.getUserMedia = function (w) { return new Promise((ok, nee) => window.__vraag.push(async () => { if (window.__fout) return nee(new Error('no')); const s = await echt.call(this, w); window.__sporen.push(...s.getTracks()); ok(s); await new Promise(r => setTimeout(r, 150)); })); }; }`;
+            const lezer = uit => `window.BarcodeDetector = class { static getSupportedFormats() { return Promise.resolve(['qr_code']); } detect() { return Promise.resolve(${uit}); } };`;
+            const actief = p => p.js("window.__sporen.map(t => t.readyState).filter(s => s === 'live').length"), sporen = p => p.js('window.__sporen.length'), venster = p => p.js("document.getElementById('qr-scanner-modal').style.display");
+            const scan = p => p.js("document.getElementById('btn-open-qr-scanner').click()"), cancel = p => p.js("document.getElementById('btn-close-qr-scanner').click()"), geef = (p, n) => p.js(`window.__vraag[${n}]()`);
+            const uit = async (p, n) => { assert.equal(await sporen(p), n, 'tracks given'); assert.equal(await actief(p), 0, 'active tracks'); assert.equal(await venster(p), 'none'); };
+            const vooraf = traag + lezer('[]');
+            await proef('late camera: Cancel', vooraf, async p => { await scan(p); await cancel(p); await geef(p, 0); await uit(p, 1); });
+            await proef('late camera: opened twice', vooraf, async p => {
+                await scan(p); await scan(p); await geef(p, 0); assert.equal(await actief(p), 0, 'first camera'); await geef(p, 1); assert.equal(await actief(p), 1); assert.equal(await venster(p), 'flex'); await cancel(p); await uit(p, 2);
+            });
+            await proef('late camera: opened twice, second one first', vooraf, async p => { await scan(p); await scan(p); await geef(p, 1); await geef(p, 0); assert.equal(await actief(p), 1); await cancel(p); await uit(p, 2); });
+            await proef('late camera: opened again after Cancel', vooraf, async p => {
+                await scan(p); await cancel(p); await scan(p); await geef(p, 0); assert.equal(await actief(p), 0, 'first camera'); assert.equal(await venster(p), 'flex'); await geef(p, 1); assert.equal(await actief(p), 1); await cancel(p); await uit(p, 2);
+            });
+            await proef('late refusal after Cancel changes nothing', vooraf, async p => { await scan(p); await cancel(p); await scan(p); await geef(p, 1); await p.js('window.__fout = true'); await geef(p, 0); assert.equal(await actief(p), 1); assert.equal(await p.js("document.getElementById('qr-file-fallback').style.display"), 'none'); await cancel(p); await uit(p, 1); });
+            const verberg = "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))";
+            for (const [naam, weg] of [['hiding the page', verberg], ['leaving the page', "window.dispatchEvent(new Event('pagehide'))"], ['back', "history.pushState(null, '', '#x'); history.back()"]]) {
+                await proef(naam + ' stops the camera', vooraf, async p => { await scan(p); await geef(p, 0); assert.equal(await actief(p), 1); await p.js(weg); await slaap(100); await uit(p, 1); });
+                await proef(naam + ' before the camera comes', vooraf, async p => { await scan(p); await p.js(weg); await slaap(100); await geef(p, 0); await uit(p, 1); });
+            }
+            await proef('a found code stops the camera', gekoppeld + traag + lezer(`[{ rawValue: '${TEKST}' }]`), async p => { await p.js('openQRScanner()'); await geef(p, 0); await gevonden(p); await uit(p, 1); });
+            await proef('a reader that does not load stops the camera', zonder + traag, async p => { await p.js("{ const zet = document.head.appendChild; document.head.appendChild = function (el) { if (/jsQR/.test(el.src)) el.src = 'lib/jsQR-weg.js'; return zet.call(this, el); }; }"); await scan(p); await geef(p, 0); await tot(async () => await venster(p) === 'none', 'closed'); await uit(p, 1); });
+            // Taking a photo opens the camera app and hides the page: the window has to stay for the result.
+            await proef('photo: hiding the page keeps the window', zonder + geenCamera, async p => { await scan(p); await tot(() => p.js("document.getElementById('qr-file-fallback').style.display === 'block'"), 'photo button'); await p.js(verberg); assert.equal(await venster(p), 'flex'); await kies(p, 'recht.png'); await gevonden(p); });
         });
         console.log('qr: all checks passed');
     } finally { server.closeAllConnections(); server.close(); if (!process.argv[2]) fs.rmSync(map, { recursive: true, force: true }); }
