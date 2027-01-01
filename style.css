@@ -1954,7 +1954,7 @@ body.auth-view .app-container {
     color: var(--text-muted);
 }
 
-#client-device-name, #inlog-plak,
+#client-device-name, #inlog-plak, #kluis-plak,
 .form-group input[type="text"],
 .form-group input[type="password"],
 .form-group input[type="number"],
@@ -3245,6 +3245,10 @@ a.psm-manage-btn { text-decoration: none; }
 .inlog-knop.blok { width: 100%; margin-bottom: 14px; }
 .inlog-code .inlog-knop { flex: none; padding: 0 12px; }
 .inlog-knop:focus-visible, .inlog-diensten label:focus-within { outline: 2px solid var(--color-gemini); outline-offset: 2px; }
+.kluis-balk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 1.5rem; padding: 14px 18px; font-size: 0.88rem; }
+.kluis-balk[hidden], .kluis-balk[data-wat=sleutel] ~ * { display: none !important; }
+.kluis-balk strong { flex: 1 1 220px; }
+.kluis-balk input { flex: 1 1 200px; min-width: 0; }
 .inlog-tegels { display: grid; gap: 10px; margin-bottom: 1.5rem; }
 .inlog-tegels[hidden] { display: none; }
 .inlog-tegels > div { display: flex; align-items: center; gap: 10px; padding: 14px 18px; font-size: 0.88rem; }

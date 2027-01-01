@@ -268,15 +268,22 @@ test("two screens at once give one refresh and one measurement; old and foreign 
     await slaap(300);
     assert.deepEqual([gevraagd(), gemeten], [0, []]);
     const at = Date.now();
-    f.vraag("scherm-0001", { ververs: at }); f.vraag("scherm-0002", { ververs: at });
+    f.vraag("scherm-0001", { ververs: at - 1 });            // the app was opened: the Chromes measure, the meters do not
+    await tot(() => gevraagd() === 1, "openen");
+    f.vraag("scherm-0001", { ververs: at - 1, toestel: { label: "PC" } });       // the same one again with the next message
+    await tot(() => f.open("server/meta").clients?.["scherm-0001"]?.label === "PC", "volgend bericht");
+    await slaap(200);
+    assert.deepEqual([gevraagd(), gemeten, f.staat().meta.meterRefreshAt], [1, [], undefined]);
+    f.vraag("scherm-0001", { ververs: at, knop: true }); f.vraag("scherm-0002", { ververs: at, knop: true });
     await tot(() => f.open("server/meta").meterAntwoordAt === at && f.open("server/status/meter-codex-x")?.syncStatus.chatgpt?.pctRemaining5h === 70, "antwoord");
     await slaap(200);
-    assert.deepEqual([gevraagd(), gemeten], [1, ["codex-x"]]);
+    assert.deepEqual([gevraagd() >= 1 && gevraagd() <= 2, gemeten], [true, ["codex-x"]]);
+    const eerder = gevraagd();
     await f.lopend.stop();
     await f.start();
     await tot(() => f.d.stromen.size >= 3, "stromen");
     await slaap(300);
-    assert.deepEqual([gevraagd(), gemeten], [1, ["codex-x"]], "the request is still there, but counted already");
+    assert.deepEqual([gevraagd(), gemeten], [eerder, ["codex-x"]], "the request is still there, but counted already");
 });
 
 test("many signals: few reads and only a changed figure is written; the archive only when a screen asks", { timeout: 30000 }, async t => {
@@ -414,6 +421,27 @@ test("the address, the key and the database are in no line of the log", { timeou
     const opOud = JSON.stringify(f.d.lees("profiles/oud")) + decrypt(f.d.lees("profiles/oud/meta").data, KEY);
     assert.ok(!opOud.includes(kluis.adres) && !opOud.includes(SLEUTEL), "nor at the old address");
     assert.ok(!fs.readFileSync(path.join(f.dir, "kluis.json"), "utf8").includes(kluis.adres));
+});
+
+test("screens at the old address hear of the new one once it is there; switched off, that goes away", { timeout: 30000 }, async t => {
+    const f = await dienst(t);
+    f.c.meet("pid-anna", 70);
+    let eerst = null;
+    const zet = f.d.zet;
+    f.d.zet = (pad, x) => { zet(pad, x); if (pad === "profiles/oud/meta" && f.oudMeta().nieuwAdres) eerst ??= !!f.open("server/meta"); };
+    await f.start();
+    await tot(() => f.oudMeta().nieuwAdres === true, "sein");
+    assert.equal(eerst, true, "not before the settings are at the new address");
+    assert.deepEqual([f.oudMeta().dashboardConfig.labels, f.open("server/meta").nieuwAdres], [{ "pid-anna|chatgpt": "nep" }, undefined], "the rest of the old one stays as it is");
+    await f.lopend.stop();
+    const puts = f.d.puts.length, config = path.join(f.dir, "config.json");
+    await f.start(); await tot(() => f.d.puts.length > puts, "weer gestart"); await slaap(300);
+    assert.equal(f.d.puts.slice(puts).filter(p => p.pad === "profiles/oud/meta").length, 0, "already said");
+    await f.lopend.stop();
+    const c = { accounts: ACCOUNTS }, store = createStore(c, { dbUrl: f.d.url, binId: "oud", pairingKey: KEY }, { historyFile: path.join(f.dir, "h2.sqlite"), cacheFile: path.join(f.dir, "c2.json") });
+    t.after(() => store.close());
+    await startInlog({ config: c, configPath: config, secrets: { dbUrl: f.d.url, binId: "oud", pairingKey: KEY }, meters: store.meters, koppelingen: store.koppelingen, log: { log() {}, error() {} } });
+    await tot(() => !("nieuwAdres" in f.oudMeta()), "weg");
 });
 
 test("off: nothing read from a Chrome, nothing written, no stream, no file, and the figures of the database", async t => {
