@@ -32,14 +32,13 @@ function check(labelText,code) {assert.equal(run(code),true,labelText);checks++;
 function checkAccountsAndHealth() {
     const now = Date.parse('2026-11-18T12:00:00Z');
     const minute = 60000;
+    const veld = () => ({style: {}, querySelector: veld, contains: () => false});
     const elements = Object.fromEntries([
-        'accounts-body', 'health-sources', 'settings-mobile-sync-panel', 'settings-scraper',
-        'settings-client-sync', 'sync-devices-box', 'btn-clear-all', 'btn-trigger-import'
-    ].map(id => [id, {style: {}}]));
-    const limitControls = [{disabled: false}, {disabled: false}];
-    elements['settings-limits-form'] = {querySelectorAll: () => limitControls};
+        'accounts-body', 'accounts-ended', 'analyze-models', 'meters-list', 'settings-mobile-sync-panel',
+        'settings-client-sync', 'sync-devices-box', 'local-data-actions', 'btn-unpair'
+    ].map(id => [id, veld()]));
     elements['settings-client-sync'].appendChild = function (child) { child.parentElement = this; };
-    const sandbox = vm.createContext({ kluisAlleen: () => false,
+    const sandbox = vm.createContext({ kluisAlleen: () => false, inlogVerlopen: () => null,
         Date: class extends Date { static now() { return now; } },
         setInterval() {}, // Do not start the dashboard's existing background work.
         document: {
@@ -48,6 +47,7 @@ function checkAccountsAndHealth() {
         },
         localStorage: {getItem: () => null}
     });
+    for (const f of ['analyze', 'settings']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'lib', f + '.js'), 'utf8'), sandbox);
     vm.runInContext(source, sandbox);
     const state = vm.runInContext('state', sandbox);
     state.myProfileId = 'A';
@@ -68,23 +68,21 @@ function checkAccountsAndHealth() {
     };
     state.cloudClients = {old: {label: 'Old phone', appVersion: '0.39.1'}, current: {label: 'New phone', appVersion: sandbox.runningVersion()}};
     sandbox.renderAccounts();
-    const rows = elements['accounts-body'].innerHTML.match(/<tr>[\s\S]*?<\/tr>/g);
+    const rows = elements['accounts-body'].innerHTML.match(/<tr[\s\S]*?<\/tr>/g);
     assert.equal(rows.length, 3, 'Includes other profiles regardless of selection');
-    assert.match(rows[0], /Home · ChatGPT.*Month used 25%[\s\S]*in 1m[\s\S]*Best/);
-    assert.match(rows[1], /&lt;Laptop&gt; · ChatGPT[\s\S]*<td>—<\/td>[\s\S]*<td>40%<\/td>/);
-    assert.doesNotMatch(rows[1], /Stale|Best|Logged out/);
-    assert.match(rows[2], /Office · Claude Pro[\s\S]*<td>10%<\/td>[\s\S]*<td>88%<\/td><td>in 2h 10m/);
-    assert.match(rows[2], /Ahead of pace.*Stale 31m.*Logged out\?/);
+    assert.match(rows[0], /^<tr>[\s\S]*Home · ChatGPT.*Best.*Month used 25%[\s\S]*<td>1m<\/td>/);
+    assert.match(rows[1], /^<tr>[\s\S]*&lt;Laptop&gt; · ChatGPT[\s\S]*<td>—<\/td><td><progress.*40%<\/td>/);
+    assert.doesNotMatch(rows[1], /account-flag/);
+    assert.match(rows[2], /^<tr class="onzeker">[\s\S]*Office · Claude Pro.*Logged out\?[\s\S]*~10%<\/td>.*~88%<\/td><td>2h 10m/);
+    assert.match(rows[2], /<td>—<\/td>\s*<td><span class="account-flag">31m/, 'no pace from an old figure');
     checks += 6;
 
-    sandbox.renderHealth();
-    const health = elements['health-sources'].innerHTML;
-    assert.match(health, /Office<\/strong><span class="health-age recent">9m ago<\/span>.*?Logged out\?/);
-    assert.match(health, /&lt;Laptop&gt;<\/strong><span class="health-age away">10m ago<\/span>.*?Old version · v0.9.0/);
-    assert.match(health, /Home<\/strong><span class="health-age offline">1h 0m ago/);
-    assert.match(health, /Old phone/);
-    assert.doesNotMatch(health, /New phone/);
-    checks += 5;
+    sandbox.renderMeters();
+    const meters = elements['meters-list'].innerHTML;
+    assert.match(meters, /Office · Claude Pro<\/strong><span class="health-age offline">31m ago<\/span>[\s\S]*?Logged out\?/);
+    assert.match(meters, /&lt;Laptop&gt; · ChatGPT<\/strong><span class="health-age recent">30m ago<\/span>/);
+    assert.match(meters, /Home · ChatGPT<\/strong><span class="health-age recent">&lt;1m ago/);
+    checks += 3;
 
     sandbox.localStorage.getItem = () => '{"enabled":true}';
     state.syncStatus = {zai: {pctRemaining5h: 100}}; // A viewer has aggregate data, too.
@@ -98,13 +96,11 @@ function checkAccountsAndHealth() {
     assert.match(elements['accounts-body'].innerHTML, /No account measurements yet/);
     sandbox.applyMobileSyncUI();
     assert.equal(elements['settings-mobile-sync-panel'].style.display, 'none');
-    assert.equal(elements['settings-scraper'].hidden, true);
     assert.equal(elements['settings-client-sync'].hidden, false);
     assert.equal(elements['sync-devices-box'].parentElement, elements['settings-client-sync']);
-    assert.equal(elements['btn-trigger-import'].disabled, true);
-    assert.equal(elements['btn-clear-all'].disabled, true);
-    assert.ok(limitControls.every(input => input.disabled));
-    checks += 10;
+    assert.equal(elements['local-data-actions'].hidden, true);
+    assert.equal(elements['btn-unpair'].hidden, false);
+    checks += 8;
 }
 
 async function checkMonthlyReset() {

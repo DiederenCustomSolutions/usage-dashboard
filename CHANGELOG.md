@@ -4,6 +4,12 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.51.0] — nog niet live
+- Analyze heeft bovenaan één tabel met stand, tempo en leeftijd per account; oude of onzekere cijfers staan grijs met `~`. Beëindigde accounts zitten in een uitklap. Waar de historie bereikbaar is, staan eronder de trend over 7 of 30 dagen en het verbruik per model.
+- Settings heeft vier blokken: Accounts & meters, Phone & sharing, Display en Data & agents. In Display kies je thema, naam, zichtbaarheid en volgorde van de tegels.
+- Weg: de webchat-tellers en het webchat-log in Analyze, de limieten, de scraperstatus en het sync-log in Settings. Het Dashboard is niet veranderd.
+- `v2/`: een kleine proefdienst voor het tailnet, alleen lezen (zie `v2/README.md`). Staat niet op de website.
+
 ## [0.50.0] — 2027-01-01
 - De app werkt met het nieuwe, sterk versleutelde adres. Een toestel met de inlogsleutel stapt vanzelf over zodra de server het aanbiedt; zonder sleutel plak of scan je eerst de inloglink. Daarna leest het toestel het oude adres nooit meer. Oudere of gewijzigde berichten tellen niet: het laatste goede cijfer blijft staan, met zijn meettijd. Zolang de server het niet aanbiedt, verandert er niets.
 - Het eerste scherm dat overstapt, vraagt of zijn instellingen voor alle toestellen gelden.

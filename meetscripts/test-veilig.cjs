@@ -43,7 +43,6 @@ async function vreemdeTekst() {
     cs2ReadState = () => Promise.resolve(window.__doc);
     const dbGet = DB.get;
     DB.get = (k, cb) => cb({ lt_sync_config: { enabled: true, pairingKey: 'k', binId: 'b', provider: 'firebase' }, lt_profile_id: 'pid-z', lt_pwa_host: 'https://voorbeeld.nl' });
-    document.getElementById('local-log').open = true;
     const alle = paden(basis());
     for (const naam of [false, true]) for (const pad of alle) {
         const doc = basis(), ouder = pad.slice(0, -1).reduce((o, k) => o[k], doc), k = pad.at(-1);
@@ -54,7 +53,7 @@ async function vreemdeTekst() {
         state.cloudProfiles = {}; window.__doc = doc;
         for (const pid of [null, naam && pad.length === 2 && pad[0] === 'profiles' ? MERK : 'pid-a']) {
             state.selectedProfileId = pid;
-            for (const fn of [() => processNormalizedCloudDoc(doc, isSyncClient(), true), renderLogsList, renderAccounts, renderHealth, renderMobileSyncSettings, renderPsmProfileList, renderBlockFabMenu, openAddProfilePanel]) stil(fn);
+            for (const fn of [() => processNormalizedCloudDoc(doc, isSyncClient(), true), renderLogsList, renderAccounts, renderSettings, renderMobileSyncSettings, renderPsmProfileList, renderBlockFabMenu, openAddProfilePanel]) stil(fn);
             kijk(wat);
         }
         if (['profiles', 'clients'].includes(pad[0])) { stil(renderSyncDevices); await new Promise(r => setTimeout(r)); kijk(wat); }
@@ -248,7 +247,7 @@ async function main() {
                 await tot(() => q.js('!!navigator.serviceWorker.controller').catch(() => false), 'service worker'); await slaap(500);
                 await q.js(plakt(inlogtekst(k), 'pairing-input-url'));
                 await tot(() => q.js('!!isSyncClient() && inlog.nieuweSleutel !== null').catch(() => false), 'paired');
-                if (!antwoord) { await q.js("location.hash = 'settings-health'"); await q.doe('Page.reload'); }
+                if (!antwoord) { await q.js("location.hash = 'settings-accounts'"); await q.doe('Page.reload'); }
                 for (let i = 0; i < 160 && !vragen.length; i++) await slaap(50);
                 await slaap(1500);
                 assert.deepEqual([vragen.length, await q.js("localStorage.getItem('lt_inlog_sleutel')"), await q.js('sessionStorage.length')], [1, antwoord ? k : null, 0]);

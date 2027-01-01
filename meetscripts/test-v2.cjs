@@ -1,0 +1,269 @@
+// node meetscripts/test-v2.cjs [--net] [--foto=<folder>]
+// v2 next to the app on main, with the same made-up figures: the Dashboard has to be the same to the pixel, on a pc and
+// a phone, light and dark. Then the new Analyze and Settings, and the locks of the trial, through the real v2/server.mjs.
+// Headless Edge with its own profile; nothing leaves this pc. --net also loads the real fonts and icons.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawn } = require('node:child_process');
+const repo = path.join(__dirname, '..'), net = process.argv.includes('--net'), foto = process.argv.find(a => a.startsWith('--foto='))?.slice(7);
+const KEY = 'LT-PROEF1', TOKEN = 'geheim-token-van-de-proef', WIE = 'iemand@voorbeeld.nl', UUR = 3600e3, DAG = 24 * UUR;
+const slaap = ms => new Promise(r => setTimeout(r, ms));
+async function tot(fn, wat) { for (let i = 0; i < 200; i++) { const v = await fn(); if (v) return v; await slaap(50); } throw new Error('took too long: ' + wat); }
+const dicht = o => { const k = Buffer.from(KEY); return { data: Buffer.from(JSON.stringify(o)).map((x, i) => x ^ k[i % k.length]).toString('base64') }; };
+const nu = Date.now(), dag = ms => new Date(ms).toISOString().slice(0, 10);
+
+/* ---- made-up figures ---- */
+const cijfers = (o = {}) => ({ lastSynced: nu - 2 * 60000, plan: 'Pro', pctRemaining: 62, pctRemaining5h: 62, pctRemainingWeekly: 71, resetSessionAbsoluteTs: nu + 2 * UUR, reset5hAbsoluteTs: nu + 2 * UUR, resetWeeklyAbsoluteTs: nu + 3 * DAG, ...o });
+const status = {
+    'pid-a': { label: 'Anna', lastSeen: nu, appVersion: '0.50.0', syncStatus: {
+        claude: cijfers({ scopedWeekly: [{ name: 'Fable', pctUsed: 11 }], usageBreakdown: { checkedAt: nu, rows: [{ name: 'Claude Code', pct: 25 }, { name: 'Chats', pct: 6 }] } }),
+        chatgpt: cijfers({ pctRemaining5h: 30, pctRemainingWeekly: 20, modelUsage: { units: 'percent', checkedAt: nu, days: [{ date: dag(nu - DAG), models: { 'gpt-6-sol': 3 } }] } }) } },
+    'pid-b': { label: 'Bram', lastSeen: nu - 3 * UUR, appVersion: '0.50.0', syncStatus: { chatgpt: cijfers({ lastSynced: nu - 3 * UUR, pctRemaining5h: 88, pctRemainingWeekly: 35 }), ended: { claude: nu - 9 * DAG } } },
+    'pid-c': { label: 'Cato', lastSeen: nu, appVersion: '0.50.0', syncStatus: { antigravity: cijfers({ pctRemaining5h: 95, pctRemainingWeekly: 90 }), codex: { lastSynced: nu, pctRemainingMonthly: 60, resetMonthlyAbsoluteTs: nu + 20 * DAG } } },
+    'pid-d': { label: 'Dirk', lastSeen: nu - 9 * DAG, appVersion: '0.50.0', syncStatus: { ended: { chatgpt: nu - 9 * DAG } } }
+};
+const meta = { schema: 2, clients: { 'dev-1': { label: 'Phone (iOS)', name: 'Telefoon Anna', appVersion: '0.49.0', lastSeen: nu - UUR } },
+    dashboardConfig: { providersOff: {}, blocks: { 'pid-c|chatgpt': 'hidden' }, labels: { 'pid-a|claude': 'Anna werk' } }, chromeInlog: true };
+const accounts = [['claude', 'Claude Anna', 'claude'], ['account1', 'ChatGPT Anna', 'chatgpt'], ['account2', 'ChatGPT Bram', 'chatgpt'], ['account3', 'ChatGPT Dirk', 'chatgpt', true]].map(([id, naam, dienst, weg]) => ({ id, naam, dienst, beeindigd_op: weg ? new Date(nu - 9 * DAG).toISOString() : null,
+    vensters: ['5u', 'week'].map(venster => ({ venster, gemeten_op: new Date(nu - 3 * 60000).toISOString(), gebruikt_pct: 30 })) }));
+function trend(q) {
+    const per = q.get('per') === 'uur' ? UUR : DAG, van = Date.parse(q.get('van')), eind = Date.parse(q.get('tot')) + DAG, n = accounts.findIndex(a => a.id === q.get('account')), perioden = [];
+    for (let t = van; t < eind; t += per) {
+        const gat = t > nu || (n === 1 && t > nu - 4 * DAG && t < nu - 3 * DAG), fase = q.get('venster') === 'week' ? ((t / DAG + n * 2) % 7) / 7 : ((t / UUR + n) % 5) / 5;
+        perioden.push({ start: new Date(t).toISOString(), [n === 2 ? 'zonder_reset' : 'x']: gat ? undefined : { hoogste: { pct: Math.round(fase * (88 - n * 17)) } }, hoogste: gat || n === 2 ? null : { pct: Math.round(fase * (88 - n * 17)) } });
+    }
+    return { perioden };
+}
+const MERK = '<b data-vreemd>x</b>';
+let apiStuk = false;
+const apiVragen = [], geschreven = [];
+const api = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    apiVragen.push(`${req.method} ${u.pathname}${u.search}`);
+    res.setHeader('content-type', 'application/json');
+    if (apiStuk || req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(apiStuk ? 503 : 401); return res.end('{}'); }
+    const soort = u.pathname.slice(4);
+    res.end(JSON.stringify(soort === 'quota' ? { accounts } : soort === 'trend' ? trend(u.searchParams) : soort === 'usage' ? { accounts: [], ververst: true }
+        : soort === 'verbruik' ? { rijen: [['claude', 'claude-opus-5-6', 'claude', 23.5e6], ['claude', 'claude-haiku-5-5', 'claude', 1.8e5], ['account1', 'gpt-6.3-astra', 'codex', 5.9e6], ['account2', 'gpt-6.1-terra' + MERK, 'codex', 2.1e6]].map(([account, model, bron, output]) => ({ account, model, bron, output })) }
+        : { metingen: [{ id: 1, account: 'claude', laatst_gezien: new Date(nu).toISOString(), week_pct: 30, reset_tegoeden_json: '=1+1,"x"' }] }));
+});
+
+/* ---- the same made-up database behind both apps ---- */
+const db = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    for (const k of ['origin', 'headers', 'methods']) res.setHeader('access-control-allow-' + k, '*');
+    res.setHeader('access-control-expose-headers', 'etag');
+    if (req.method === 'OPTIONS') return res.end();
+    if (/event-stream/.test(req.headers.accept || '')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.write('event: put\ndata: {}\n\n'); }
+    if (req.method !== 'GET') { geschreven.push((req.headers.origin || '?') + ' ' + u.pathname); req.resume(); return res.end('{}'); }
+    res.writeHead(200, { 'content-type': 'application/json', etag: 'e' });
+    res.end(JSON.stringify(u.pathname.endsWith('/meta.json') ? dicht(meta) : u.pathname.endsWith('/status.json') ? Object.fromEntries(Object.entries(status).map(([k, v]) => [k, dicht(v)])) : null));
+});
+const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().port)));
+
+(async () => {
+    const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28 }).trim();
+    const pak = (naam, wat) => { const map = fs.mkdtempSync(path.join(os.tmpdir(), naam)); execFileSync('tar', ['x'], { cwd: map, input: execFileSync('git', ['archive', wat], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true }), windowsHide: true }); return map; };
+    const dbPoort = await open(db), apiPoort = await open(api);
+    // v0.50.0 is what is live now; later on main itself this stays the picture to compare with.
+    const oudMap = pak('v2-oud-', 'bb941e5'), nieuwMap = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-nieuw-'));
+    for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'assets', 'lib', 'v2']) fs.cpSync(path.join(repo, f), path.join(nieuwMap, f), { recursive: true });
+    for (const map of [oudMap, nieuwMap]) fs.writeFileSync(path.join(map, 'app.js'), fs.readFileSync(path.join(map, 'app.js'), 'utf8').replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"http://127.0.0.1:${dbPoort}"`));
+    const { createServer } = await import('file:///' + path.join(nieuwMap, 'v2', 'server.mjs').replaceAll('\\', '/'));
+    const dienst = createServer({ gebruikers: [WIE], token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: nieuwMap }), dienstPoort = await open(dienst);
+    // What tailscale serve does: say who it is. Also serves a plain copy, as the website does.
+    const deur = map => http.createServer((req, res) => {
+        if (map) {
+            const f = path.join(map, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html'));
+            if (!fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); return res.end(); }
+            res.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream' });
+            return res.end(fs.readFileSync(f));
+        }
+        req.pipe(http.request({ port: dienstPoort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, 'tailscale-user-login': WIE } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
+    });
+    const servers = [deur(oudMap), deur(null), deur(nieuwMap)], [oud, v2, site] = (await Promise.all(servers.map(open))).map(p => `http://127.0.0.1:${p}/`);
+
+    const profiel = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-edge-'));
+    const edge = spawn('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', ['--headless', '--no-first-run', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--hide-scrollbars', '--disable-lcd-text', '--disable-partial-raster', '--disable-checker-imaging', '--disable-composited-antialiasing', '--font-render-hinting=none', '--disable-font-subpixel-positioning', '--remote-debugging-pipe', '--user-data-dir=' + profiel,
+        ...(net ? [] : ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']), 'about:blank'], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const klaar = new Promise(r => edge.once('close', r)), wacht = new Map(), fouten = [];
+    let volg = 0, rest = '';
+    edge.stdio[3].on('error', () => {});
+    edge.stdio[4].setEncoding('utf8').on('data', d => {
+        const delen = (rest + d).split('\0'); rest = delen.pop();
+        for (const deel of delen) {
+            const m = JSON.parse(deel);
+            if (m.id) { wacht.get(m.id)(m); wacht.delete(m.id); }
+            else if (m.method === 'Runtime.exceptionThrown') fouten.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+            else if (m.method === 'Page.javascriptDialogOpening') cdp('Page.handleJavaScriptDialog', { accept: false }, m.sessionId).catch(() => {});
+        }
+    });
+    const cdp = (method, params = {}, sessionId) => new Promise((r, x) => { const id = ++volg; wacht.set(id, m => (m.error ? x(new Error(method + ' ' + m.error.message)) : r(m.result))); edge.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0'); });
+    async function pagina(wortel, { telefoon, licht, gekoppeld = true } = {}) {
+        const { browserContextId } = await cdp('Target.createBrowserContext');
+        const { targetId } = await cdp('Target.createTarget', { url: 'about:blank', browserContextId });
+        const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true }), doe = (m, p) => cdp(m, p, sessionId);
+        await doe('Runtime.enable'); await doe('Page.enable');
+        const breed = telefoon ? 390 : 1280;
+        const maat = hoog => doe('Emulation.setDeviceMetricsOverride', { width: breed, height: hoog, deviceScaleFactor: 1, mobile: !!telefoon });
+        await maat(telefoon ? 844 : 900);
+        await doe('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: licht ? 'light' : 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+        // One clock for both pages, so a picture never differs by a second. And nothing moves or comes and goes: that shifts
+        // the rounding of half pixels, and then the old app differs from itself.
+        await doe('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>*, ::before, ::after { animation: none !important; transition: none !important; } .toast-notification, #refresh-status-bar { display: none !important; }</style>'));
+            delete Navigator.prototype.serviceWorker; window.__csp = []; document.addEventListener('securitypolicyviolation', e => __csp.push(e.violatedDirective + ' ' + e.blockedURI));
+            { const Echt = Date, vast = ${nu + 5000}; window.Date = class extends Echt { constructor(...a) { a.length ? super(...a) : super(vast); } static now() { return vast; } }; }` });
+        const js = async expression => { const r = await doe('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression.slice(0, 160) + ': ' + r.exceptionDetails.exception?.description); return r.result.value; };
+        const ga = async (vraag = '') => { await doe('Page.navigate', { url: wortel + vraag }); await tot(async () => { try { return await js("document.readyState === 'complete' && typeof initApp === 'function'"); } catch { return false; } }, 'load'); };
+        const klaar = async (vraag = '') => {
+            await ga(vraag);
+            if (gekoppeld) await tot(() => js("document.querySelectorAll('.mp-card').length >= 4"), 'tiles');
+            await js("document.fonts.ready.then(() => 1)"); await slaap(400);
+        };
+        await klaar(gekoppeld ? `?key=${KEY}&bin=proef&provider=firebase` : '');
+        const beeld = async () => {
+            await js("document.querySelectorAll('.toast-notification').forEach(e => e.remove()); document.getElementById('refresh-status-bar').style.display = 'none'");
+            const hoog = await js('Math.ceil(document.documentElement.scrollHeight)'); await maat(hoog); await slaap(250);
+            const { data } = await doe('Page.captureScreenshot', { format: 'png' }); await maat(telefoon ? 844 : 900); return data;
+        };
+        return { js, ga, klaar, doe, beeld, tab: async t => { await js(`document.querySelector('[data-tab="tab-${t}"]').click()`); await slaap(300); }, sluit: () => cdp('Target.disposeBrowserContext', { browserContextId }) };
+    }
+    const mis = [];
+    const proef = async (naam, fn) => { try { await fn(); console.log('ok   ' + naam); } catch (e) { mis.push(naam); console.log('FAIL ' + naam + '\n     ' + String(e.message).split('\n').slice(0, 12).join('\n     ')); } };
+    const bewaar = (naam, data) => { if (foto) { fs.mkdirSync(foto, { recursive: true }); fs.writeFileSync(path.join(foto, naam + '.png'), Buffer.from(data, 'base64')); } };
+    // Two pictures next to each other, and the number of pixels that differ.
+    let kijker;
+    const naast = (a, b, plak) => kijker.js(`(async () => { const [a, b] = await Promise.all(${JSON.stringify([a, b])}.map(async d => { const i = new Image(); i.src = 'data:image/png;base64,' + d; await i.decode(); return i; }));
+        const teken = (w, h, fn) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); fn(x); return [c, x]; };
+        if (${!!plak}) return teken(a.width + b.width + 24, Math.max(a.height, b.height), x => { x.fillStyle = '#888'; x.fillRect(0, 0, 1e5, 1e5); x.drawImage(a, 0, 0); x.drawImage(b, a.width + 24, 0); })[0].toDataURL('image/png').slice(22);
+        const maat = [a, b].map(i => i.width + 'x' + i.height); if (maat[0] !== maat[1]) return maat.join(' tegen ');
+        const [p, q] = [a, b].map(i => teken(i.width, i.height, x => x.drawImage(i, 0, 0))[1].getImageData(0, 0, i.width, i.height).data); let n = 0; for (let k = 0; k < p.length; k += 4) if (p[k] !== q[k] || p[k + 1] !== q[k + 1] || p[k + 2] !== q[k + 2]) n++; return n; })()`);
+    try {
+        kijker = await pagina(site, { gekoppeld: false });
+        await (await pagina(site)).sluit();      // fonts and icons in the cache
+        const beelden = async (telefoon, licht) => {
+            const soort = `${telefoon ? 'telefoon' : 'pc'}-${licht ? 'licht' : 'donker'}`;
+            const p = [await pagina(oud, { telefoon, licht }), await pagina(v2, { telefoon, licht })];
+            await proef(`dashboard the same: ${soort}`, async () => {
+                // The old app gives one of a few pictures per page, letters half a pixel apart (measured: old against old). So both open
+                // until a picture of v2 is exactly one of the old app; a real difference never is.
+                const zo = [[], []];
+                let x, y;
+                for (let keer = 0; keer < 6 && !(x && x === y); keer++) {
+                    for (const n of [0, 1]) { if (keer) { await p[n].sluit(); p[n] = await pagina([oud, v2][n], { telefoon, licht }); } zo[n].push(await p[n].beeld()); }
+                    x = zo[0].find(d => zo[1].includes(d)); y = x;
+                }
+                [x, y] = [x || zo[0][0], y || zo[1][0]];
+                const b = p[1];
+                bewaar(`dashboard-${soort}`, await naast(x, y, true));
+                assert.equal(await naast(x, y), 0, 'pixels that differ');
+                const html = q => q.js("(() => { const k = document.getElementById('tab-dashboard').cloneNode(true); return k.innerHTML; })()");
+                assert.equal(await html(p[0]), await html(b));
+                // A check that can fail: one changed letter is seen.
+                await b.js("document.querySelector('.mp-card .card-label-display').style.letterSpacing = '1px'");
+                assert.notEqual(await naast(x, await b.beeld()), 0);
+            });
+            for (const tab of ['analytics', 'settings']) await proef(`${tab} fits: ${soort}`, async () => {
+                const [a, b] = p;
+                await a.tab(tab); await b.tab(tab);
+                if (tab === 'analytics') await tot(() => b.js('!!analyze.grafiek'), 'chart');
+                else await tot(() => b.js("!!document.querySelector('#agents-status .health-age').textContent && !/Loading/.test(document.getElementById('sync-devices-list').textContent)"), 'devices');
+                await slaap(300);
+                bewaar(`${tab === 'analytics' ? 'analyze' : tab}-${soort}`, await naast(await a.beeld(), await b.beeld(), true));
+                assert.equal(await b.js('document.documentElement.scrollWidth <= innerWidth'), true, 'page is wider than the screen');
+                if (telefoon && tab === 'analytics') assert.equal(await b.js("(e => e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#tab-analytics .table-responsive'))"), true, 'table does not fit');
+            });
+            await p[0].sluit(); await p[1].sluit();
+        };
+        await Promise.all([[false, true], [false, false], [true, true], [true, false]].map(c => beelden(...c)));
+        geschreven.length = 0;
+        const p = await pagina(v2), tekst = id => p.js(`document.getElementById('${id}').innerText`);
+        await p.tab('analytics'); await tot(() => p.js('!!analyze.grafiek'), 'chart');
+        await proef('analyze: uncertain figures are marked, ended accounts are folded away', async () => {
+            const rijen = await p.js("[...document.querySelectorAll('#accounts-body tr')].map(r => [r.className, r.innerText.replace(/\\s+/g, ' ')])");
+            assert.equal(rijen.length, 5);
+            const van = s => rijen.find(r => r[1].includes(s));
+            assert.match(van('Bram')[0], /onzeker/); assert.match(van('Bram')[1], /~12%.*~65%.*— 3h/); assert.match(van('Anna · ChatGPT')[1], /Too fast/);
+            assert.match(van('Anna werk')[1], /38%.*29%/); assert.equal(van('Anna werk')[0], ''); assert.match(van('Cato · ChatGPT')[1], /Month used 40%/);
+            assert.deepEqual(await p.js("(v => [v.open, v.querySelector('summary').textContent, v.querySelectorAll('li').length])(document.getElementById('accounts-ended'))"), [false, 'Ended (2)', 2]);
+        });
+        await proef('analyze: period, limit and account choose what is asked and drawn', async () => {
+            assert.deepEqual(await p.js("analyze.grafiek.data.datasets.map(d => d.label)"), ['Claude Anna', 'ChatGPT Anna', 'ChatGPT Bram']);
+            assert.ok(await p.js("analyze.grafiek.data.datasets[1].data.includes(null)"), 'a gap stays a gap');
+            assert.deepEqual(await p.js("[1, 2].map(n => /0\\.5\\)$/.test(analyze.grafiek.data.datasets[n].segment.borderColor({ p1DataIndex: 1 }) || ''))"), [false, true], 'without a known reset: faint');
+            const kleur = await p.js("JSON.stringify([analyze.grafiek.data.datasets[2].borderColor, analyze.grafiek.data.datasets[2].borderDash])");
+            apiVragen.length = 0;
+            await p.js("document.querySelector('[data-dagen=\"30\"]').click(); document.querySelector('[data-venster=\"5u\"]').click()");
+            await p.js("(k => { k.value = 'account2'; k.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('analyze-account'))");
+            await tot(() => p.js("analyze.grafiek?.data.datasets.length === 1 && analyze.grafiek.data.datasets[0].label === 'ChatGPT Bram' && analyze.grafiek.data.labels.length === 30"), 'choice');
+            assert.equal(await p.js("JSON.stringify([analyze.grafiek.data.datasets[0].borderColor, analyze.grafiek.data.datasets[0].borderDash])"), kleur);
+            assert.ok(apiVragen.some(v => /trend\?account=account2&venster=5u&van=[\d-]+&tot=[\d-]+&per=dag/.test(v)));
+            assert.match(await tekst('analyze-models'), /gpt-6\.1-terra[\s\S]*2\.1M/); assert.doesNotMatch(await tekst('analyze-models'), /opus/);
+            assert.equal(await p.js("document.querySelectorAll('[data-vreemd]').length"), 0);
+        });
+        await proef('analyze: a limit that was reset, and a limit without figures, are not shown as certain', async () => {
+            const rij = o => p.js(`(() => { const oud = state.cloudProfiles; state.cloudProfiles = { x: { label: 'Eva', lastSeen: Date.now(), syncStatus: ${JSON.stringify(o)} } }; renderAccounts(); const r = document.querySelector('#accounts-body tr'), uit = [r.className, r.innerText.replace(/\\s+/g, ' ')]; state.cloudProfiles = oud; renderAccounts(); return uit; })()`);
+            const weg = await rij({ claude: cijfers({ resetSessionAbsoluteTs: nu - 60000 }) }); assert.equal(weg[0], 'onzeker'); assert.match(weg[1], /~38%/);
+            assert.match((await rij({ gemini: { lastSynced: nu, limitReached: true } }))[1], /Used 100%/);
+        });
+        await proef('analyze: no history gives one line, and the table stays', async () => {
+            apiStuk = true; await p.tab('analytics'); await tot(async () => /not available/.test(await tekst('trend-empty')), 'message'); apiStuk = false;
+            assert.equal(await p.js("document.querySelectorAll('#accounts-body tr').length"), 5);
+        });
+        await p.tab('settings');
+        await proef('settings: names, tiles and services stay in v2 and work on the dashboard', async () => {
+            const zet = (sel, doe) => p.js(`(e => { ${doe}; e.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector(${JSON.stringify(sel)}))`);
+            await zet('#tiles-list input[type=text][data-pid="pid-b"]', "e.value = 'Bram thuis'");
+            await zet('#tiles-list input[type=checkbox][data-pid="pid-c"][data-provider="chatgpt"]', 'e.checked = true');
+            await zet('#tiles-list input[type=checkbox][data-pid="pid-a"][data-provider="chatgpt"]', 'e.checked = false');
+            const tegels = () => p.js("[...document.querySelectorAll('.mp-card')].map(t => t.dataset.tileKey).filter(k => k.includes('|')).sort().join()");
+            assert.equal(await tegels(), 'pid-a|claude,pid-b|chatgpt,pid-c|antigravity,pid-c|chatgpt');
+            await p.ga(); await tot(() => p.js("document.querySelectorAll('.mp-card').length === 5"), 'tiles');
+            assert.equal(await tegels(), 'pid-a|claude,pid-b|chatgpt,pid-c|antigravity,pid-c|chatgpt');
+            assert.match(await p.js("document.getElementById('multi-profile-grid').innerText"), /Bram thuis/);
+            await p.tab('settings'); await zet('#vb-antigravity', 'e.checked = false');
+            assert.equal(await tegels(), 'pid-a|claude,pid-b|chatgpt,pid-c|chatgpt');
+            await p.js("document.getElementById('btn-arrange-tiles').click()"); assert.ok(await p.js("!!document.querySelector('.tile-arrange-bar')"));
+        });
+        await proef('settings: theme, phone code, devices and export', async () => {
+            await p.tab('settings');
+            await p.js("document.querySelector('[data-thema=light]').click()"); assert.equal(await p.js("document.documentElement.dataset.theme + document.querySelector('[data-thema=light]').getAttribute('aria-pressed')"), 'lighttrue');
+            await p.js("document.querySelector('[data-thema=\"\"]').click()"); assert.equal(await p.js("document.documentElement.dataset.theme || ''"), '');
+            await p.js("document.getElementById('client-pair-phone').open = true"); await tot(() => p.js("!!document.querySelector('#client-pair-qr svg')"), 'qr');
+            await tot(async () => /Telefoon Anna/.test(await tekst('sync-devices-list')), 'devices');
+            await p.js("window.__b = []; bewaarBestand = (n, s, t) => __b.push([n, t]); document.querySelector('[data-soort=csv]').click()"); await tot(() => p.js('__b.length'), 'csv');
+            assert.match(await p.js('__b[0][1]'), /^\ufeffid,account,.*\r\n1,claude,.*,30,"'=1\+1,""x"""\r\n$/);
+            assert.equal(await p.js("document.getElementById('local-data-actions').hidden && !document.getElementById('btn-unpair').hidden"), true);
+        });
+        await proef('trial: refresh goes through usage-api, login is off, nothing is written', async () => {
+            apiVragen.length = 0;
+            await p.js("document.getElementById('btn-mobile-refresh').click()"); await tot(() => apiVragen.includes('GET /v1/usage?ververs=1'), 'refresh');
+            await p.js("document.getElementById('btn-inlog-nieuw').click()");
+            assert.deepEqual([await p.js("!!document.getElementById('inlog-venster')"), await p.js("document.querySelector('.toast-notification').textContent")], [false, 'Login is off in this trial.']);
+            await p.js("Promise.allSettled([cs2UpdateEnc(isSyncClient(), 'meta', m => ({ ...m, x: 1 })), publishPwaPresence(true), fetch(FIREBASE_DB_URL + '/profiles/proef/status.json', { method: 'DELETE' })])");
+            await slaap(500);
+            assert.deepEqual(geschreven.filter(g => g.startsWith(v2.slice(0, -1))), []);
+            assert.deepEqual(apiVragen.filter(v => !v.startsWith('GET ')), []);
+            assert.equal(await p.js(`document.documentElement.outerHTML.includes(${JSON.stringify(TOKEN)}) || JSON.stringify(localStorage).includes(${JSON.stringify(TOKEN)})`), false);
+            assert.deepEqual(await p.js('__csp.filter(c => !/^(style|font)/.test(c))'), []);
+        });
+        await p.sluit();
+        await proef('website: the same files work without the history', async () => {
+            const w = await pagina(site, { telefoon: true }); await w.tab('analytics');
+            assert.deepEqual(await w.js("[usageApi, document.getElementById('analyze-trend').hidden, document.getElementById('analyze-filter').hidden, document.querySelectorAll('#accounts-body tr').length, document.querySelectorAll('.model-lijst li').length > 0]"), [null, true, true, 5, true]);
+            await w.tab('settings'); assert.equal(await w.js("document.getElementById('history-export').hidden && document.getElementById('agents-status').hidden"), true);
+            await w.js("(e => { e.value = 'Nieuw'; e.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('#tiles-list input[type=text]'))");
+            await tot(() => geschreven.some(g => g.startsWith(site.slice(0, -1)) && g.endsWith('/meta.json')), 'shared setting'); await w.sluit();
+        });
+        await proef('no errors in the page', async () => assert.deepEqual(fouten, []));
+    } finally {
+        await cdp('Browser.close').catch(() => {}); await Promise.race([klaar, slaap(5000)]);
+        for (const s of [db, api, dienst, ...servers]) { s.closeAllConnections(); s.close(); }
+        for (const m of [oudMap, nieuwMap, profiel]) fs.rmSync(m, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+    if (mis.length) { console.log(`${mis.length} failed`); process.exit(1); }
+    console.log('all good');
+})().catch(e => { console.error(e); process.exit(1); });

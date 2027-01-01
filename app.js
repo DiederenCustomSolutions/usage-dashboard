@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.50.0";
+const APP_VERSION = "0.51.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -175,9 +175,6 @@ function renderSyncDevices() {
                 const p = profiles[pid] || {};
                 rows.push(row(`<i class="fa-solid fa-desktop"></i> ${escapeHtmlSafe(p.label || pid)}`, p.appVersion, p.lastSeen ? formatTimeAgo(p.lastSeen) : "—", latest));
             });
-            if (doc && document.getElementById("tab-settings").classList.contains("active")) {
-                renderHealth(profiles, clients);
-            }
             Object.keys(clients).forEach((cid) => {
                 if (cid === pwaDeviceId()) return;   // dat is dit toestel zelf
                 const c = clients[cid] || {};
@@ -325,7 +322,6 @@ const SIZE_PRESETS = {
 };
 
 // Chart Instance
-let usageChartInstance = null;
 
 /* Light / dark theme: per device in localStorage; nothing stored = follow the system. */
 const THEME_KEY = "ud_theme";
@@ -351,7 +347,7 @@ function applyTheme() {
     if (meta) meta.setAttribute("content", isLightTheme() ? "#f3f5fa" : "#0a0e17");
 }
 function initThemeToggle() {
-    const rerender = () => { applyTheme(); if (usageChartInstance) renderAnalyticsChart(); };
+    const rerender = () => { applyTheme(); if (analyze.grafiek) tekenTrend(); };
     const btn = document.getElementById("btn-theme-toggle");
     if (btn) btn.addEventListener("click", () => {
         try { localStorage.setItem(THEME_KEY, isLightTheme() ? "dark" : "light"); } catch (_) {}
@@ -1675,7 +1671,7 @@ function renderPsmProfileList() {
             renderDashboardProgress();
             applyBlockVisibility();
             renderMultiProfileCards();
-            updateScraperStatusLabels();
+            renderMobileSyncSettings();
         });
     });
 }
@@ -2014,8 +2010,7 @@ function saveUserData(callback) {
 function updateUI() {
     renderDashboardProgress();
     renderLogsList();
-    renderAnalyticsChart();
-    updateScraperStatusLabels();
+    renderMobileSyncSettings();
     renderProfileBar();
     renderGettingStartedBanner();
     applyBlockVisibility();
@@ -2614,101 +2609,11 @@ function renderDashboardProgress() {
     }
 }
 
-// 2. Dynamic Settings & Info Page labels
-function updateScraperStatusLabels() {
-    const claudeStatus = document.getElementById("settings-status-claude");
-    const gptStatus = document.getElementById("settings-status-chatgpt");
-    
-    const now = Date.now();
-    
-    // Helper function to get badge class based on time
-    function getStatusClass(lastSynced) {
-        if (!lastSynced) return "badge";
-        const diffMs = now - lastSynced;
-        const diffMins = diffMs / 60000;
-        
-        if (diffMins < 15) return "badge badge-success"; // Green if < 15 mins
-        if (diffMins < 60) return "badge badge-warning"; // Orange if < 60 mins
-        return "badge badge-danger"; // Red if older
-    }
-
-    if (claudeStatus) {
-        if (state.syncStatus.claude) {
-            claudeStatus.className = getStatusClass(state.syncStatus.claude.lastSynced);
-            claudeStatus.innerText = "Connected (" + formatTimeAgo(state.syncStatus.claude.lastSynced) + ")";
-        } else {
-            claudeStatus.className = "badge";
-            claudeStatus.innerText = "Inactive";
-        }
-    }
-    
-    if (gptStatus) {
-        if (state.syncStatus.chatgpt) {
-            gptStatus.className = getStatusClass(state.syncStatus.chatgpt.lastSynced);
-            gptStatus.innerText = "Connected (" + formatTimeAgo(state.syncStatus.chatgpt.lastSynced) + ")";
-        } else {
-            gptStatus.className = "badge";
-            gptStatus.innerText = "Inactive";
-        }
-    }
-
-    const geminiStatus = document.getElementById("settings-status-gemini");
-    if (geminiStatus) {
-        const geminiSync = state.syncStatus.gemini;
-        if (geminiSync && geminiSync.lastSynced) {
-            geminiStatus.className = geminiSync.limitReached ? "badge badge-danger" : getStatusClass(geminiSync.lastSynced);
-            geminiStatus.innerText = (geminiSync.limitReached ? "Limit reached (" : "Connected (") + formatTimeAgo(geminiSync.lastSynced) + ")";
-        } else {
-            geminiStatus.className = "badge";
-            geminiStatus.innerText = "Inactive";
-        }
-    }
-
-    const agStatus = document.getElementById("settings-status-antigravity");
-    if (agStatus) {
-        const agSync = state.syncStatus.antigravity;
-        if (agSync && agSync.lastSynced) {
-            agStatus.className = getStatusClass(agSync.lastSynced);
-            agStatus.innerText = "Connected (" + formatTimeAgo(agSync.lastSynced) + ")";
-        } else {
-            agStatus.className = "badge";
-            agStatus.innerText = "Inactive";
-        }
-    }
-
-    const zaiStatus = document.getElementById("settings-status-zai");
-    if (zaiStatus) {
-        const zaiSync = state.syncStatus.zai;
-        if (zaiSync && zaiSync.lastSynced) {
-            zaiStatus.className = getStatusClass(zaiSync.lastSynced);
-            zaiStatus.innerText = "Connected (" + formatTimeAgo(zaiSync.lastSynced) + ")";
-        } else {
-            zaiStatus.className = "badge";
-            zaiStatus.innerText = "Inactive";
-        }
-    }
-
-    // Render Sync Logs
-    const logBox = document.getElementById("sync-debug-logs");
-    if (logBox && typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(["lt_sync_logs"], (res) => {
-            const logs = res.lt_sync_logs || [];
-            const newText = logs.length > 0 ? logs.join("\n") : "No sync entries yet.";
-            if (logBox.textContent !== newText) {
-                logBox.textContent = newText;
-            }
-        });
-    }
-    
-    // Render Mobile Sync Settings panel status
-    renderMobileSyncSettings();
-}
-
 // Start continuous clock updates for counters and synced tags
 setInterval(() => {
     if (state.currentUser && document.getElementById("dashboard-container").style.display === "block") {
         renderDashboardProgress();
-        updateScraperStatusLabels();
+        renderMobileSyncSettings();
     }
 }, 1000);
 
@@ -2756,18 +2661,10 @@ function providerDisplayName(model) {
     return PROVIDER_META[model]?.name || model;
 }
 
-function providerUsageText(log) {
-    return log.model === "claude" ? `${formatNumber(log.tokens)} tokens` : "1 message";
-}
-
-const LOG_TABLE_MAX_ROWS = 200;
-
 function renderLogsList() {
     const now = Date.now();
     const feedList = document.getElementById("log-feed-list");
     const feedEmpty = document.getElementById("log-feed-empty");
-    const tableBody = document.getElementById("table-logs-body");
-    const tableEmpty = document.getElementById("table-empty-state");
     
     // Sort logs descending (newest first)
     const sortedLogs = [...state.userLogs].sort((a, b) => b.timestamp - a.timestamp);
@@ -2802,45 +2699,7 @@ function renderLogsList() {
         });
     }
 
-    // Render Full History Log Table
-    tableBody.innerHTML = "";
-    const filterQuery = document.getElementById("log-search").value.toLowerCase();
-    const filteredLogs = sortedLogs.filter(l => {
-        return l.model.toLowerCase().includes(filterQuery) || 
-               l.size.toLowerCase().includes(filterQuery) || 
-               (l.note && l.note.toLowerCase().includes(filterQuery));
-    });
-
-    if (filteredLogs.length === 0) {
-        tableEmpty.style.display = "block";
-    } else {
-        tableEmpty.style.display = "none";
-        // Thousands of rows froze the browser; show the newest ones, search still covers everything.
-        const shownLogs = filteredLogs.slice(0, LOG_TABLE_MAX_ROWS);
-        let rows = shownLogs.map(l => {
-            const noteText = l.note || (l.model === "claude" ? "Automatic token logging" : "Automatic prompt logging");
-            return `<tr>
-                <td><input type="checkbox" class="log-checkbox" data-id="${escapeHtmlSafe(l.id)}"></td>
-                <td class="font-mono">${new Date(l.timestamp).toLocaleString("en-GB")}</td>
-                <td><span class="badge badge-${escapeHtmlSafe(l.model)}">${escapeHtmlSafe(providerDisplayName(l.model))}</span></td>
-                <td>${escapeHtmlSafe(noteText)}</td>
-                <td class="font-mono">${escapeHtmlSafe(providerUsageText(l))}</td>
-                <td>
-                    <button class="btn-text text-red btn-delete-single-log" data-id="${escapeHtmlSafe(l.id)}">
-                        <i class="fa-solid fa-trash-can"></i>
-                    </button>
-                </td>
-            </tr>`;
-        }).join("");
-        if (filteredLogs.length > shownLogs.length) {
-            rows += `<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">
-                Newest ${shownLogs.length} of ${filteredLogs.length}. Search older entries.
-            </td></tr>`;
-        }
-        tableBody.innerHTML = rows;
-    }
 }
-
 
 
 // A paired viewer's state.syncStatus combines PCs. Use their individual snapshots.
@@ -2865,7 +2724,7 @@ function measuringSources(cloud = state.cloudProfiles) {
             appVersion: viewer ? remote?.appVersion : runningVersion()
         };
     }
-    return Object.entries(sources).map(([id, source]) => ({ ...source, label: source?.label || id }));
+    return Object.entries(sources).map(([id, source]) => ({ ...source, id, label: source?.label || id }));
 }
 
 function compactDuration(ms) {
@@ -2874,259 +2733,6 @@ function compactDuration(ms) {
     if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
     if (hours) return `${hours}h ${minutes % 60}m`;
     return minutes ? `${minutes}m` : "<1m";
-}
-
-function renderAccounts() {
-    const now = Date.now();
-    const rows = [];
-    measuringSources().forEach(profile => {
-        PROVIDER_ORDER.forEach(provider => {
-            if (!hasProviderData(provider, profile.syncStatus)) return;
-            const sync = profile.syncStatus[provider];
-            const monthly = provider === "chatgpt" ? profile.syncStatus.codex : null;
-            const limits = computeProviderPace(provider, sync, now, monthly)
-                .filter(s => s.capPct != null && s.capPct !== "" && Number.isFinite(Number(s.capPct)));
-            const used = period => {
-                const section = limits.find(s => s.period === period);
-                return section ? `${clampPct(100 - section.capPct)}%` : "—";
-            };
-            const resets = limits.map(s => s.remainingMs).filter(Number.isFinite);
-            const next = Math.min(...resets.filter(ms => ms > 0));
-            const capacity = limits.map(s => Number(s.capPct));
-            // Older message-count snapshots only supplied the tile's overall percentage.
-            if (!capacity.length && Number.isFinite(sync?.pctRemaining)) capacity.push(sync.pctRemaining);
-            const flags = [];
-            if (limits.some(s => Number(s.capPct) < s.timePct)) flags.push("Ahead of pace");
-            const syncTimes = [sync, monthly].map(s => s?.lastSynced).filter(t => t > 0);
-            const age = now - Math.min(...syncTimes);
-            if (age > 30 * 60000) flags.push(`Stale ${compactDuration(age)}`);
-            const errorProvider = profile.lastError?.provider;
-            if (loginErrorNeedsLogin(profile.lastError) &&
-                (errorProvider === provider || (errorProvider === "codex" && provider === "chatgpt"))) {
-                flags.push("Logged out?");
-            }
-            const mark = meterMark(profile, provider);
-            if (mark && mark.failed) flags.push(mark.login ? "Login expired" : "Measuring failed");
-            rows.push({
-                failed: !!mark && mark.failed,
-                name: `${profile.label} · ${PROVIDER_META[provider].name}`,
-                headroom: capacity.length ? Math.max(0, Math.min(100, ...capacity)) : null,
-                session: used("session"), week: used("week"), month: used("month"),
-                next: Number.isFinite(next) ? `in ${compactDuration(next)}` : resets.length ? "Due now" : "—",
-                flags
-            });
-        });
-    });
-    rows.sort((a, b) => (b.headroom ?? -1) - (a.headroom ?? -1) || a.name.localeCompare(b.name));
-    const bestRow = rows.find(r => r.headroom !== null && !r.failed);
-    document.getElementById("accounts-body").innerHTML = rows.map(r => {
-        const bar = r.headroom === null ? "—" :
-            `<progress max="100" value="${r.headroom}" aria-label="Remaining capacity"></progress> ${Math.round(r.headroom)}%`;
-        const best = r === bestRow ? '<span class="account-flag best">Best</span> ' : "";
-        const flags = r.flags.map(flag => `<span class="account-flag">${escapeHtmlSafe(flag)}</span>`).join(" ");
-        return `<tr><th scope="row">${escapeHtmlSafe(r.name)}${r.month === "—" ? "" : `<small>Month used ${r.month}</small>`}</th>
-            <td>${r.session}</td><td>${bar}</td><td>${r.week}</td><td>${escapeHtmlSafe(r.next)}</td><td>${best}${flags}</td></tr>`;
-    }).join("") || '<tr><td colspan="6" class="table-empty">No account measurements yet.</td></tr>';
-}
-
-function renderHealth(profiles = state.cloudProfiles, clients = state.cloudClients) {
-    const sources = measuringSources(profiles);
-    const newest = newestKnownVersion([...sources, ...Object.values(clients)]);
-    const now = Date.now();
-    const row = (source, label) => {
-        const age = source.lastSeen ? now - source.lastSeen : Infinity;
-        const status = age < 10 * 60000 ? "recent" : age < 60 * 60000 ? "away" : "offline";
-        const when = Number.isFinite(age) ? `${escapeHtmlSafe(compactDuration(age))} ago` : "Never seen";
-        const version = deviceVersionBehind(source.appVersion, newest) ? `<span class="account-flag">Old version · v${escapeHtmlSafe(source.appVersion)}</span>` : "";
-        const login = loginErrorNeedsLogin(source.lastError) ? '<span class="account-flag">Logged out?</span>' : "";
-        return `<li><strong>${escapeHtmlSafe(label)}</strong><span class="health-age ${status}">${when}</span>${login}${version}</li>`;
-    };
-    const rows = sources.map(s => row(s, s.label));
-    Object.entries(clients).forEach(([id, client]) => {
-        if (deviceVersionBehind(client?.appVersion, newest)) rows.push(row(client, client.label || id));
-    });
-    document.getElementById("health-sources").innerHTML = rows.join("") || "<li>No measuring sources yet.</li>";
-}
-
-/* ==========================================================================
-   ANALYTICS CHART
-   ========================================================================== */
-function renderAnalyticsChart() {
-    if (!document.getElementById("local-log").open ||
-        !document.getElementById("tab-analytics").classList.contains("active")) return;
-    const ctx = document.getElementById("usage-chart");
-    if (!ctx) return;
-    
-    // Calculate total messages per day for the last 7 days
-    const days = [];
-    const chatgptData = [];
-    const claudeData = [];
-    const geminiData = [];
-    const zaiData = [];
-    
-    const now = new Date();
-    for (let i = 6; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(now.getDate() - i);
-        days.push(d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" }));
-        
-        // Get start and end of that day
-        const start = new Date(d.setHours(0, 0, 0, 0)).getTime();
-        const end = new Date(d.setHours(23, 5, 59, 999)).getTime();
-        
-        const dayLogs = state.userLogs.filter(l => l.timestamp >= start && l.timestamp <= end);
-        
-        chatgptData.push(dayLogs.filter(l => l.model === "chatgpt").length);
-        claudeData.push(dayLogs.filter(l => l.model === "claude").length);
-        geminiData.push(dayLogs.filter(l => l.model === "gemini").length);
-        zaiData.push(dayLogs.filter(l => l.model === "zai").length);
-    }
-    
-    if (usageChartInstance) {
-        usageChartInstance.destroy();
-    }
-
-    if (typeof Chart === "undefined") {
-        console.warn("[USAGE DASHBOARD] Chart.js is niet geladen. Analytics-grafiek wordt overgeslagen.");
-        updateAnalyticsStats(days, claudeData, chatgptData, geminiData, zaiData);
-        return;
-    }
-    
-    usageChartInstance = new Chart(ctx, {
-        type: "bar",
-        data: {
-            labels: days,
-            datasets: [
-                {
-                    label: "Claude Pro Prompts",
-                    data: claudeData,
-                    backgroundColor: "rgba(242, 140, 40, 0.4)",
-                    borderColor: "rgba(242, 140, 40, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                },
-                {
-                    label: "ChatGPT Business Prompts",
-                    data: chatgptData,
-                    backgroundColor: "rgba(16, 185, 129, 0.4)",
-                    borderColor: "rgba(16, 185, 129, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                },
-                {
-                    label: "Gemini Prompts",
-                    data: geminiData,
-                    backgroundColor: "rgba(99, 102, 241, 0.4)",
-                    borderColor: "rgba(99, 102, 241, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                },
-                {
-                    label: "Z.Ai Prompts",
-                    data: zaiData,
-                    backgroundColor: "rgba(34, 211, 238, 0.35)",
-                    borderColor: "rgba(34, 211, 238, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    labels: { color: themeVar("--text-muted", "#9ca3af"), font: { family: "Inter" } }
-                }
-            },
-            scales: {
-                x: {
-                    grid: { color: "rgba(" + themeVar("--fg-rgb", "255,255,255") + "," + (isLightTheme() ? "0.08" : "0.03") + ")" },
-                    ticks: { color: themeVar("--text-muted", "#9ca3af") }
-                },
-                y: {
-                    grid: { color: "rgba(" + themeVar("--fg-rgb", "255,255,255") + "," + (isLightTheme() ? "0.08" : "0.03") + ")" },
-                    ticks: { color: themeVar("--text-muted", "#9ca3af"), precision: 0 }
-                }
-            }
-        }
-    });
-    
-    updateAnalyticsStats(days, claudeData, chatgptData, geminiData, zaiData);
-}
-
-function updateAnalyticsStats(days, claudeCounts, chatgptData, geminiData, zaiData = []) {
-    const now = Date.now();
-    const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
-    const last7DaysLogs = state.userLogs.filter(l => l.timestamp >= sevenDaysAgo);
-    
-    let totalClaudeTokens = 0;
-    let totalChatGPTPrompts = 0;
-    let totalGeminiPrompts = 0;
-    let totalZaiPrompts = 0;
-    
-    last7DaysLogs.forEach(l => {
-        if (l.model === "claude") {
-            totalClaudeTokens += (l.tokens || 0);
-        } else if (l.model === "chatgpt") {
-            totalChatGPTPrompts++;
-        } else if (l.model === "gemini") {
-            totalGeminiPrompts++;
-        } else if (l.model === "zai") {
-            totalZaiPrompts++;
-        }
-    });
-
-    const avgClaude = Math.round(totalClaudeTokens / 7);
-    const avgChatGPT = (totalChatGPTPrompts / 7).toFixed(1);
-    const avgGemini = (totalGeminiPrompts / 7).toFixed(1);
-    const avgZai = (totalZaiPrompts / 7).toFixed(1);
-
-    const cTotal = document.getElementById("stats-total-claude");
-    const cAvg = document.getElementById("stats-avg-claude");
-    if (cTotal && cAvg) {
-        cTotal.innerText = formatNumber(totalClaudeTokens) + " t";
-        cAvg.innerText = `Avg. ${formatNumber(avgClaude)} t / day`;
-    }
-
-    const gptTotal = document.getElementById("stats-total-chatgpt");
-    const gptAvg = document.getElementById("stats-avg-chatgpt");
-    if (gptTotal && gptAvg) {
-        gptTotal.innerText = totalChatGPTPrompts + " p";
-        gptAvg.innerText = `Avg. ${avgChatGPT} / day`;
-    }
-
-    const gemTotal = document.getElementById("stats-total-gemini");
-    const gemAvg = document.getElementById("stats-avg-gemini");
-    if (gemTotal && gemAvg) {
-        gemTotal.innerText = totalGeminiPrompts + " p";
-        gemAvg.innerText = `Avg. ${avgGemini} / day`;
-    }
-
-    const zaiTotal = document.getElementById("stats-total-zai");
-    const zaiAvg = document.getElementById("stats-avg-zai");
-    if (zaiTotal && zaiAvg) {
-        zaiTotal.innerText = totalZaiPrompts + " p";
-        zaiAvg.innerText = `Avg. ${avgZai} / day`;
-    }
-
-    // Peak day calculation
-    let maxLogs = 0;
-    let peakDayLabel = "No data";
-    for (let i = 0; i < 7; i++) {
-        const count = claudeCounts[i] + chatgptData[i] + geminiData[i] + (zaiData[i] || 0);
-        if (count > maxLogs) {
-            maxLogs = count;
-            peakDayLabel = days[i];
-        }
-    }
-
-    const peakDay = document.getElementById("stats-peak-day");
-    const peakVal = document.getElementById("stats-peak-value");
-    if (peakDay && peakVal) {
-        peakDay.innerText = peakDayLabel;
-        peakVal.innerText = maxLogs > 0 ? `${maxLogs} activities` : "0 activities";
-    }
 }
 
 /* ==========================================================================
@@ -3188,18 +2794,20 @@ function setupEventListeners() {
 
             // Build info + apparatenlijst verversen wanneer Settings open gaat
             if (paneId === "tab-settings") {
-                renderHealth();
+                renderSettings();
+                renderAgents();
                 renderBuildInfoStrip();
                 renderSyncDevices();
             }
             if (paneId === "tab-analytics") {
                 renderAccounts();
-                renderAnalyticsChart();
+                renderAnalyse();
             }
         });
     });
 
-    document.getElementById("local-log").addEventListener("toggle", renderAnalyticsChart);
+    initAnalyze();
+    initSettings();
     document.getElementById("btn-mobile-refresh").addEventListener("click", () => refreshAll(true));
 
     // B. Authentication Forms
@@ -3364,12 +2972,9 @@ function setupEventListeners() {
 
 
 
-    // G. Search Logs Table
-    document.getElementById("log-search").addEventListener("input", renderLogsList);
-
     // H. Clear Recent list
     document.getElementById("btn-clear-recent").addEventListener("click", () => {
-        if (confirm("Are you sure you want to clear all logs in the dashboard? (History is kept in the Analyze tab)")) {
+        if (confirm("Are you sure you want to clear all logs in the dashboard?")) {
             state.userLogs = [];
             // Clear synced scraper statuses as well to align
             state.syncStatus = { claude: null, chatgpt: null };
@@ -3377,66 +2982,6 @@ function setupEventListeners() {
                 updateUI();
             });
         }
-    });
-
-    // I. Delete Logs triggers
-    document.getElementById("table-logs-body").addEventListener("click", (e) => {
-        const btn = e.target.closest(".btn-delete-single-log");
-        if (btn) {
-            const id = btn.getAttribute("data-id");
-            deleteLog(id);
-        }
-    });
-
-    // Multi-delete selections
-    const checkAll = document.getElementById("check-all-logs");
-    checkAll.addEventListener("change", () => {
-        const checkboxes = document.querySelectorAll(".log-checkbox");
-        checkboxes.forEach(cb => cb.checked = checkAll.checked);
-        toggleDeleteSelectedBtn();
-    });
-
-    document.getElementById("table-logs-body").addEventListener("change", (e) => {
-        if (e.target.classList.contains("log-checkbox")) {
-            toggleDeleteSelectedBtn();
-        }
-    });
-
-    document.getElementById("btn-delete-selected").addEventListener("click", () => {
-        const selectedIds = Array.from(document.querySelectorAll(".log-checkbox:checked")).map(cb => cb.getAttribute("data-id"));
-        if (selectedIds.length > 0) {
-            if (confirm(`Are you sure you want to delete these ${selectedIds.length} logs?`)) {
-                state.userLogs = state.userLogs.filter(l => !selectedIds.includes(l.id));
-                saveUserData(() => {
-                    updateUI();
-                    document.getElementById("btn-delete-selected").style.display = "none";
-                    checkAll.checked = false;
-                });
-            }
-        }
-    });
-
-
-
-    // K. Settings Form submits
-    document.getElementById("settings-limits-form").addEventListener("submit", (e) => {
-        e.preventDefault();
-        
-        state.userSettings.claude.limitTokens = parseInt(document.getElementById("limit-claude-tokens").value);
-        state.userSettings.claude.windowHours = parseInt(document.getElementById("limit-claude-hours").value);
-        
-        state.userSettings.chatgpt.limitMessages = parseInt(document.getElementById("limit-chatgpt-msg").value);
-        state.userSettings.chatgpt.windowHours = parseInt(document.getElementById("limit-chatgpt-hours").value);
-        
-        state.userSettings.gemini.limitMessages = parseInt(document.getElementById("limit-gemini-msg").value);
-        state.userSettings.gemini.windowHours = parseInt(document.getElementById("limit-gemini-hours").value);
-        state.userSettings.zai.limitMessages = parseInt(document.getElementById("limit-zai-msg").value);
-        state.userSettings.zai.windowHours = parseInt(document.getElementById("limit-zai-hours").value);
-        
-        saveUserData(() => {
-            alert("Limits saved successfully!");
-            updateUI();
-        });
     });
 
     // K2. Visible-block toggles + per-card verberg-knoppen + blok-toevoegen FAB + sidebar
@@ -3504,15 +3049,6 @@ function setupEventListeners() {
             saveUserData(() => {
                 updateUI();
                 alert("All data has been cleared.");
-            });
-        }
-    });
-
-    document.getElementById("btn-clear-sync-logs").addEventListener("click", () => {
-        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-            chrome.storage.local.set({ lt_sync_logs: [] }, () => {
-                const logBox = document.getElementById("sync-debug-logs");
-                if (logBox) logBox.textContent = "Sync log cleared.";
             });
         }
     });
@@ -3656,25 +3192,6 @@ function setupEventListeners() {
     });
 }
 
-function deleteLog(id) {
-    if (confirm("Are you sure you want to delete this log?")) {
-        state.userLogs = state.userLogs.filter(l => l.id !== id);
-        saveUserData(() => {
-            updateUI();
-            toggleDeleteSelectedBtn();
-        });
-    }
-}
-
-function toggleDeleteSelectedBtn() {
-    const checked = document.querySelectorAll(".log-checkbox:checked").length;
-    const btn = document.getElementById("btn-delete-selected");
-    btn.style.display = checked > 0 ? "inline-flex" : "none";
-}
-
-/* ==========================================================================
-   FORMATTERS & HELPER FUNCTIONS
-   ========================================================================== */
 function formatNumber(num) {
     if (num >= 1000) {
         return (num / 1000).toFixed(1) + "K";
@@ -5094,7 +4611,7 @@ function renderProfileBar() {
         state.myProfileLabel = myLabel;
         // Both desktop and PWA data updates reach this point with the local identity resolved.
         if (document.getElementById("tab-analytics").classList.contains("active")) renderAccounts();
-        if (document.getElementById("tab-settings").classList.contains("active")) renderHealth();
+        if (document.getElementById("tab-settings").classList.contains("active")) renderSettings();
 
         if (!hasSyncConfig && profileIds.length === 0) {
             bar.style.display = "none";
@@ -5173,7 +4690,7 @@ function renderProfileBar() {
                 renderDashboardProgress();
                 applyBlockVisibility();
                 renderMultiProfileCards();
-                updateScraperStatusLabels();
+                renderMobileSyncSettings();
             });
         });
 
@@ -7784,17 +7301,10 @@ function applyMobileSyncUI() {
         refreshAllBtn.title = "Refresh cloud data";
     }
 
-    const settingsLimitsForm = document.getElementById("settings-limits-form");
-    if (settingsLimitsForm) {
-        settingsLimitsForm.querySelectorAll("input, button").forEach(el => el.disabled = true);
-    }
-    
-    const clearAllBtn = document.getElementById("btn-clear-all");
-    if (clearAllBtn) clearAllBtn.disabled = true;
-    
-    const importBtn = document.getElementById("btn-trigger-import");
-    if (importBtn) importBtn.disabled = true;
-    
+    // Only for a dashboard with its own data.
+    document.getElementById("local-data-actions").hidden = true;
+    document.getElementById("btn-unpair").hidden = false;
+
     const clearRecentBtn = document.getElementById("btn-clear-recent");
     if (clearRecentBtn) clearRecentBtn.style.display = "none";
     
@@ -7821,7 +7331,6 @@ function applyMobileSyncUI() {
         });
     }
     
-    document.getElementById("settings-scraper").hidden = true;
     const clientPanel = document.getElementById("settings-client-sync");
     clientPanel.hidden = false;
     const nameInput = document.getElementById("client-device-name");

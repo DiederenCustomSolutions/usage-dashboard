@@ -1,0 +1,59 @@
+/* Only in the trial: v2/server.mjs puts this file behind app.js, the website never loads it.
+   Nothing leaves this page for the shared addresses: names, tiles and visibility stay in this browser, a refresh goes
+   through usage-api, and logging in is off. Ends with the trial: remove this file. */
+(() => {
+    const BEWAAR = "ud_v2_instellingen";
+    // The one lock: nothing but reading goes to another address, whatever asks for it.
+    const echt = window.fetch.bind(window);
+    window.fetch = (vraag, opties = {}) => {
+        const wijze = (opties.method || (vraag instanceof Request ? vraag.method : "GET")).toUpperCase();
+        const elders = new URL(vraag instanceof Request ? vraag.url : vraag, location.href).origin !== location.origin;
+        return elders && !["GET", "HEAD"].includes(wijze) ? Promise.reject(new Error("Trial: read only")) : echt(vraag, opties);
+    };
+    usageApi = vraag => fetch("api/" + vraag, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error("http " + r.status); return r.json(); });
+
+    // The first picture takes over the shared settings; from then on they belong to this browser. Per pairing.
+    const koppeling = () => isSyncClient()?.binId || "";
+    const lees = () => { try { const b = JSON.parse(localStorage.getItem(BEWAAR)); return b && b.bin === koppeling() ? b.cfg : null; } catch (e) { return null; } };
+    const bewaar = cfg => { try { localStorage.setItem(BEWAAR, JSON.stringify({ bin: koppeling(), cfg })); } catch (e) {} };
+    const normaal = normalizeDashboardConfig;
+    normalizeDashboardConfig = cfg => {
+        const eigen = lees();
+        if (!eigen && cfg) bewaar(normaal(cfg));
+        return normaal(eigen || cfg);
+    };
+    persistDashboardConfig = () => bewaar(ensureDashboardConfig());
+    publishPwaPresence = () => {};
+    kluisAanbod = () => {};
+    deleteCloudProfile = () => showToast("Removing is off in this trial.");
+    // The trial runs ahead of what is live; that does not make the other devices old.
+    newestKnownVersion = apparaten => apparaten.map(a => a?.appVersion).filter(Boolean).reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b), latestPublishedVersion || "0");
+    const merk = renderVersionBadge;
+    renderVersionBadge = tekst => {
+        const achter = versionPeerState?.behind, live = newestKnownVersion((achter || []).map(b => ({ appVersion: b.version })));
+        if (achter) versionPeerState.behind = achter.filter(b => compareVersions(live, b.version) > 0);
+        merk(tekst);
+    };
+
+    // usage-api measures as it always does when it is asked; the new figures arrive through the stream.
+    let bezig = false;
+    requestRemoteRefresh = async (metaRead, knop) => {
+        if (bezig) return;
+        bezig = true;
+        setRefreshStatus("requesting");
+        try {
+            const uit = await usageApi("usage" + (knop ? "?ververs=1" : ""));
+            if (knop && uit.ververst === false) showToast(NO_ANSWER_TOAST);
+            loadCloudUserData();
+        } catch (e) { if (knop) showToast(NO_ANSWER_TOAST); }
+        setRefreshStatus("done");
+        bezig = false;
+    };
+
+    // Before every other handler.
+    window.addEventListener("click", e => {
+        if (!e.target.closest?.(".login-btn, #btn-inlog-nieuw, #btn-open-add-measuring")) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        showToast("Login is off in this trial.");
+    }, true);
+})();
