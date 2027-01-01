@@ -78,7 +78,8 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
     const stukMap = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-stuk-'));
     fs.cpSync(nieuwMap, stukMap, { recursive: true }); fs.appendFileSync(path.join(stukMap, 'app.js'), "\n;throw new Error('halfway');");
     const stuk = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: stukMap }), stukPoort = await open(stuk);
-    // What tailscale serve does: say who it is. Also serves a plain copy, as the website does.
+    // What tailscale serve does for a socket (measured): Host becomes localhost, the name that was asked for goes in X-Forwarded-Host,
+    // and it says who it is. Also serves a plain copy, as the website does.
     const deur = (map, poort = dienstPoort) => http.createServer((req, res) => {
         if (map) {
             const f = path.join(map, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html'));
@@ -86,7 +87,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             res.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream' });
             return res.end(fs.readFileSync(f));
         }
-        req.pipe(http.request({ port: poort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, 'tailscale-user-login': WIE, 'x-forwarded-for': '100.64.0.9' } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
+        req.pipe(http.request({ port: poort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, host: 'localhost', 'x-forwarded-host': req.headers.host, 'x-forwarded-proto': 'https', 'tailscale-user-login': WIE, 'x-forwarded-for': '100.64.0.9' } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
     });
     // Another service on the same host: what the browser hands it along is kept.
     const koekjes = [], buur = http.createServer((req, res) => { if (req.url === '/buur') koekjes.push(req.headers.cookie || ''); res.end('buur'); });

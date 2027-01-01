@@ -33,8 +33,9 @@ export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, 
             // Set by tailscale serve, which removes what a visitor sends under this name. Absent for tagged devices.
             const wie = req.headers["tailscale-user-login"];
             if (typeof wie !== "string" || !mag.has(wie.toLowerCase())) return nee(403, "No access");
-            // Only under its own name, so no page elsewhere can point a name of its own here.
-            if (String(req.headers.host).toLowerCase().replace(/:\d+$/, "") !== host.toLowerCase()) return nee(403, "No access");
+            // Only under its own name, so no page elsewhere can point a name of its own here. Measured: to a socket tailscale serve
+            // sends "Host: localhost", and puts the name the visitor asked for in X-Forwarded-Host, over what a visitor sends there.
+            if (String(req.headers["x-forwarded-host"]).toLowerCase().replace(/:\d+$/, "") !== host.toLowerCase()) return nee(403, "No access");
             // Whoever works on this server and asks through Tailscale gets the login of its owner. So: another device only.
             const van = String(req.headers["x-forwarded-for"]).replace(/^::ffff:/i, "");
             if (!net.isIP(van) || lokaal().includes(van)) return nee(403, "No access");

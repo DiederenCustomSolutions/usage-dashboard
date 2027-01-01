@@ -10,8 +10,12 @@ let antwoord = () => new Response('{"accounts":[]}');
 const server = createServer({ gebruikers: [WIE], host: HOST, lokaal: () => ["127.0.0.1", ZELF], token: TOKEN, api: "http://api.test", fetchImpl: async (url, o) => { gevraagd.push([url, o.headers.Authorization, o.method]); return antwoord(); } });
 await new Promise(r => server.listen(0, "127.0.0.1", r));
 test.after(() => { server.closeAllConnections(); server.close(); });
-const vraag = (pad, { wie = WIE, method = "GET", site = "same-origin", host = HOST + ":8444", van = VAN } = {}) => new Promise((r, x) => {
-    const q = http.request({ host: "127.0.0.1", port: server.address().port, path: pad, method, headers: { host, ...(van && { "x-forwarded-for": van }), ...(wie && { "tailscale-user-login": wie }), ...(site && { "sec-fetch-site": site }) } }, res => {
+// The headers as tailscale serve 1.104.7 sends them to a socket, measured on the server: Host is always localhost, the name that was
+// asked for is in X-Forwarded-Host, and login, name and origin replace what a visitor sends under those names.
+const viaTailscale = ({ wie, host, van, zelf = {} }) => ({ ...Object.fromEntries(Object.entries(zelf).filter(([k]) => !/^(host|x-forwarded-(host|for|proto)|tailscale-user-(login|name|profile-pic))$/i.test(k))),
+    host: "localhost", "x-forwarded-proto": "https", ...(host != null && { "x-forwarded-host": host }), ...(van && { "x-forwarded-for": van }), ...(wie && { "tailscale-user-login": wie }) });
+const vraag = (pad, { wie = WIE, method = "GET", site = "same-origin", host = HOST + ":8444", van = VAN, zelf, koppen = viaTailscale({ wie, host, van, zelf }) } = {}) => new Promise((r, x) => {
+    const q = http.request({ host: "127.0.0.1", port: server.address().port, path: pad, method, headers: { ...koppen, ...(site && { "sec-fetch-site": site }) } }, res => {
         let t = ""; res.setEncoding("utf8").on("data", d => { t += d; }).on("end", () => r({ code: res.statusCode, tekst: t, kop: res.headers }));
     });
     q.on("error", x); q.end();
@@ -23,9 +27,21 @@ test("only the named login gets in, for files and for figures", async () => {
     assert.deepEqual(gevraagd, []);
 });
 test("only under its own name, and only from another device", async () => {
-    for (const host of ["kwaad.voorbeeld", "127.0.0.1:8790", "localhost", HOST + ".kwaad.nl", "x" + HOST]) assert.equal((await vraag("/", { host })).code, 403, host);
-    assert.equal((await vraag("/", { host: HOST.toUpperCase() })).code, 200);
+    for (const host of [null, "", "kwaad.voorbeeld", "127.0.0.1:8790", "localhost", `${HOST}, kwaad.nl`, HOST + ".kwaad.nl", "x" + HOST]) assert.equal((await vraag("/", { host })).code, 403, host);
+    for (const host of [HOST, HOST + ":8444", HOST.toUpperCase() + ":8444"]) assert.equal((await vraag("/", { host })).code, 200, host);
     for (const van of [null, ZELF, "::ffff:" + ZELF, "127.0.0.1", "onzin", `${VAN}, ${ZELF}`]) for (const pad of ["/", "/api/usage?ververs=1"]) assert.equal((await vraag(pad, { van })).code, 403, String(van));
+    assert.deepEqual(gevraagd, []);
+});
+test("headers a visitor fills in do not help", async () => {
+    const goed = { Host: HOST, "X-Forwarded-Host": HOST + ":8444", "X-Forwarded-For": VAN, "Tailscale-User-Login": WIE };
+    // Tailscale writes over them: what it knows itself decides.
+    for (const fout of [{ host: "kwaad.voorbeeld" }, { van: ZELF }, { wie: "ander@voorbeeld.nl" }]) assert.equal((await vraag("/", { ...fout, zelf: goed })).code, 403, JSON.stringify(fout));
+    assert.equal((await vraag("/", { zelf: { "X-Forwarded-Host": "kwaad.voorbeeld", "Tailscale-User-Login": "ander@voorbeeld.nl" } })).code, 200);
+    // Names that only look like it pass through Tailscale, and count for nothing.
+    assert.equal((await vraag("/", { wie: null, zelf: { Tailscale_User_Login: WIE } })).code, 403);
+    assert.equal((await vraag("/", { host: null, zelf: { X_Forwarded_Host: HOST } })).code, 403);
+    // The right name in Host alone is not enough.
+    assert.equal((await vraag("/", { koppen: { host: HOST + ":8444", "x-forwarded-for": VAN, "tailscale-user-login": WIE } })).code, 403);
     assert.deepEqual(gevraagd, []);
 });
 test("read only, known questions and filters, only from its own page", async () => {

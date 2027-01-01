@@ -7,7 +7,7 @@
 
 ## Wie komt erin
 
-`tailscale serve` geeft https en meldt login en herkomst. Binnen komt alleen een login uit `~/.config/usage-v2/config.json`, op de eigen hostnaam, vanaf een ander apparaat.
+`tailscale serve` geeft https en zet zelf login, herkomst en gevraagde naam (`X-Forwarded-Host`; `Host` is bij een socket altijd `localhost`). Binnen komt alleen een login uit `~/.config/usage-v2/config.json`, op de eigen hostnaam, vanaf een ander apparaat.
 Een andere gebruiker op de server (zoals `lxdg-coder`) kan niet bij de socket, en een vraag vanaf de server zelf via Tailscale wordt geweigerd.
 
 Wat overblijft: root en de gebruiker van de dienst op de server (die kunnen het token al lezen), en elk programma op een ander apparaat met een toegelaten login.
@@ -19,15 +19,15 @@ Kijk eerst met `tailscale status` onder welke login de pc en de telefoon vallen.
 ```bash
 git clone <repo> ~/usage-v2 && cd ~/usage-v2 && git switch <tak>
 v2/install.sh <tailscale-login>
-sudo tailscale serve --bg --https=8444 unix:/run/user/$(id -u)/usage-v2/http.sock
+tailscale serve --bg --https=8444 unix:/run/user/$(id -u)/usage-v2/http.sock
 ```
 
-Bijwerken: `git pull && systemctl --user restart usage-v2`. Nooit `tailscale funnel` op deze poort.
+De gebruiker van de dienst moet operator van Tailscale zijn, anders met `sudo`. Bijwerken: `git pull && systemctl --user restart usage-v2`. Nooit `tailscale funnel` op deze poort.
 
 ## Weghalen
 
 ```bash
-sudo tailscale serve --https=8444 off
+tailscale serve --https=8444 off
 systemctl --user disable --now usage-v2
 rm ~/.config/systemd/user/usage-v2.service && systemctl --user daemon-reload
 rm ~/.config/usage-v2/config.json && rmdir ~/.config/usage-v2
