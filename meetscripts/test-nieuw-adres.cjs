@@ -140,7 +140,7 @@ async function main() {
             await t.js(`localStorage.setItem('lt_inlog_sleutel', '${SLEUTEL}'); localStorage.setItem('lt_pwa_device_name', 'x')`);
             await slaap(4000);                            // the notice of this device comes after 3 s
             await t.js("removeBlockFromView('pid-b', 'chatgpt')"); await slaap(500);
-            beeld.push({ vragen: gevraagd.map(g => `${g.methode} ${g.stroom ? 'stream ' : ''}${g.pad}`).sort(), meta: Object.keys(oudMeta()).sort(), blocks: oudMeta().dashboardConfig.blocks, tekst: await t.js("document.getElementById('multi-profile-grid').innerText"), balk: await t.js("!document.getElementById('kluis-balk') || document.getElementById('kluis-balk').hidden") });
+            beeld.push({ vragen: gevraagd.map(g => `${g.methode} ${g.stroom ? 'stream ' : ''}${g.pad}`).sort(), meta: Object.keys(oudMeta()).sort(), blocks: oudMeta().dashboardConfig.blocks, tekst: await t.js("document.getElementById('multi-profile-grid').innerText").then(s => s.replace(/Measured [^\n]+/g, 'Measured')), balk: await t.js("!document.getElementById('kluis-balk') || document.getElementById('kluis-balk').hidden") });
             await t.sluit();
         }
         const uniek = l => [...new Set(l)];
@@ -218,6 +218,21 @@ async function main() {
         assert.deepEqual([await b.js("document.getElementById('kluis-balk').hidden"), await b.js("state.dashboardConfig.labels['pid-a|claude']"), open('server/meta').dashboardConfig.labels['pid-a|claude']], [true, 'Eigen naam', 'Eigen naam']);
         await b.js("removeBlockFromView('pid-b', 'chatgpt')"); await a.wacht("state.dashboardConfig.blocks['pid-b|chatgpt'] === 'hidden'", 'andere scherm ziet het');
         await tot(() => Object.keys(open('server/meta').clients).length === 2, 'twee toestellen');
+
+        stap('S1: an old or put back message of a server that is off moves nobody; its answer does');
+        doorgever.close(); await slaap(100);
+        const f = await tab(await toestel()), vraagVan = async () => { const wie = await f.js("localStorage.getItem('lt_pwa_device_id')"); return wie && lees(`profiles/${kluis.adres}/verzoek/${wie}`); };
+        await f.laad(oudeLink); await f.wacht("!!state.cloudProfiles?.['pid-a']"); await f.js(`localStorage.setItem('lt_inlog_sleutel', '${SLEUTEL}')`);
+        oud('meta', { schema: 2, nieuwAdres: true });
+        await tot(vraagVan, 'eenmalige vraag'); const eerst = (await vraagVan()).n;
+        const goedeServer = structuredClone(lees(`profiles/${kluis.adres}/server`));
+        zet(`profiles/${kluis.adres}/server`, structuredClone(kopie.server)); await slaap(300); zet(`profiles/${kluis.adres}/server`, goedeServer); await slaap(700);
+        oud('status/pid-a', { label: 'Voorbeeld A', lastSeen: nu, syncStatus: { claude: cijfers(68) } }); await f.wacht("state.cloudProfiles['pid-a'].syncStatus.claude.pctRemaining === 68", 'oude adres werkt nog');
+        assert.deepEqual(await f.js("[localStorage.getItem('lt_kluis_alleen'), !!localStorage.getItem('lt_sync_client_config'), !!isSyncClient()]"), [null, true, true]);
+        assert.equal((await vraagVan()).n, eerst, 'asked once');
+        begin(); await f.wacht(f.alleen, 'over na antwoord'); await f.sluit();
+        oud('status/pid-a', { label: 'nep', lastSeen: nu, syncStatus: { claude: cijfers(1) } });
+        await a.wacht('kluis.vers', 'a weer bij'); await b.wacht('kluis.vers', 'b weer bij'); gevraagd.length = 0;
 
         stap('a login through the new address');
         const id = nieuwId();

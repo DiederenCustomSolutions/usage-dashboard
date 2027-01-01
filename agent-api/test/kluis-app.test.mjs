@@ -111,3 +111,24 @@ for (const [naam, klok] of [["10 minutes ahead", 6e5], ["10 minutes behind", -6e
     assert.equal(uit.length, 2, "once");
     for (const op of [uit[1].ververs, uit[1].instellingen.updatedAt, ...(dag ? [Number(t.opslag.lt_kluis_eigen)] : [])]) assert.ok(Math.abs(op - Date.now()) < 5000, String(op - Date.now()));
 });
+
+// S1: what is left of a server that was switched off, or was put back, is no reason to move over.
+for (const [naam, klok] of [["right", 0], ["3 days ahead", 3 * 864e5], ["10 minutes behind", -6e5]]) test(`only an answer to the question of this moment counts, clock ${naam}`, async () => {
+    const puts = [], stromen = [], nu = Date.now();
+    const zegel = (n, vraag) => kluis.sluit("server/meta", "server", n, { clients: { "scherm-0001": { lastSeen: n, ...(vraag ? { vraag } : {}) } } });
+    const t = tab({}, { klok, fetch: async (url, { body } = {}) => { if (body) puts.push(JSON.parse(body)); return { ok: true, status: 200, json: async () => zegel(nu - 1000) }; } });
+    t.ctx.EventSource = class { static CLOSED = 2; constructor() { this.f = {}; stromen.push(this); } addEventListener(s, fn) { this.f[s] = fn; } close() { this.dicht = true; } };
+    const stuur = (es, data) => es.f.put({ data: JSON.stringify({ path: "/", data }) }), even = () => new Promise(r => setTimeout(r, 30));
+    const keer = async () => { const k = stromen.length; let uit = "wacht"; const p = t.ctx.kluisKijk(VOORBEELD.sleutel).then(t.ctx.kluisVraagServer).then(x => { uit = x; }); while (stromen.length === k) await even(); return { es: stromen[k], p, uit: () => uit, vraag: kluis.open("verzoek/scherm-0001", "scherm-0001", puts.at(-1)).toestel.vraag }; };
+    const een = await keer();
+    assert.match(een.vraag, /^[A-Za-z0-9_-]{22}$/);
+    assert.ok(puts[0].n > nu - 1000 && puts[0].n < Date.now() + 864e5, "a number that the server takes");
+    for (const oud of [null, zegel(nu - 1000), zegel(Date.now() + 5), zegel(Date.now() + 5, "x".repeat(22)), { ...zegel(Date.now() + 5, een.vraag), n: 1 }]) stuur(een.es, oud);
+    await even(); assert.equal(een.uit(), "wacht");
+    const antwoord = zegel(Date.now() + 9, een.vraag);
+    stuur(een.es, antwoord); await een.p; assert.deepEqual([een.uit(), een.es.dicht], [true, true]);
+    const twee = await keer();
+    assert.ok(twee.vraag !== een.vraag && puts[1].n > puts[0].n);
+    stuur(twee.es, antwoord); await even(); assert.equal(twee.uit(), "wacht", "the answer of an earlier time");
+    twee.es.f.cancel(); await twee.p; assert.equal(twee.uit(), false);
+});
