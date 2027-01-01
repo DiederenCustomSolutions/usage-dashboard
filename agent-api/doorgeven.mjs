@@ -10,7 +10,7 @@
 // with the highest number per branch, stored before a message goes out, and the highest number seen per device. So a
 // database that is put back, also while the service was off, changes nothing here.
 // The old address is only a signal here: which measuring Chrome wrote something. What it says is never used.
-// No timers: the streams are the trigger. A signal within the limit gives one read when that limit has passed.
+// No timers: the streams are the trigger. A signal within the limit of chrome-lezen.mjs gives one read when it has passed.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -99,14 +99,13 @@ export function kinderen(pad, data) {
 }
 
 // lezer: chrome-lezen.mjs. vraagVerversing(now): asks the measuring Chromes to measure.
-export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversing, clock = Date.now, fetchImpl = fetch, herkansing = HERKANSING_MS, tussenMs = 10000, log = console }) {
+export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversing, clock = Date.now, fetchImpl = fetch, herkansing = HERKANSING_MS, log = console }) {
     const kluis = createKluis(sleutel), basis = `${dbUrl.replace(/\/$/, "")}/profiles/${kluis.adres}/`;
     let staat = leesStaat(bestand, clock());
     bewaarStaat(bestand, staat);            // cannot be stored: the route stays off
-    const statussen = new Map();            // pid -> last good figures, with their own measuring time
     const vragen = new Map();               // login messages of the screens; only in memory, so a restart starts nothing
     const verstuurd = new Map(), gewist = new Set();
-    const archieven = new Map(), seintjes = new Map();
+    const archieven = new Map();
     let tegels = null, app = null, rij = Promise.resolve(), nogEens = false, gemeld = false, allesOp = -Infinity, dicht = false;
 
     // First on disk, then in memory: what could not be stored did not happen.
@@ -132,7 +131,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
     }
     async function ronde() {
         const { namen, meta } = beeld();
-        const wil = [...[...statussen].filter(([pid]) => namen.includes(pid)).map(([pid, s]) => [STATUS + pid, JSON.stringify(s)]),
+        const wil = [...Object.entries(lezer.standen()).map(([pid, s]) => [STATUS + pid, JSON.stringify(s)]),
             ...Object.entries(staat.tegels).map(([naam, tekst]) => [STATUS + naam, tekst]), [META, JSON.stringify(meta)]];
         for (const [tak, tekst] of wil) {
             if (verstuurd.get(tak) === tekst) continue;
@@ -164,23 +163,12 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
         });
     }
 
-    async function leesChromes(pids) {
-        const gelezen = await lezer.lees(pids).catch(() => ({}));
-        for (const [pid, status] of Object.entries(gelezen)) statussen.set(pid, status);
-        await stuur();
-    }
-    // A measuring Chrome wrote something at the old address. At most one read per tussenMs, the last signal counts.
-    function seintje(pid) {
-        const s = seintjes.get(pid) ?? { op: -Infinity, wacht: null };
-        seintjes.set(pid, s);
-        if (s.wacht || dicht) return;
-        s.wacht = setTimeout(() => { s.wacht = null; s.op = clock(); leesChromes([pid]).catch(() => {}); }, Math.min(tussenMs, Math.max(0, s.op + tussenMs - clock())));
-        s.wacht.unref?.();
-    }
+    async function leesChromes(pids) { await lezer.lees(pids); await stuur(); }
+    lezer.bijStand(() => { stuur(); });      // also when the API read it
     // Gives the names that the event touched, for the tiles at the old address.
     function oudeWijziging(pad, data) {
         const namen = kinderen(pad, data).map(([naam]) => naam), bekend = lezer.pids();
-        for (const naam of namen) if (bekend.includes(naam)) seintje(naam);
+        for (const naam of namen) if (bekend.includes(naam) && !dicht) lezer.straks(naam).catch(() => {});
         return namen;
     }
 
@@ -263,7 +251,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
                 luister(`${basis}verzoek.json`, (pad, data) => { for (const [toestel, bericht] of kinderen(pad, data)) if (bericht) { try { verwerkVerzoek(toestel, bericht); } catch { log.error("usage-api: nieuw adres: bewaren mislukt"); } } }, { fetchImpl }));
             leesChromes().catch(() => {});
         },
-        close() { dicht = true; stromen.forEach(s => s.close()); for (const s of seintjes.values()) clearTimeout(s.wacht); },
+        close() { dicht = true; stromen.forEach(s => s.close()); },
         rust: () => rij
     };
 }

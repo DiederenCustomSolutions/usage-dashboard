@@ -275,7 +275,7 @@ De inloglink is tekst (`usage-login:?…#lk=…`) en geen webadres: een browser 
 
 Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan werkt alles als in 0.49.0. Het vraagt de inlogsleutel (zie hierboven), ook als `inlog_app` uit staat. De webapp kan dit adres nog niet lezen.
 
-**Cijfers.** De dienst leest de meet-Chromes zelf via DevTools (`chrome-lezen.mjs`), voor de schermen, de historie, de API en de MCP. Wat op het oude adres staat telt niet; een wijziging daar is alleen een seintje, met hooguit één keer lezen per Chrome per 10 seconden. Namen en profielen komen uit `profielen.json` (`label`, anders `naam`). Antwoordt een Chrome niet, dan blijft zijn laatste cijfer staan met de eigen meettijd. Oude schermen blijven werken op het oude adres.
+**Cijfers.** De dienst leest de meet-Chromes zelf via DevTools (`chrome-lezen.mjs`), voor de schermen, de historie, de API en de MCP. Wat op het oude adres staat telt niet; een wijziging daar is alleen een seintje. Er is één laatste stand per Chrome voor alles, dus de API loopt nooit achter op het scherm. Een Chrome wordt hooguit één keer per 10 seconden gelezen, langs welke weg ook: seintje, vraag, `?ververs=1` of historie. Wie eerder vraagt, krijgt die laatste stand met de eigen meettijd; `cache_s`, `ververs_lees_ms` en `cache_bestand` tellen dan niet (de cache heet `cache-nieuw.json`). Namen en profielen komen uit `profielen.json` (`label`, anders `naam`). Antwoordt een Chrome niet, dan blijft zijn laatste cijfer staan met de eigen meettijd. Oude schermen blijven werken op het oude adres.
 
 **Vorm** (`kluis.mjs`; vaste voorbeelden in `test/kluis-voorbeelden.json`). Alles met HKDF-SHA256, leeg zout en label `usage-data-v1:<doel>`:
 - inlogsleutel → gegevenssleutel (`gegevens`) → adres (`adres`, 24 bytes) en per tak een sleutel (`tak:<tak>`).
@@ -284,7 +284,7 @@ Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan w
 | Tak | Schrijver | Inhoud |
 |---|---|---|
 | `server/meta` | `server` | velden van de oude `meta`, plus `profielen`: de namen die bestaan |
-| `server/status/<naam>` | `server` | als de oude `status` |
+| `server/status/<naam>` | `server` | als de oude `status`, zonder `lastError` |
 | `archief/<pid>` | `server` | `{ logs, threads }`, alleen op verzoek, hooguit eens per 30 s |
 | `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, instellingen: { …, updatedAt }, toestel: { label, name, appVersion }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
 

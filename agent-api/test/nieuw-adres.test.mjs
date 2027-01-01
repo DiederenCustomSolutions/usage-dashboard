@@ -75,24 +75,24 @@ async function database(t) {
 
 // Measuring Chromes: the real expressions run in a small copy of the extension.
 const CHROMES = [{ naam: "anna", pid: "pid-anna", debugpoort: 1 }, { naam: "ben", pid: "pid-ben", debugpoort: 2 }];
-function chromes(clock = Date.now) {
-    const c = { gelezen: [], stuk: new Set(), opslag: {} };
+function chromes(clock = Date.now, tussenMs = 1) {
+    const c = { gelezen: [], tijden: {}, stuk: new Set(), opslag: {} };
     for (const { pid } of CHROMES) c.opslag[pid] = { lt_profile_id: pid, lt_current_user: "u", lt_last_heartbeat: 1, lt_users: { u: { syncStatus: {}, logs: [{ id: "a", timestamp: Date.now() }, { id: "oud", timestamp: 5 }], threads: [] }, ander: { syncStatus: { claude: { pctRemaining: 1, lastSynced: 1 } } } } };
     c.meet = (pid, over, op = clock()) => { c.opslag[pid].lt_users.u.syncStatus.chatgpt = { pctRemaining5h: over, pctRemainingWeekly: over, lastSynced: op, source: "api", reset5hAbsoluteTs: op + 60 * MIN, resetWeeklyAbsoluteTs: op + 600 * MIN }; };
     const evalIn = async (poort, code) => {
         const { pid } = CHROMES.find(p => p.debugpoort === poort);
-        c.gelezen.push(pid);
+        c.gelezen.push(pid); (c.tijden[pid] ??= []).push(performance.now());
         if (c.stuk.has(pid)) throw new Error("slaapt");
         return vm.runInNewContext(code, { chrome: { storage: { local: { get: (_, f) => f(structuredClone(c.opslag[pid])) } }, runtime: { getManifest: () => ({ version: "0.49.0" }) } } });
     };
-    c.lezer = createChromeLezer({ profielen: () => CHROMES, evalIn, clock });
+    c.lezer = createChromeLezer({ profielen: () => CHROMES, evalIn, clock, tussenMs });
     return c;
 }
 
 const ACCOUNTS = [{ id: "anna", naam: "Anna", dienst: "chatgpt", profiel: "pid-anna" }, { id: "ben", naam: "Ben", dienst: "chatgpt", profiel: "pid-ben" }];
 // The whole service in one process: API, history, login part and the second address.
-async function dienst(t, { aan = true, meters = [], meetEen } = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nieuw-adres-")), d = await database(t), c = chromes(), log = [];
+async function dienst(t, { aan = true, meters = [], meetEen, tussenMs, wacht = 1 } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nieuw-adres-")), d = await database(t), c = chromes(Date.now, tussenMs), log = [];
     fs.writeFileSync(path.join(dir, "inlog-sleutel"), SLEUTEL);
     const secrets = { dbUrl: d.url, binId: "oud", pairingKey: KEY }, oud = (pad, x) => d.zet(`profiles/oud/${pad}`, { data: encrypt(JSON.stringify(x), KEY) });
     oud("meta", { schema: 2, dashboardConfig: { labels: { "pid-anna|chatgpt": "nep" }, updatedAt: 9e12 }, clients: { nep: { label: "nep", lastSeen: Date.now() } } });
@@ -102,7 +102,7 @@ async function dienst(t, { aan = true, meters = [], meetEen } = {}) {
     let n = Date.now();
     f.vraag = (toestel, inhoud, nummer = ++n) => { const m = kluis.sluit(`verzoek/${toestel}`, toestel, nummer, inhoud); d.zet(`profiles/${kluis.adres}/verzoek/${toestel}`, m); return m; };
     f.start = async () => {
-        const config = { accounts: ACCOUNTS, meters, cache_s: 0, ververs_lees_ms: 5, ververs_wacht_s: 1, backup_map: path.join(dir, "backup"), ...(aan ? { nieuw_adres: true } : {}) };
+        const config = { accounts: ACCOUNTS, meters, cache_s: 0, ververs_lees_ms: 5, ververs_wacht_s: wacht, backup_map: path.join(dir, "backup"), ...(aan ? { nieuw_adres: true } : {}) };
         fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(config));
         const store = createStore(config, secrets, { historyFile: path.join(dir, "historie.sqlite"), cacheFile: path.join(dir, "cache.json"), meetEen, ...(aan ? { lezer: c.lezer } : {}) });
         const server = createServer({ config, token: "x", store });
@@ -163,6 +163,55 @@ test("screens, API and history get the figures of the Chromes; false ones at the
     assert.ok(!f.d.gets.includes("profiles/oud/status/pid-anna") && !f.d.gets.some(g => g.startsWith(`profiles/${kluis.adres}`)), "its own branches are never read back");
 });
 
+test("the API is never behind the screen: a figure that a signal brought counts everywhere, also when the Chromes are silent", { timeout: 30000 }, async t => {
+    const f = await dienst(t, { wacht: 0.2 });
+    f.c.meet("pid-anna", 70); f.c.meet("pid-ben", 40);
+    const s = await f.start(), eerste = async pad => (await s.get(pad)).accounts[0];
+    assert.equal((await eerste("/v1/usage")).vijf_uur.gebruikt_pct, 30);
+    await tot(() => f.d.stromen.size >= 2 && over(f.open("server/status/pid-anna")) === 70, "eerste stand");
+    f.c.meet("pid-anna", 60);
+    f.oud("status/pid-anna", {});
+    await tot(() => over(f.open("server/status/pid-anna")) === 60, "seintje", 15000);
+    f.c.stuk.add("pid-anna");
+    const op = new Date(f.open("server/status/pid-anna").syncStatus.chatgpt.lastSynced).toISOString();
+    for (const pad of ["/v1/usage", "/v1/usage?ververs=1"]) {
+        const a = await eerste(pad);
+        assert.deepEqual([a.vijf_uur.gebruikt_pct, a.laatst_gezien, a.betrouwbaar], [40, op, true], "the same figure as the screen, with its own time");
+    }
+    assert.ok(JSON.stringify(await s.get("/v1/quota")).includes(op), "quota comes from the history");
+    // And the other way round: what the API read goes to the screens.
+    f.c.stuk.clear(); f.c.meet("pid-anna", 55);
+    assert.equal((await eerste("/v1/usage")).vijf_uur.gebruikt_pct, 45);
+    await tot(() => over(f.open("server/status/pid-anna")) === 55, "zonder seintje");
+    // No Chrome answers: not reliable, and the button still asks them to measure, as in 0.49.0.
+    f.c.stuk.add("pid-anna").add("pid-ben"); f.oud("meta", { schema: 2 });
+    await f.lopend.stop(); const na = await f.start();
+    const stil = (await na.get("/v1/usage?ververs=1"));
+    assert.deepEqual([stil.accounts[0].vijf_uur.gebruikt_pct, stil.accounts[0].betrouwbaar, stil.ververst, f.oudMeta().refreshRequested], [45, false, false, true]);
+});
+
+test("one read per Chrome within the limit, whoever asks: button, questions, signals and history at once", { timeout: 30000 }, async t => {
+    const GRENS = 400, f = await dienst(t, { tussenMs: GRENS, wacht: 1.5 });
+    f.c.meet("pid-anna", 70); f.c.meet("pid-ben", 40);
+    const s = await f.start();
+    await tot(() => f.d.stromen.size >= 2 && f.open("server/meta"), "stand");
+    const knoppen = [1, 2, 3].map(() => s.get("/v1/usage?ververs=1"));
+    f.vraag("scherm-0001", { archief: { "pid-anna": Date.now() } });
+    await slaap(50);
+    f.c.meet("pid-anna", 65);
+    for (let i = 0; i < 20; i++) { f.oud("status/pid-anna", { i }); s.get("/v1/usage"); await slaap(10); }
+    const binnen = (await s.get("/v1/usage"));
+    assert.equal(binnen.accounts[0].betrouwbaar, true);
+    for (const u of await Promise.all(knoppen)) assert.deepEqual([u.ververst, u.accounts[0].vijf_uur.gebruikt_pct], [true, 35], "the signal ends the wait");
+    await tot(() => f.nieuw("archief/pid-anna"), "archief");
+    f.c.stuk.add("pid-ben");
+    for (let i = 0; i < 30; i++) { await s.get("/v1/usage"); await slaap(20); }      // one that does not answer is not asked more often
+    for (const [pid, tijden] of Object.entries(f.c.tijden)) {
+        assert.ok(tijden.length >= 3, pid);
+        tijden.slice(1).forEach((op, i) => assert.ok(op - tijden[i] >= GRENS - 20, `${pid}: ${Math.round(op - tijden[i])} ms`));
+    }
+});
+
 test("a database that was put back changes nothing, before and after a restart", { timeout: 30000 }, async t => {
     const f = await dienst(t);
     f.c.meet("pid-anna", 70);
@@ -219,12 +268,12 @@ test("two screens at once give one refresh and one measurement; old and foreign 
 });
 
 test("many signals: few reads and only a changed figure is written; the archive only when a screen asks", { timeout: 30000 }, async t => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nieuw-adres-")), d = await database(t), c = chromes();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nieuw-adres-")), d = await database(t), c = chromes(Date.now, 300);
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     c.meet("pid-anna", 50, Date.now() - 1000);
-    const g = createDoorgever({ sleutel: SLEUTEL, dbUrl: d.url, bestand: path.join(dir, "kluis.json"), lezer: c.lezer, vraagVerversing() {}, tussenMs: 300 });
+    const g = createDoorgever({ sleutel: SLEUTEL, dbUrl: d.url, bestand: path.join(dir, "kluis.json"), lezer: c.lezer, vraagVerversing() {} });
     t.after(() => g.close());
-    await g.leesChromes(); await g.rust();
+    await g.leesChromes(); await g.rust(); await slaap(310);
     c.gelezen.length = 0; const puts = d.puts.length;
     for (let i = 0; i < 500; i++) { g.oudeWijziging("/pid-anna", {}); g.oudeWijziging("/", { "pid-anna": {}, x: {} }); g.oudeWijziging(`/pid-${i}`, {}); if (i % 100 === 0) await slaap(20); }
     await slaap(450);

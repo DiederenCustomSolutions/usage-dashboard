@@ -207,13 +207,6 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     let gelezen = null;           // inlog.mjs: which names are in the status, after every read
     async function readProfiles() {
-        // nieuw_adres: straight from the measuring Chromes, never from the old address. One that does not answer keeps its
-        // last figures, with their own measuring time.
-        if (lezer) {
-            const pids = lezer.pids(), gelezen = await lezer.lees();
-            if (!Object.keys(gelezen).length) throw new Error("no measuring Chrome answered");
-            return { ...Object.fromEntries(Object.entries(cache?.profiles ?? {}).filter(([pid]) => pids.includes(pid))), ...gelezen };
-        }
         const { body } = await getJson(url("status"), config.leestijd_ms ?? 1500);
         gelezen?.(Object.keys(body || {}));
         const profiles = {};
@@ -226,7 +219,11 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     async function readAndStore(now) {
         const profiles = await readProfiles();
-        cache = { profiles, readAt: now ?? Date.now() };
+        bewaar(profiles, now ?? Date.now());
+        return profiles;
+    }
+    function bewaar(profiles, readAt) {
+        cache = { profiles, readAt };
         history.record(cache);
         if (cacheFile) {
             try {
@@ -237,7 +234,20 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
                 cacheWriteFailed = true;
             }
         }
-        return profiles;
+    }
+    // nieuw_adres: straight from the measuring Chromes, never from the old address. Their last state is kept in one place,
+    // chrome-lezen.mjs, so the API can never be behind the screens, whoever read it.
+    const wachters = new Set();   // ?ververs=1, waiting for a new figure
+    if (lezer) {
+        try { lezer.begin(cache?.profiles); } catch { /* the list of profiles cannot be read: every question says so */ }
+        lezer.bijStand(() => { bewaar(lezer.standen(), lezer.gelezenOp()); for (const fn of wachters) fn(); });
+    }
+    async function leesChromes() {
+        try {
+            const profiles = await lezer.lees();
+            cache = Object.keys(profiles).length ? { profiles, readAt: lezer.gelezenOp() || cache?.readAt || Date.now() } : null;
+            return lezer.bereikt();
+        } catch (e) { return false; }
     }
 
     // Same request the dashboard's refresh button makes: meta.refreshRequested(At).
@@ -263,7 +273,22 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     // ?ververs=1 (een knop, zoals Ververs in de werklijst): nu meten en kort wachten op de nieuwe meting.
     // Alleen op die aanvraag; geen timer. Begrensd: hooguit ververs_wacht_s, lezen elke ververs_lees_ms.
+    // With nieuw_adres the signal that a Chrome wrote something ends the wait; only at the end one look without it.
+    async function freshChromes(now) {
+        await lezer.lees();
+        const before = measurementsOf(lezer.standen());
+        const newer = () => measurementsOf(lezer.standen()).some((timestamp, index) => timestamp > before[index]);
+        await new Promise(klaar => {
+            const stop = () => { clearTimeout(timer); wachters.delete(kijk); klaar(); }, kijk = () => { if (newer()) stop(); };
+            const timer = setTimeout(stop, (config.ververs_wacht_s ?? 15) * 1000);
+            wachters.add(kijk);
+            askRefresh(now, config.ververs_knop_min_s ?? 10);
+        });
+        if (!newer()) await lezer.lees();
+        return newer();
+    }
     async function fresh(now) {
+        if (lezer) return freshChromes(now).catch(() => false);
         let before;
         try {
             before = measurementsOf(await readAndStore());
@@ -301,7 +326,8 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         const begonnen = Date.now();
         let readOk = true, ververst = null;
         if (ververs) { ververst = await ververs1(now); }
-        else if (!cache || now - cache.readAt > (config.cache_s ?? 20) * 1000) {
+        if (lezer) { readOk = await leesChromes(); }     // no time of its own: the limit is in chrome-lezen.mjs
+        else if (!ververs && (!cache || now - cache.readAt > (config.cache_s ?? 20) * 1000)) {
             try {
                 await readAndStore(now);
             } catch (e) { readOk = false; }
