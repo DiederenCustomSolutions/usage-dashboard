@@ -1,0 +1,75 @@
+{
+ "uitleg": "Fixed examples for server and browser. The key is made up (bytes 0 to 31) and belongs to nothing.",
+ "sleutel": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+ "adres": "3SztP_Ycp3cKGNK3JLOspsBj2-a_55Vy",
+ "berichten": [
+  {
+   "tak": "server/meta",
+   "schrijver": "server",
+   "inhoud": {
+    "schema": 2,
+    "profielen": [
+     "pid-a",
+     "meter-x"
+    ],
+    "clients": {}
+   },
+   "bericht": {
+    "v": 1,
+    "s": "server",
+    "n": 1800000000001,
+    "iv": "bCV2XAQTxzde6FiA",
+    "d": "JIegQBVWWuEQBugeL1R_SjuYpkdGto5F5o9je1DjNCHfKiFKLPu-JTfxwTcSWiN_-EyItmTbuvQe0Q3avsRCuGqWzRn_Dsceyg"
+   }
+  },
+  {
+   "tak": "server/status/pid-a",
+   "schrijver": "server",
+   "inhoud": {
+    "label": "Zoë",
+    "syncStatus": {
+     "claude": {
+      "pctRemaining": 81,
+      "lastSynced": 1799999990000
+     }
+    }
+   },
+   "bericht": {
+    "v": 1,
+    "s": "server",
+    "n": 1800000000002,
+    "iv": "t-o9z3afigOxXzRl",
+    "d": "QTW5Dy2yn7IrMDLphoQCwwYz6YYENQITZLjXFwks6NESTpl9On08kJHhWvm3FHv2N1znlbYO3Pb_DBOlSo221ol7gwsb6vND4a-yz33NDmaBnhUA8CAcp0ma7TAKO4vziJPFmPPV-w"
+   }
+  },
+  {
+   "tak": "archief/pid-a",
+   "schrijver": "server",
+   "inhoud": {
+    "logs": [],
+    "threads": []
+   },
+   "bericht": {
+    "v": 1,
+    "s": "server",
+    "n": 1800000000003,
+    "iv": "ABWNAS6rg6JVlm7m",
+    "d": "r-mMFv_RI3bcqj6uobVVFxHvWwQYECGntc5USIZSGJHMa_MwXpdxjw"
+   }
+  },
+  {
+   "tak": "verzoek/scherm-0001",
+   "schrijver": "scherm-0001",
+   "inhoud": {
+    "ververs": 1800000000000
+   },
+   "bericht": {
+    "v": 1,
+    "s": "scherm-0001",
+    "n": 1800000000004,
+    "iv": "Qv8XPVs6jehESdqi",
+    "d": "XMxo4wNvpzBcAJdNDozwdC-XHYOGsRB8aTPZhcc9o3KaQSxUTpLGjLg"
+   }
+  }
+ ]
+}

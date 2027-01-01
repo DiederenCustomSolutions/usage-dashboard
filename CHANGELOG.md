@@ -4,6 +4,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## Nog niet uitgebracht
+- usage-api: met `nieuw_adres` zet de server alles ook sterk versleuteld op een tweede, geheim adres en leest hij de cijfers zelf uit de meet-Chromes, ook voor historie, API en MCP. Standaard uit; de webapp volgt apart (zie `agent-api/README.md`).
+
 ## [0.49.0] — 2026-12-31
 - Een account met een meter op de server heeft een gewone tegel in de app, direct na het inloggen en met een eerste meting. De verversknop meet ook deze accounts; de app openen niet. De tegel toont alleen een afwijking: `Measured 3h ago`, `Login expired`, `Measuring failed` of `Not measured yet`.
 - Per account kiest `bron` in `config.json` wat leidt: `chrome` (standaard) of `meter`. Dat geldt voor de tegel, `/v1/…` en de MCP tegelijk. De andere bron vult nooit aan en blijft op te vragen met `?bron=`. Zolang alles op `chrome` staat, veranderen de antwoorden niet, met één uitzondering: had een meter dezelfde naam als een account, dan telden zijn cijfers daar in quota, pace, resets en trend mee. Dat doen ze nu alleen nog met `bron: meter`.

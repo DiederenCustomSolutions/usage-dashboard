@@ -19,6 +19,7 @@ import { pcVoorToken } from "./inname-token.mjs";
 import { utcTijd } from "./utc-tijd.mjs";
 import { createMeters } from "./meters.mjs";
 import { BRONNEN, leesBronnen, meterCijfers } from "./bronnen.mjs";
+import { createChromeLezer } from "./chrome-lezen.mjs";
 import { leesNietInAbonnement, trendPeriode, verloopOk } from "./stand.mjs";
 
 const HOME = os.homedir();
@@ -179,7 +180,8 @@ function createHistory(historyFile, config, backupMap, koppelingen) {
     };
 }
 
-export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock, meetEen } = {}) {
+export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock, meetEen,
+    lezer = config.nieuw_adres === true ? createChromeLezer() : null } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const url = sub => `${db}/profiles/${secrets.binId}/${sub}.json`;
     let cache = null; // { profiles, readAt }
@@ -217,7 +219,11 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     async function readAndStore(now) {
         const profiles = await readProfiles();
-        cache = { profiles, readAt: now ?? Date.now() };
+        bewaar(profiles, now ?? Date.now());
+        return profiles;
+    }
+    function bewaar(profiles, readAt) {
+        cache = { profiles, readAt };
         history.record(cache);
         if (cacheFile) {
             try {
@@ -228,7 +234,20 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
                 cacheWriteFailed = true;
             }
         }
-        return profiles;
+    }
+    // nieuw_adres: straight from the measuring Chromes, never from the old address. Their last state is kept in one place,
+    // chrome-lezen.mjs, so the API can never be behind the screens, whoever read it.
+    const wachters = new Set();   // ?ververs=1, waiting for a new figure
+    if (lezer) {
+        try { lezer.begin(cache?.profiles); } catch { /* the list of profiles cannot be read: every question says so */ }
+        lezer.bijStand(() => { bewaar(lezer.standen(), lezer.gelezenOp()); for (const fn of wachters) fn(); });
+    }
+    async function leesChromes() {
+        try {
+            const profiles = await lezer.lees();
+            cache = Object.keys(profiles).length ? { profiles, readAt: lezer.gelezenOp() || cache?.readAt || Date.now() } : null;
+            return lezer.bereikt();
+        } catch (e) { return false; }
     }
 
     // Same request the dashboard's refresh button makes: meta.refreshRequested(At).
@@ -254,7 +273,22 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     // ?ververs=1 (een knop, zoals Ververs in de werklijst): nu meten en kort wachten op de nieuwe meting.
     // Alleen op die aanvraag; geen timer. Begrensd: hooguit ververs_wacht_s, lezen elke ververs_lees_ms.
+    // With nieuw_adres the signal that a Chrome wrote something ends the wait; only at the end one look without it.
+    async function freshChromes(now) {
+        await lezer.lees();
+        const before = measurementsOf(lezer.standen());
+        const newer = () => measurementsOf(lezer.standen()).some((timestamp, index) => timestamp > before[index]);
+        await new Promise(klaar => {
+            const stop = () => { clearTimeout(timer); wachters.delete(kijk); klaar(); }, kijk = () => { if (newer()) stop(); };
+            const timer = setTimeout(stop, (config.ververs_wacht_s ?? 15) * 1000);
+            wachters.add(kijk);
+            askRefresh(now, config.ververs_knop_min_s ?? 10);
+        });
+        if (!newer()) await lezer.lees();
+        return newer();
+    }
     async function fresh(now) {
+        if (lezer) return freshChromes(now).catch(() => false);
         let before;
         try {
             before = measurementsOf(await readAndStore());
@@ -292,13 +326,14 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         const begonnen = Date.now();
         let readOk = true, ververst = null;
         if (ververs) { ververst = await ververs1(now); }
-        else if (!cache || now - cache.readAt > (config.cache_s ?? 20) * 1000) {
+        if (lezer) { readOk = await leesChromes(); }     // no time of its own: the limit is in chrome-lezen.mjs
+        else if (!ververs && (!cache || now - cache.readAt > (config.cache_s ?? 20) * 1000)) {
             try {
                 await readAndStore(now);
             } catch (e) { readOk = false; }
         }
         const result = buildUsage(cache ? cache.profiles : {}, config, { now, readOk, readAt: cache ? cache.readAt : now });
-        if (!readOk && (viaChrome.length || !opMeter.length)) result.fout = cache ? "database niet bereikbaar; laatste bekende waarden" : "database niet bereikbaar; nog geen waarden";
+        if (!readOk && (viaChrome.length || !opMeter.length)) result.fout = `${lezer ? "meet-Chromes" : "database"} niet bereikbaar; ${cache ? "laatste bekende waarden" : "nog geen waarden"}`;
         if (ververst !== null) result.ververst = ververst;
         const chromeStand = result.accounts.filter(a => viaChrome.some(def => def.id === a.id));
         for (const { account } of opMeter) {
@@ -310,7 +345,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && (viaChrome.length || !opMeter.length) && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, bijLezen: fn => { gelezen = fn; }, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, bijLezen: fn => { gelezen = fn; }, lezer, vraagVerversing: now => askRefresh(now, config.ververs_knop_min_s ?? 10), close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +610,8 @@ export function loadAll(configPath = DEFAULT_CONFIG_PATH) {
     const secrets = JSON.parse(fs.readFileSync(resolve(config.sync_bestand || "sync.json"), "utf8"));
     const token = fs.readFileSync(resolve(config.token_bestand || "token"), "utf8").trim();
     return {
-        config, secrets, token, cacheFile: resolve(config.cache_bestand || "cache.json"),
+        config, secrets, token, // Its own cache with nieuw_adres: the other one holds figures from the old address.
+        cacheFile: resolve(config.nieuw_adres === true ? "cache-nieuw.json" : config.cache_bestand || "cache.json"),
         historyFile: resolve(config.historie_bestand || "historie.sqlite"),
         backupMap: config.backup_map ? resolve(config.backup_map) : DEFAULT_BACKUP_MAP,
         innameFile: resolve(config.inname_bestand || "inname.json")
@@ -590,7 +626,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
     // Logging in on request (inlog.mjs decides what is on). Not awaited: inlog.mjs imports this file, so both would wait for each other forever.
-    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen, bijLezen: store.bijLezen,
+    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen, bijLezen: store.bijLezen, lezer: store.lezer, vraagVerversing: store.vraagVerversing,
         vraag: (soort, account) => store.limieten(soort, { now: Date.now(), account, dienst: null, venster: null }) }))
         .catch(() => console.error("usage-api: inloggen kon niet starten; meten gaat door"));
 }
