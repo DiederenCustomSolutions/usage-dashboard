@@ -4,8 +4,11 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
-## Nog niet uitgebracht
-- usage-api: met `nieuw_adres` zet de server alles ook sterk versleuteld op een tweede, geheim adres en leest hij de cijfers zelf uit de meet-Chromes, ook voor historie, API en MCP. Standaard uit; de webapp volgt apart (zie `agent-api/README.md`).
+## [0.50.0] — nog niet uitgebracht
+- De app werkt met het nieuwe, sterk versleutelde adres. Een toestel met de inlogsleutel stapt vanzelf over zodra de server het aanbiedt; zonder sleutel plak of scan je eerst de inloglink. Daarna leest het toestel het oude adres nooit meer. Oudere of gewijzigde berichten tellen niet: het laatste goede cijfer blijft staan, met zijn meettijd. Zolang de server het niet aanbiedt, verandert er niets.
+- Het eerste scherm dat overstapt, vraagt of zijn instellingen voor alle toestellen gelden.
+- De app zet het databaseadres niet meer in de console.
+- usage-api: met `nieuw_adres` zet de server alles ook sterk versleuteld op een tweede, geheim adres en leest hij de cijfers zelf uit de meet-Chromes, ook voor historie, API en MCP. Standaard uit (zie `agent-api/README.md`).
 
 ## [0.49.0] — 2026-12-31
 - Een account met een meter op de server heeft een gewone tegel in de app, direct na het inloggen en met een eerste meting. De verversknop meet ook deze accounts; de app openen niet. De tegel toont alleen een afwijking: `Measured 3h ago`, `Login expired`, `Measuring failed` of `Not measured yet`.

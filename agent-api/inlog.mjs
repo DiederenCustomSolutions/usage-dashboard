@@ -212,12 +212,22 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     const nieuw = lezer && laadDoorgever({ config, configPath, secrets, lezer, vraagVerversing, log });
     const tegelsNieuw = nieuw && createTegels({ meters, koppelingen, vraag, kanaal: nieuw.kanaal, vraagMinS: config.ververs_vraag_min_s ?? 120,
         bestand: path.join(path.dirname(configPath), "tegels-nieuw.json") });
-    if (nieuw) { app?.koppel(beideKanalen(dienst.kanaal, nieuw.kanaal)); nieuw.koppel({ tegels: tegelsNieuw, app }); }
+    if (nieuw) { app?.koppel(beideKanalen(dienst.kanaal, nieuw.kanaal)); nieuw.koppel({ tegels: tegelsNieuw, app, bijGelukt: vertel }); }
+    // Once per start: tells the screens at the old address that they can look at the new one (lib/kluis.js).
+    let verteld = false;
+    async function vertel() {
+        if (verteld) return;
+        verteld = true;
+        try {
+            const meta = (await dienst.kanaal.readMeta())?.meta;
+            verteld = !!meta && (meta.nieuwAdres === true || await dienst.kanaal.update(m => { m.nieuwAdres = true; }));
+        } catch { verteld = false; }              // again after the next message
+    }
     const knop = meters.aan().length > 0;
     await app?.begin();
     tegels.begin();
     // What is off leaves nothing in meta, so the app does not show it either.
-    const uit = [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN), ...(knop || koppelingen.some(k => k.bron === "meter") ? [] : [LIJSTVELD])];
+    const uit = [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN), ...(knop || koppelingen.some(k => k.bron === "meter") ? [] : [LIJSTVELD]), ...(nieuw ? [] : ["nieuwAdres"])];
     const veeg = opruimer(meters, dienst.kanaal, uit);
     // Without a stream: what could not be cleaned goes when the API has read the database for a question.
     const gezien = sleutels => { tegels.gezien(sleutels); veeg?.(); };

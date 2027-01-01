@@ -273,7 +273,7 @@ De inloglink is tekst (`usage-login:?…#lk=…`) en geen webadres: een browser 
 
 ## Tweede, versleuteld adres (`nieuw_adres`)
 
-Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan werkt alles als in 0.49.0. Het vraagt de inlogsleutel (zie hierboven), ook als `inlog_app` uit staat. De webapp kan dit adres nog niet lezen.
+Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan werkt alles als in 0.49.0. Het vraagt de inlogsleutel (zie hierboven), ook als `inlog_app` uit staat. De webapp leest het vanaf 0.50.0.
 
 **Cijfers.** De dienst leest de meet-Chromes zelf via DevTools (`chrome-lezen.mjs`), voor de schermen, de historie, de API en de MCP. Wat op het oude adres staat telt niet; een wijziging daar is alleen een seintje. Er is één laatste stand per Chrome voor alles, dus de API loopt nooit achter op het scherm. Een Chrome wordt hooguit één keer per 10 seconden gelezen, langs welke weg ook: seintje, vraag, `?ververs=1` of historie. Wie eerder vraagt, krijgt die laatste stand met de eigen meettijd; `cache_s`, `ververs_lees_ms` en `cache_bestand` tellen dan niet (de cache heet `cache-nieuw.json`). Namen en profielen komen uit `profielen.json` (`label`, anders `naam`). Antwoordt een Chrome niet, dan blijft zijn laatste cijfer staan met de eigen meettijd. Oude schermen blijven werken op het oude adres.
 
@@ -286,9 +286,16 @@ Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan w
 | `server/meta` | `server` | velden van de oude `meta`, plus `profielen`: de namen die bestaan |
 | `server/status/<naam>` | `server` | als de oude `status`, zonder `lastError` |
 | `archief/<pid>` | `server` | `{ logs, threads }`, alleen op verzoek, hooguit eens per 30 s |
-| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, instellingen: { …, updatedAt }, toestel: { label, name, appVersion }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
+| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, knop, instellingen: { …, updatedAt }, toestel: { label, name, appVersion }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
 
-`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten. Instellingen tellen alleen als `updatedAt` nieuwer is.
+`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten; alleen met `knop: true` meten ook de meters. Instellingen tellen alleen als `updatedAt` nieuwer is.
+
+**Overstappen van de schermen** (`lib/kluis.js`). Staat alles op het nieuwe adres, dan zet de dienst `nieuwAdres: true` in de oude `meta`; uitzetten haalt dat weg. Dat is alleen een aanleiding om te kijken: een scherm met de inlogsleutel stapt pas over als daar een bericht van de server opengaat.
+- Zonder sleutel: plak of scan de inloglink in Settings. Daarna gaat het vanzelf.
+- Het scherm onthoudt blijvend "alleen nieuw" en wist de oude koppeling. Het leest het oude adres nooit meer, ook niet zonder sleutel of bij fouten; dan vraagt het om de inloglink.
+- Terug naar het oude adres: **Unpair** en opnieuw koppelen. Alleen `nieuw_adres` uitzetten of een vorige versie terugzetten is niet genoeg; overgestapte schermen houden dan hun laatste cijfers.
+- Het eerste scherm vraagt of zijn instellingen voor alle toestellen gelden. Er gaat niets heen zonder dat antwoord.
+- Zonder netwerk zet de browser zelf het mislukte verzoek met het adres in zijn console. De app schrijft het adres nergens.
 
 **Terugzetten heeft geen zin.** `kluis.json` naast `config.json` bewaart per tak het hoogste verstuurde nummer (vóór het versturen) en per toestel het hoogste ontvangen nummer, met de instellingen. De dienst leest zijn eigen takken nooit terug. Wis dit bestand niet. Is het beschadigd, dan blijft dit adres uit met één regel in het log, en blijft het bestand staan.
 

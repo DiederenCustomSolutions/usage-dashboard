@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.49.0";
+const APP_VERSION = "0.50.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -206,10 +206,10 @@ function wireDeviceActions(slot, cfg, clients) {
         const cid = b.dataset.cid;
         const c = clients[cid] || {};
         if (b.dataset.act !== "remove" || !confirm(`Remove ${c.name || c.label || cid}?`)) return;
-        cs2UpdateEnc(cfg, "meta", (m) => {
+        (cfg.kluis ? kluisStuur({ weg: cid }) : cs2UpdateEnc(cfg, "meta", (m) => {
             if (m.clients) delete m.clients[cid];
             return m;
-        }).then(() => renderSyncDevices())
+        })).then(() => renderSyncDevices())
           .catch(() => showToast(`<i class="fa-solid fa-circle-exclamation"></i> Could not save.`));
     }));
 }
@@ -947,6 +947,7 @@ const CookieStorage = {
 
 // Sync client state check
 function isSyncClient() {
+    if (kluisAlleen()) return KLUIS_CONFIG;       // never the old pairing, also not from the cookie
     try {
         let config = localStorage.getItem("lt_sync_client_config");
         if (config) return JSON.parse(config);
@@ -982,9 +983,10 @@ function initApp() {
     const isInviteJoin = urlParams.get("join") === "1";
     const inviteUrl = window.location.href;
     const current = isSyncClient();
-    const config = urlKey && urlBin ? { pairingKey: urlKey, binId: urlBin, provider: urlProvider, enabled: true } : null;
+    const kluisMerk = kluisAlleen();           // an old link only leaves the address bar
+    const config = urlKey && urlBin && !kluisMerk ? { pairingKey: urlKey, binId: urlBin, provider: urlProvider, enabled: true } : null;
 
-    if (config) {
+    if (config || (kluisMerk && (urlKey || urlBin))) {
         // The key leaves the address bar, whatever the answer below is.
         const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
         window.history.replaceState({ path: cleanUrl }, "", cleanUrl);
@@ -1021,6 +1023,8 @@ function initApp() {
 
         // Hide elements that are read-only / not applicable on mobile PWA
         applyMobileSyncUI();
+        if (syncClient.kluis) kluisBegin();
+        if (syncClient.kluis && !inlogSleutel()) return;      // asks for the login link; nothing to read until then
 
         // Toon "Loading..." op de kaarten zodat gebruiker weet dat data onderweg is
         ["sync-time-claude", "sync-time-chatgpt"].forEach(id => {
@@ -3308,6 +3312,7 @@ function setupEventListeners() {
     if (btnSubmitPairing) {
         btnSubmitPairing.addEventListener("click", () => {
             const urlVal = document.getElementById("pairing-input-url").value.trim();
+            if (kluisAlleen() || inlogUitLink(urlVal)) return handleQRResult(urlVal);
             if (!urlVal) {
                 alert("Please enter a valid pairing URL.");
                 return;
@@ -4305,7 +4310,7 @@ function refreshAll(fromButton) {
     if (client) {
         // Telefoon/website: eerst direct de cloud-state ophalen zodat de UI meteen update,
         // daarna parallel de PC vragen om opnieuw te scrapen voor verse data.
-        const metaRead = fromButton && cs2IsFirebase(client) && client.binId && client.pairingKey
+        const metaRead = fromButton && !client.kluis && cs2IsFirebase(client) && client.binId && client.pairingKey
             ? cs2ReadEnc(client, "meta") : undefined;
         if (fromButton) loadCloudUserData(true, metaRead);
         requestRemoteRefresh(metaRead, fromButton);
@@ -4554,6 +4559,7 @@ function resolveSyncProviderId(config) {
     return (id && SYNC_PROVIDERS[id]) ? id : "npoint";
 }
 function syncRelay(config) {
+    if (kluisAlleen()) throw new Error("old address");
     return SYNC_PROVIDERS[resolveSyncProviderId(config)];
 }
 
@@ -4572,7 +4578,7 @@ const CS2_LOG_MAX = 2000;          // harde bovengrens logs per profiel
 const CS2_WRITE_LEGACY = true;     // schrijf ook de oude blob zolang niet alle clients v2 zijn
 
 function cs2IsFirebase(config) { return !!(config && config.provider === "firebase"); }
-function cs2Url(binId, sub) { return `${FIREBASE_DB_URL}/profiles/${binId}/${sub}.json`; }
+function cs2Url(binId, sub) { if (kluisAlleen()) throw new Error("old address"); return `${FIREBASE_DB_URL}/profiles/${binId}/${sub}.json`; }
 
 function cs2PruneLogs(logs) {
     if (!Array.isArray(logs)) return [];
@@ -4806,6 +4812,7 @@ function cs2LegacyBlobMutator(profileId, profileLabel, syncStatus) {
    Geeft {profiles, dashboardConfig, refreshRequested, refreshRequestedAt,
    refreshClaimedBy, refreshClaimedAt, _schema}. logs/threads NIET (lui via archive). */
 function cs2ReadState(config, metaRead) {
+    if (config.kluis) return kluisStaat();
     if (!cs2IsFirebase(config)) {
         // npoint: enkel-blob.
         return syncRelay(config).read(config.binId).then(data => {
@@ -4834,6 +4841,7 @@ function cs2ReadState(config, metaRead) {
                 chromeInlog: meta.chromeInlog === true,
                 inlogAntwoord: meta.inlogAntwoord || {},   // logins through the app: lib/inloggen.js
                 inlogStand: meta.inlogStand,
+                nieuwAdres: meta.nieuwAdres === true,      // lib/kluis.js
                 inlogGelezen: Object.keys(meta).length > 0,   // false: meta could not be read
                 _schema: CS2_SCHEMA
             };
@@ -4849,6 +4857,7 @@ let _firebaseStreamDesktop  = null;
 let _desktopStreamAttempted = false;
 
 function startFirebaseStreaming(config, onChange) {
+    if (config.kluis) return kluisStroom(onChange);
     if (resolveSyncProviderId(config) !== "firebase") return null;
     if (!config.binId || !config.pairingKey) return null;
     // V2: stream alleen de kleine 'meta'- + 'status'-nodes (niet de zware archive/root).
@@ -4866,7 +4875,6 @@ function startFirebaseStreaming(config, onChange) {
             sources.push(es);
         } catch (e) {}
     });
-    console.log("[SSE Firebase V2] Streaming meta+status:", config.binId);
     return { close: () => sources.forEach(s => { try { s.close(); } catch (e) {} }) };
 }
 
@@ -4881,7 +4889,7 @@ let _lastPwaStreamRestart = 0;
 
 function restartPwaCloudStream(reason) {
     const cfg = isSyncClient();
-    if (!cfg) return;
+    if (!cfg || (cfg.kluis && !inlogSleutel())) return;
 
     // Korte anti-burst-drempel: meerdere events (visibility + online) mogen samenvallen.
     const now = Date.now();
@@ -5250,6 +5258,7 @@ function persistDashboardConfig() {
     _dashCfgWriteInFlight = true;
     getSyncConfigForWrite((config) => {
         if (!config || !config.binId || !config.pairingKey) { _dashCfgWriteInFlight = false; return; }
+        if (config.kluis) { _dashCfgWriteInFlight = false; kluisWijzig(cfg); return; }
         const dashCfg = {
             providersOff: cfg.providersOff || {},
             blocks: cfg.blocks || {},
@@ -5306,7 +5315,7 @@ function setProviderOff(provider, off) {
 // Eenmalige migratie van oude apparaat-lokale voorkeuren → gedeelde config.
 function migrateLocalConfigOnce() {
     try {
-        if (localStorage.getItem("lt_config_migrated") === "1") return;
+        if (kluisAlleen() || localStorage.getItem("lt_config_migrated") === "1") return;
         const cfg = ensureDashboardConfig();
         let changed = false;
         const hid = JSON.parse(localStorage.getItem("lt_local_hidden") || "{}");
@@ -6976,6 +6985,7 @@ function processNormalizedCloudDoc(doc, syncClient, isManual) {
         state.chromeInlog   = doc.chromeInlog === true;
         state.cloudClients  = doc.clients || {};
         inlogVerwerk(doc);
+        if (syncClient.kluis) kluisTeken(); else kluisAanbod(doc);
         if (doc.profiles && Object.keys(doc.profiles).length > 0) {
             state.cloudProfiles = mergeNewerProfiles(state.cloudProfiles, doc.profiles);
             state.syncStatus    = aggregateProfileSyncStatus(state.cloudProfiles);
@@ -7021,6 +7031,7 @@ function refreshPwaArchives(cb) {
     if (!cfg || !cs2IsFirebase(cfg)) { return; }
     const profiles = state.cloudProfiles || {};
     const ids = Object.keys(profiles);
+    if (cfg.kluis) { _aggregateArchives(ids); return; }        // kluisHaalArchief reads them
     if (ids.length === 0) { state.userLogs = []; state.userThreads = []; return; }
     // Alleen profielen herladen waarvan de lastSeen veranderd is (of nog niet gecached).
     const need = ids.filter(pid => {
@@ -7039,6 +7050,7 @@ function refreshPwaArchives(cb) {
 function loadCloudUserData(isManual = false, metaRead) {
     const syncClient = isSyncClient();
     if (!syncClient || !syncClient.binId || !syncClient.pairingKey) return;
+    if (syncClient.kluis && !inlogSleutel()) return kluisTeken();
     
     // Clear eventuele lopende retry timers
     if (retryTimeoutId) clearTimeout(retryTimeoutId);
@@ -7104,7 +7116,7 @@ function askMeters(m, at, fromButton, asked) {
 
 function requestRemoteRefresh(metaRead, fromButton) {
     const syncClient = isSyncClient();
-    if (!syncClient || !syncClient.binId || !syncClient.pairingKey) return;
+    if (!syncClient || !syncClient.binId || !syncClient.pairingKey || (syncClient.kluis && !inlogSleutel())) return;
 
     // Voorkom een burst: negeer extra klikken zolang een trigger nog loopt
     // (de "Ververs"- en "Sync"-knoppen doen hetzelfde — dubbel klikken
@@ -7135,7 +7147,7 @@ function requestRemoteRefresh(metaRead, fromButton) {
         remoteRefreshInFlight = false; // trigger-fase klaar; fast-poll mag opnieuw getriggerd worden
         // Versie van dit apparaat meteen meepubliceren: als de sync straks mislukt, is op
         // de PC te zien welk apparaat het vroeg en op welke versie het draait.
-        publishPwaPresence(true);
+        if (!syncClient.kluis) publishPwaPresence(true);       // there it goes along with every request
         startFastPollingForRemoteSync(baseline);
     };
     const failed = (err) => {
@@ -7144,6 +7156,8 @@ function requestRemoteRefresh(metaRead, fromButton) {
         console.error("[USAGE DASHBOARD Remote Scrape] Failed:", err);
         showToast(`<i class="fa-solid fa-triangle-exclamation" style="color: var(--accent-red);"></i> Remote trigger failed.`);
     };
+
+    if (syncClient.kluis) { kluisVervers(baseline, fromButton).then(proceed).catch(failed); return; }
 
     // V2 (Firebase): refresh-vlag in de meta-node (ETag) + legacy blob. ETag maakt
     // de write betrouwbaar, dus de aparte verificatie-read is niet meer nodig.
@@ -7239,6 +7253,7 @@ function publishPwaPresence(force = false) {
     const now = Date.now();
     if (!force && now - _lastPresencePublish < PWA_PRESENCE_INTERVAL_MS) return;
     _lastPresencePublish = now;
+    if (cfg.kluis) { if (inlogSleutel()) kluisStuur().catch(() => {}); return; }
 
     cs2UpdateEnc(cfg, "meta", (m) => {
         if (!m.clients) m.clients = {};
@@ -7318,6 +7333,7 @@ function startFastPollingForRemoteSync(baseline) {
             if (Array.isArray(doc.logs)) { state.userLogs = doc.logs; state.userThreads = doc.threads || []; }
 
             if (!Array.isArray(doc.logs)) refreshPwaArchives(updateUI);
+            if (kluisAlleen()) kluisArchief(true);
             lastSyncTime = Date.now();
             updateUI();
             updateMobileSyncIndicator(true);
@@ -7799,6 +7815,7 @@ function applyMobileSyncUI() {
                 localStorage.removeItem("lt_users");
                 CookieStorage.remove("lt_sync_client_config");
                 inlogVergeet();
+                kluisVergeet();
                 window.location.reload();
             }
         });
@@ -7849,9 +7866,10 @@ function applyMobileSyncUI() {
             if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
             const loginKey = inlogSleutel();
             // The camera opens the first code as a page, so the login key is in its own code, for the scanner in the app.
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html?${params}`);
+            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html${cfg.kluis ? "" : `?${params}`}`);
             document.getElementById("client-login-code").hidden = !loginKey;
-            document.getElementById("client-login-qr").innerHTML = loginKey ? pairingQrSvg(`usage-login:?${params}#lk=${loginKey}`) : "";
+            if (cfg.kluis) document.querySelector("#client-login-code p").textContent = "Then scan this in the app";     // that is enough there
+            document.getElementById("client-login-qr").innerHTML = loginKey ? pairingQrSvg(`usage-login:${cfg.kluis ? "" : `?${params}`}#lk=${loginKey}`) : "";
         });
     }
     const devicesBox = document.getElementById("sync-devices-box");
@@ -7950,7 +7968,7 @@ function qrReader() {
 // The first code of "Add a phone" does nothing on a device that already has that pairing.
 function qrIsOwnPairing(text) {
     const paired = isSyncClient();
-    if (!paired || inlogUitLink(text)) return false;
+    if (!paired || paired.kluis || inlogUitLink(text)) return false;
     const params = new URLSearchParams(text.split("#")[0].split("?").pop());
     if (!samePairing(paired, { pairingKey: params.get("key"), binId: params.get("bin"), provider: params.get("provider") })) return false;
     setQRScannerMsg("Scan the other code", true);
@@ -8023,6 +8041,12 @@ function handleQRFileInput(e) {
 
 function handleQRResult(rawUrl) {
     closeQRScanner();
+    if (kluisAlleen()) {
+        const sleutel = inlogUitLink(rawUrl);
+        if (sleutel) kluisNieuweSleutel(sleutel);
+        else showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Paste the login link`);
+        return;
+    }
 
     try {
         let key = null, bin = null, provider = "npoint";
@@ -8043,7 +8067,7 @@ function handleQRResult(rawUrl) {
         const paired = isSyncClient();
         if (inlogUitLink(rawUrl) && (paired ? !key || samePairing(paired, { pairingKey: key, binId: bin, provider }) : !key)) {
             if (paired) { inlogNeemSleutel(rawUrl); loadCloudUserData(); }
-            else showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Pair this device first.`);
+            else kluisNieuweSleutel(inlogUitLink(rawUrl), "Pair this device first.");
             return;
         }
 

@@ -105,8 +105,8 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
     bewaarStaat(bestand, staat);            // cannot be stored: the route stays off
     const vragen = new Map();               // login messages of the screens; only in memory, so a restart starts nothing
     const verstuurd = new Map(), gewist = new Set();
-    const archieven = new Map();
-    let tegels = null, app = null, rij = Promise.resolve(), nogEens = false, gemeld = false, allesOp = -Infinity, dicht = false;
+    const archieven = new Map(), ververst = new Map();      // device -> its last refresh: a next message can hold it again
+    let tegels = null, app = null, bijGelukt = null, rij = Promise.resolve(), nogEens = false, gemeld = false, allesOp = -Infinity, dicht = false;
 
     // First on disk, then in memory: what could not be stored did not happen.
     function wijzig(fn) { const nieuw = structuredClone(staat); fn(nieuw); bewaarStaat(bestand, nieuw); staat = nieuw; }
@@ -155,7 +155,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
             nogEens = false;
             for (const pauze of herkansing) {
                 if (dicht) return;
-                if (await ronde().then(() => true, () => false)) { gemeld = false; return; }
+                if (await ronde().then(() => true, () => false)) { gemeld = false; bijGelukt?.(); return; }
                 if (pauze) await slaap(pauze);
             }
             if (!gemeld) log.error("usage-api: nieuw adres: schrijven mislukt");
@@ -191,7 +191,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
         const inhoud = kluis.open(`verzoek/${toestel}`, toestel, bericht, MAX_VERZOEK);
         if (!inhoud) return;
         const vers = at => Number.isSafeInteger(at) && Math.abs(now - at) <= VERZOEK_MAX_MS;
-        const instellingen = instellingenUit(inhoud.instellingen, now), ververs = vers(inhoud.ververs);
+        const instellingen = instellingenUit(inhoud.instellingen, now), ververs = vers(inhoud.ververs) && ververst.get(toestel) !== inhoud.ververs, knop = ververs && inhoud.knop === true;
         wijzig(s => {
             s.gezien[toestel] = bericht.n;
             const clients = { ...s.meta.clients };
@@ -204,7 +204,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
             // A forgotten device leaves its number behind as the lower limit for every unknown one.
             for (const [id, n] of Object.entries(s.gezien).sort(([, a], [, b]) => b - a).slice(MAX_TOESTELLEN * 2)) { delete s.gezien[id]; s.vloer = Math.max(s.vloer, n); }
             if (instellingen && instellingen.updatedAt > (s.meta.dashboardConfig?.updatedAt ?? 0)) s.meta.dashboardConfig = instellingen;
-            if (ververs) s.meta.meterRefreshAt = inhoud.ververs;
+            if (knop) s.meta.meterRefreshAt = inhoud.ververs;        // opening the app asks the Chromes, never the meters
         });
         if (isObject(inhoud.inlogVraag)) {
             for (const [id, vraag] of Object.entries(inhoud.inlogVraag).slice(0, MAX_VRAGEN)) if (ID_RE.test(id) && isObject(vraag)) { vragen.delete(id); vragen.set(id, vraag); }
@@ -213,10 +213,11 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
         }
         if (isObject(inhoud.archief)) for (const [pid, at] of Object.entries(inhoud.archief).slice(0, 50)) if (vers(at)) stuurArchief(pid);
         if (ververs) {
+            ververst.set(toestel, inhoud.ververs);
             // The button also repairs what somebody removed or put back at the address.
             if (now - allesOp >= ALLES_TUSSEN_MS) { allesOp = now; verstuurd.clear(); gewist.clear(); for (const a of archieven.values()) a.tekst = null; }
             Promise.resolve(vraagVerversing(now)).catch(() => {});
-            tegels?.verwerk().catch(() => {});
+            if (knop) tegels?.verwerk().catch(() => {});
         }
         stuur();
     }
@@ -244,7 +245,8 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
     const stromen = [];
     return {
         kanaal, verwerkVerzoek, oudeWijziging, leesChromes,
-        koppel(delen) { ({ tegels = null, app = null } = delen); },
+        // bijGelukt: called when everything is at the new address.
+        koppel(delen) { ({ tegels = null, app = null, bijGelukt = null } = delen); },
         // oudeStatus: address of the old status branch. bijNamen: gets the names an event there touched.
         start({ oudeStatus, bijNamen }) {
             stromen.push(luister(oudeStatus, (pad, data) => { bijNamen?.(oudeWijziging(pad, data)); }, { fetchImpl }),
