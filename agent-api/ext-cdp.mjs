@@ -3,15 +3,21 @@
 // profile, give it the pairing so it reports to the same dashboard. Never prints a key.
 const EXT = "chrome-extension://dclbninbceiifmbadajdoljbjcjfmloc/";
 
-export async function evalInExtension(port, expression, { fetchImpl = fetch, WS = WebSocket } = {}) {
-    const targets = await (await fetchImpl(`http://127.0.0.1:${port}/json/list`)).json();
+// timeoutMs: gives up after that time and closes the connection; without it there is no limit.
+export async function evalInExtension(port, expression, { fetchImpl = fetch, WS = WebSocket, timeoutMs } = {}) {
+    const grens = timeoutMs ? AbortSignal.timeout(timeoutMs) : null;
+    const binnen = belofte => grens ? Promise.race([belofte, new Promise((_, fail) => {
+        const stop = () => fail(new Error("DevTools did not answer in time"));
+        if (grens.aborted) stop(); else grens.addEventListener("abort", stop, { once: true });
+    })]) : belofte;
+    const targets = await (await fetchImpl(`http://127.0.0.1:${port}/json/list`, ...(grens ? [{ signal: grens }] : []))).json();
     const sw = targets.find(t => t.type === "service_worker" && t.url.startsWith(EXT)) || targets.find(t => t.url.startsWith(EXT));
     if (!sw) throw new Error("extension not found on this Chrome");
     const ws = new WS(sw.webSocketDebuggerUrl);
-    await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error("DevTools not reachable")); });
     try {
+        await binnen(new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error("DevTools not reachable")); }));
         ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
-        const reply = await new Promise(ok => { ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) ok(d); }; });
+        const reply = await binnen(new Promise(ok => { ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) ok(d); }; }));
         if (reply.error || reply.result?.exceptionDetails) throw new Error("extension call failed");
         return reply.result?.result?.value;
     } finally { ws.close(); }

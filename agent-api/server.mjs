@@ -19,6 +19,7 @@ import { pcVoorToken } from "./inname-token.mjs";
 import { utcTijd } from "./utc-tijd.mjs";
 import { createMeters } from "./meters.mjs";
 import { BRONNEN, leesBronnen, meterCijfers } from "./bronnen.mjs";
+import { createChromeLezer } from "./chrome-lezen.mjs";
 import { leesNietInAbonnement, trendPeriode, verloopOk } from "./stand.mjs";
 
 const HOME = os.homedir();
@@ -179,7 +180,8 @@ function createHistory(historyFile, config, backupMap, koppelingen) {
     };
 }
 
-export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock, meetEen } = {}) {
+export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, historyFile, backupMap, clock, meetEen,
+    lezer = config.nieuw_adres === true ? createChromeLezer() : null } = {}) {
     const db = secrets.dbUrl.replace(/\/$/, "");
     const url = sub => `${db}/profiles/${secrets.binId}/${sub}.json`;
     let cache = null; // { profiles, readAt }
@@ -205,6 +207,13 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
 
     let gelezen = null;           // inlog.mjs: which names are in the status, after every read
     async function readProfiles() {
+        // nieuw_adres: straight from the measuring Chromes, never from the old address. One that does not answer keeps its
+        // last figures, with their own measuring time.
+        if (lezer) {
+            const pids = lezer.pids(), gelezen = await lezer.lees();
+            if (!Object.keys(gelezen).length) throw new Error("no measuring Chrome answered");
+            return { ...Object.fromEntries(Object.entries(cache?.profiles ?? {}).filter(([pid]) => pids.includes(pid))), ...gelezen };
+        }
         const { body } = await getJson(url("status"), config.leestijd_ms ?? 1500);
         gelezen?.(Object.keys(body || {}));
         const profiles = {};
@@ -298,7 +307,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
             } catch (e) { readOk = false; }
         }
         const result = buildUsage(cache ? cache.profiles : {}, config, { now, readOk, readAt: cache ? cache.readAt : now });
-        if (!readOk && (viaChrome.length || !opMeter.length)) result.fout = cache ? "database niet bereikbaar; laatste bekende waarden" : "database niet bereikbaar; nog geen waarden";
+        if (!readOk && (viaChrome.length || !opMeter.length)) result.fout = `${lezer ? "meet-Chromes" : "database"} niet bereikbaar; ${cache ? "laatste bekende waarden" : "nog geen waarden"}`;
         if (ververst !== null) result.ververst = ververst;
         const chromeStand = result.accounts.filter(a => viaChrome.some(def => def.id === a.id));
         for (const { account } of opMeter) {
@@ -310,7 +319,7 @@ export function createStore(config, secrets, { fetchImpl = fetch, cacheFile, his
         if (readOk && (viaChrome.length || !opMeter.length) && now - newest > (config.ververs_na_min ?? 5) * 60000) askRefresh(now); // not awaited
         return result;
     }
-    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, bijLezen: fn => { gelezen = fn; }, close: history.close };
+    return { usage, verloop: history.verloop, verbruik: history.verbruik, klussen: history.klussen, limieten: history.limieten, inname: history.inname, meet: () => meters.meet(), meters, koppelingen, bijLezen: fn => { gelezen = fn; }, lezer, vraagVerversing: now => askRefresh(now, config.ververs_knop_min_s ?? 10), close: history.close };
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +584,8 @@ export function loadAll(configPath = DEFAULT_CONFIG_PATH) {
     const secrets = JSON.parse(fs.readFileSync(resolve(config.sync_bestand || "sync.json"), "utf8"));
     const token = fs.readFileSync(resolve(config.token_bestand || "token"), "utf8").trim();
     return {
-        config, secrets, token, cacheFile: resolve(config.cache_bestand || "cache.json"),
+        config, secrets, token, // Its own cache with nieuw_adres: the other one holds figures from the old address.
+        cacheFile: resolve(config.nieuw_adres === true ? "cache-nieuw.json" : config.cache_bestand || "cache.json"),
         historyFile: resolve(config.historie_bestand || "historie.sqlite"),
         backupMap: config.backup_map ? resolve(config.backup_map) : DEFAULT_BACKUP_MAP,
         innameFile: resolve(config.inname_bestand || "inname.json")
@@ -590,7 +600,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const host = config.adres || "127.0.0.1", port = config.poort || 8787;
     createServer({ config, token, store, innameFile, backupMap }).listen(port, host, () => console.log(`usage-api listening on http://${host}:${port}`));
     // Logging in on request (inlog.mjs decides what is on). Not awaited: inlog.mjs imports this file, so both would wait for each other forever.
-    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen, bijLezen: store.bijLezen,
+    import("./inlog.mjs").then(m => m.startInlog({ config, configPath: DEFAULT_CONFIG_PATH, secrets, meters: store.meters, koppelingen: store.koppelingen, bijLezen: store.bijLezen, lezer: store.lezer, vraagVerversing: store.vraagVerversing,
         vraag: (soort, account) => store.limieten(soort, { now: Date.now(), account, dienst: null, venster: null }) }))
         .catch(() => console.error("usage-api: inloggen kon niet starten; meten gaat door"));
 }

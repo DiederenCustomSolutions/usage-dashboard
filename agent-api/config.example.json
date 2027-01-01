@@ -14,6 +14,7 @@
   "ververs_vraag_min_s": 120,
   "inlog_min": 30,
   "chrome_inlog": false,
+  "nieuw_adres": false,
   "meters": [],
   "accounts": [
     { "id": "account1", "naam": "ChatGPT Rob", "eigenaar": "Rob", "dienst": "chatgpt", "abonnement": "team", "profiel": "pid-mufadq04-gpx8xl" },

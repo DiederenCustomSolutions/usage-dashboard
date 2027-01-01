@@ -271,6 +271,31 @@ De inloglink is tekst (`usage-login:?…#lk=…`) en geen webadres: een browser 
 
 **Claude toevoegen:** een dienst in `DIENSTEN` (`inlog-app.mjs`) en `beschikbaar: true` in `lib/inloggen.js`.
 
+## Tweede, versleuteld adres (`nieuw_adres`)
+
+Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan werkt alles als in 0.49.0. Het vraagt de inlogsleutel (zie hierboven), ook als `inlog_app` uit staat. De webapp kan dit adres nog niet lezen.
+
+**Cijfers.** De dienst leest de meet-Chromes zelf via DevTools (`chrome-lezen.mjs`), voor de schermen, de historie, de API en de MCP. Wat op het oude adres staat telt niet; een wijziging daar is alleen een seintje, met hooguit één keer lezen per Chrome per 10 seconden. Namen en profielen komen uit `profielen.json` (`label`, anders `naam`). Antwoordt een Chrome niet, dan blijft zijn laatste cijfer staan met de eigen meettijd. Oude schermen blijven werken op het oude adres.
+
+**Vorm** (`kluis.mjs`; vaste voorbeelden in `test/kluis-voorbeelden.json`). Alles met HKDF-SHA256, leeg zout en label `usage-data-v1:<doel>`:
+- inlogsleutel → gegevenssleutel (`gegevens`) → adres (`adres`, 24 bytes) en per tak een sleutel (`tak:<tak>`).
+- bericht `{ v: 1, s: schrijver, n: nummer, iv, d }`, AES-256-GCM, `iv` 12 willekeurige bytes, `d` met het zegel achteraan, in base64url. Meegetekend: `JSON.stringify([1, "profiles/<adres>/<tak>", s, n])`.
+
+| Tak | Schrijver | Inhoud |
+|---|---|---|
+| `server/meta` | `server` | velden van de oude `meta`, plus `profielen`: de namen die bestaan |
+| `server/status/<naam>` | `server` | als de oude `status` |
+| `archief/<pid>` | `server` | `{ logs, threads }`, alleen op verzoek, hooguit eens per 30 s |
+| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, instellingen: { …, updatedAt }, toestel: { label, name, appVersion }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
+
+`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten. Instellingen tellen alleen als `updatedAt` nieuwer is.
+
+**Terugzetten heeft geen zin.** `kluis.json` naast `config.json` bewaart per tak het hoogste verstuurde nummer (vóór het versturen) en per toestel het hoogste ontvangen nummer, met de instellingen. De dienst leest zijn eigen takken nooit terug. Wis dit bestand niet. Is het beschadigd, dan blijft dit adres uit met één regel in het log, en blijft het bestand staan.
+
+**Inloggen** werkt via beide adressen; een poging wordt alleen beantwoord op het adres waar ze begon. `chrome_inlog` werkt alleen via het oude.
+
+**Geheim.** Het adres staat niet in het log, in `kluis.json` of op het oude adres. Wie de inlogsleutel heeft, kent het wel.
+
 ## Herstel van de meet-Chromes
 
 `herstel-meetchromes.sh` start één keer per aanleiding, nooit op een timer:
@@ -331,6 +356,7 @@ node --test agent-api/test/stand.test.mjs
 node --test agent-api/test/meters.test.mjs      # op Windows alleen de lezers
 node --test agent-api/test/inlog-app.test.mjs   # nagemaakte programma's; op Windows alleen de versleuteling
 node --test agent-api/test/inlog-start.test.mjs # wat aan staat bij de start
+node --test agent-api/test/nieuw-adres.test.mjs # tweede adres; nagemaakte database en Chromes
 node --test agent-api/test/tegels.test.mjs      # bron per account, tegel en verversknop; nagemaakte meters
 node meetscripts/test-metertegels.cjs [fotomap] # tegels van meters in Edge, met een nagemaakte database
 node meetscripts/test-veilig.cjs                # tekst van buiten, koppeling en inlogsleutel vervangen

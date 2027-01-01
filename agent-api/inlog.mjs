@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decrypt, encrypt } from "./server.mjs";
 import { laadInlogApp, opruimer } from "./inlog-app.mjs";
+import { beideKanalen, laadDoorgever } from "./doorgeven.mjs";
 import { KNOPVELDEN, LIJSTVELD, createTegels } from "./tegels.mjs";
 import { loadProfielen, byPid, setField, defaultFile, NAAM_RE } from "./profielen.mjs";
 
@@ -199,7 +200,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
 
 // Called once when the service starts. Fixed order: first decide here, without the database, what is allowed; only then
 // open the stream, and only when something is. A request is never read before that. Measuring does not depend on any of this.
-export async function startInlog({ config, configPath, secrets, meters, koppelingen = [], vraag, bijLezen, log = console }) {
+export async function startInlog({ config, configPath, secrets, meters, koppelingen = [], vraag, bijLezen, lezer = null, vraagVerversing, log = console }) {
     let chrome = false;           // the Chrome routes (loginRequests, addRequests): only with their own setting, off by default
     try { chrome = config.chrome_inlog === true && loadProfielen().profielen.length > 0; } catch { log.error("usage-api: profielen.json is niet leesbaar; inloggen via Chrome staat uit"); }
     const app = laadInlogApp({ config, configPath, meters });
@@ -207,12 +208,26 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     const dienst = createLoginService(config, secrets, { app, chrome, bijMeta: () => { tegels.verwerk().catch(() => {}); } });
     tegels = createTegels({ meters, koppelingen, vraag, kanaal: dienst.kanaal, vraagMinS: config.ververs_vraag_min_s ?? 120,
         bestand: path.join(path.dirname(configPath), "tegels.json") });
+    // The second address (doorgeven.mjs); null without nieuw_adres, and then everything below is as it was.
+    const nieuw = lezer && laadDoorgever({ config, configPath, secrets, lezer, vraagVerversing, log });
+    const tegelsNieuw = nieuw && createTegels({ meters, koppelingen, vraag, kanaal: nieuw.kanaal, vraagMinS: config.ververs_vraag_min_s ?? 120,
+        bestand: path.join(path.dirname(configPath), "tegels-nieuw.json") });
+    if (nieuw) { app?.koppel(beideKanalen(dienst.kanaal, nieuw.kanaal)); nieuw.koppel({ tegels: tegelsNieuw, app }); }
     const knop = meters.aan().length > 0;
     await app?.begin();
     tegels.begin();
     // What is off leaves nothing in meta, so the app does not show it either.
-    const veeg = opruimer(meters, dienst.kanaal, [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN), ...(knop || koppelingen.some(k => k.bron === "meter") ? [] : [LIJSTVELD])]);
+    const uit = [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN), ...(knop || koppelingen.some(k => k.bron === "meter") ? [] : [LIJSTVELD])];
+    const veeg = opruimer(meters, dienst.kanaal, uit);
     // Without a stream: what could not be cleaned goes when the API has read the database for a question.
-    bijLezen?.(sleutels => { tegels.gezien(sleutels); veeg?.(); });
-    if (chrome || app || knop) return dienst.startStream({ onState: st => log.log(`login stream ${st}`) });
+    const gezien = sleutels => { tegels.gezien(sleutels); veeg?.(); };
+    bijLezen?.(gezien);
+    const stroom = chrome || app || knop ? dienst.startStream({ onState: st => log.log(`login stream ${st}`) }) : undefined;
+    if (!nieuw) return stroom;
+    opruimer(meters, nieuw.kanaal, uit);
+    tegelsNieuw.begin();
+    tegelsNieuw.verwerk().catch(() => {});       // the switch for the button; the old address does this at its first event
+    // With nieuw_adres the API does not read the old status any more, so the stream on it tells which names are there.
+    nieuw.start({ oudeStatus: `${secrets.dbUrl.replace(/\/$/, "")}/profiles/${secrets.binId}/status.json`, bijNamen: gezien });
+    return { close() { stroom?.close(); nieuw.close(); } };
 }
