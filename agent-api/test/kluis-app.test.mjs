@@ -75,6 +75,15 @@ test("the mark comes back from the cookie, goes only with Unpair, and the old pa
     assert.equal(tab({ lt_kluis_alleen: "1" }).js("DB.isExtension = true; kluisAlleen()"), false, "not in the extension");
 });
 
+test("Unpair while a message is on its way leaves nothing behind", async () => {
+    const t = metSleutel({}, { fetch: async () => ({ ok: true }) });
+    await t.ctx.kluisBinnen();
+    const onderweg = [t.ctx.kluisStuur({ ververs: 1 }), t.ctx.kluisStuur()].map(p => p.catch(() => {}));
+    t.js("localStorage.removeItem('lt_inlog_sleutel'); kluisVergeet()");
+    await Promise.all(onderweg);
+    assert.deepEqual(Object.keys(t.opslag), []);
+});
+
 // The server as it treats a request: too far off means no answer about it.
 const verstuurd = lijst => async (url, { body }) => { lijst.push(kluis.open("verzoek/scherm-0001", "scherm-0001", JSON.parse(body))); return { ok: true }; };
 const meta = (t, n, inhoud) => t.ctx.kluisNeem("server/meta", kluis.sluit("server/meta", "server", n, { profielen: [], ...inhoud }));
