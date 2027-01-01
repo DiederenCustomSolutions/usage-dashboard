@@ -212,6 +212,18 @@ test("one read per Chrome within the limit, whoever asks: button, questions, sig
     }
 });
 
+test("a screen gets its one-time question back, once and only when the server handled it", { timeout: 30000 }, async t => {
+    const f = await dienst(t), mijn = () => f.open("server/meta")?.clients?.["scherm-0001"], een = "a".repeat(22), twee = "b".repeat(22);
+    await f.start();
+    await tot(() => f.open("server/meta"), "stand");
+    f.vraag("scherm-0001", { toestel: { label: "PC", vraag: een } }); await tot(() => mijn()?.vraag === een, "antwoord");
+    f.vraag("scherm-0001", { toestel: { label: "PC", vraag: twee } }); await tot(() => mijn()?.vraag === twee, "tweede antwoord");
+    for (const fout of [undefined, "kort", "c".repeat(33), { a: 1 }]) { f.vraag("scherm-0001", { toestel: { label: "Fout", vraag: twee } }); await tot(() => mijn()?.vraag === twee, "weer"); f.vraag("scherm-0001", { toestel: { label: "PC", vraag: fout } }); await tot(() => mijn() && !("vraag" in mijn()), "zonder"); }
+    await f.lopend.stop();
+    f.vraag("scherm-0001", { toestel: { label: "PC", vraag: een } }); await slaap(300);
+    assert.equal(mijn().vraag, undefined, "no answer while the server is off");
+});
+
 test("a database that was put back changes nothing, before and after a restart", { timeout: 30000 }, async t => {
     const f = await dienst(t);
     f.c.meet("pid-anna", 70);

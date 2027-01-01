@@ -286,11 +286,11 @@ Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan w
 | `server/meta` | `server` | velden van de oude `meta`, plus `profielen`: de namen die bestaan |
 | `server/status/<naam>` | `server` | als de oude `status`, zonder `lastError` |
 | `archief/<pid>` | `server` | `{ logs, threads }`, alleen op verzoek, hooguit eens per 30 s |
-| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, knop, instellingen: { …, updatedAt }, toestel: { label, name, appVersion }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
+| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, knop, instellingen: { …, updatedAt }, toestel: { label, name, appVersion, vraag }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
 
-`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten; alleen met `knop: true` meten ook de meters. Instellingen tellen alleen als `updatedAt` nieuwer is.
+`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten; alleen met `knop: true` meten ook de meters. Instellingen tellen alleen als `updatedAt` nieuwer is. `vraag` (16-32 willekeurige tekens) komt terug bij dat toestel in `clients`: zo weet een scherm dat de server er nu is.
 
-**Overstappen van de schermen** (`lib/kluis.js`). Staat alles op het nieuwe adres, dan zet de dienst `nieuwAdres: true` in de oude `meta`; uitzetten haalt dat weg. Dat is alleen een aanleiding om te kijken: een scherm met de inlogsleutel stapt pas over als daar een bericht van de server opengaat.
+**Overstappen van de schermen** (`lib/kluis.js`). Staat alles op het nieuwe adres, dan zet de dienst `nieuwAdres: true` in de oude `meta`; uitzetten haalt dat weg. Dat is alleen een aanleiding om te kijken: een scherm met de inlogsleutel stapt pas over als de server daar binnen 15 seconden een eenmalige vraag van dat scherm beantwoordt. Een oud of teruggezet bericht telt niet. Zonder antwoord blijft het op het oude adres en vraagt het op zijn vroegst na 10 minuten opnieuw, bij een volgend bericht.
 - Zonder sleutel: plak of scan de inloglink in Settings. Daarna gaat het vanzelf.
 - Het scherm onthoudt blijvend "alleen nieuw" en wist de oude koppeling. Het leest het oude adres nooit meer, ook niet zonder sleutel of bij fouten; dan vraagt het om de inloglink.
 - Terug naar het oude adres: **Unpair** en opnieuw koppelen. Alleen `nieuw_adres` uitzetten of een vorige versie terugzetten is niet genoeg; overgestapte schermen houden dan hun laatste cijfers.
