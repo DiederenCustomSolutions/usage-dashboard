@@ -19,6 +19,7 @@ import { ID_RE, leesSleutel } from "./inlog-geheim.mjs";
 import { LIJSTVELD } from "./tegels.mjs";
 
 const SCHRIJVER = "server", STATUS = "server/status/", META = "server/meta";
+const VRAAG_RE = /^[A-Za-z0-9_-]{16,32}$/;
 const TOESTEL_RE = /^[A-Za-z0-9_-]{8,64}$/, TEGEL_RE = /^meter-[A-Za-z0-9_-]+$/;
 const MIN = 60000, DAG = 24 * 60 * MIN;
 const VERZOEK_MAX_MS = 2 * MIN, TOESTEL_MAX_MS = 7 * DAG, MAX_TOESTELLEN = 20, MAX_VRAGEN = 10;
@@ -196,8 +197,9 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
             s.gezien[toestel] = bericht.n;
             const clients = { ...s.meta.clients };
             if (isObject(inhoud.toestel)) {
-                const { label, name, appVersion } = inhoud.toestel;
-                clients[toestel] = JSON.parse(JSON.stringify({ label: kort(label, 40) ?? "Browser", name: kort(name, 40), appVersion: kort(appVersion, 20), lastSeen: now }));
+                const { label, name, appVersion, vraag } = inhoud.toestel;
+                clients[toestel] = JSON.parse(JSON.stringify({ label: kort(label, 40) ?? "Browser", name: kort(name, 40), appVersion: kort(appVersion, 20), lastSeen: now,
+                    vraag: typeof vraag === "string" && VRAAG_RE.test(vraag) ? vraag : undefined }));      // given back: proves to that screen that the server is there now
             }
             if (typeof inhoud.weg === "string") delete clients[inhoud.weg];
             s.meta.clients = Object.fromEntries(Object.entries(clients).filter(([, c]) => now - c.lastSeen <= TOESTEL_MAX_MS).sort(([, a], [, b]) => b.lastSeen - a.lastSeen).slice(0, MAX_TOESTELLEN));

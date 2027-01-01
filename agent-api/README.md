@@ -286,9 +286,9 @@ Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan w
 | `server/meta` | `server` | velden van de oude `meta`, plus `profielen`: de namen die bestaan |
 | `server/status/<naam>` | `server` | als de oude `status`, zonder `lastError` |
 | `archief/<pid>` | `server` | `{ logs, threads }`, alleen op verzoek, hooguit eens per 30 s |
-| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, instellingen: { …, updatedAt }, toestel: { label, name, appVersion }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
+| `verzoek/<toestel>` | dat toestel (id van 8-64 tekens) | `{ ververs, instellingen: { …, updatedAt }, toestel: { label, name, appVersion, vraag }, weg, archief: { pid: tijd }, inlogVraag }`, alles optioneel |
 
-`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten. Instellingen tellen alleen als `updatedAt` nieuwer is.
+`n` is het grootste van het vorige nummer plus één en de tijd in ms. Ververs en archief tellen twee minuten. Instellingen tellen alleen als `updatedAt` nieuwer is. `vraag` (16-32 willekeurige tekens) komt terug bij dat toestel in `clients`: zo weet een scherm dat de server er nu is.
 
 **Terugzetten heeft geen zin.** `kluis.json` naast `config.json` bewaart per tak het hoogste verstuurde nummer (vóór het versturen) en per toestel het hoogste ontvangen nummer, met de instellingen. De dienst leest zijn eigen takken nooit terug. Wis dit bestand niet. Is het beschadigd, dan blijft dit adres uit met één regel in het log, en blijft het bestand staan.
 
