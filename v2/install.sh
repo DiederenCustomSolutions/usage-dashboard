@@ -6,14 +6,20 @@ set -euo pipefail
 [ $# -ge 1 ] || { echo "Gebruik: v2/install.sh <tailscale-login> [...]" >&2; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CONF="$HOME/.config/usage-v2"
+# The only name v2 answers to.
+HOST="$(tailscale status --json | node -e 'let t = ""; process.stdin.on("data", d => t += d).on("end", () => console.log(JSON.parse(t).Self.DNSName.replace(/\.$/, "")))')"
+[ -n "$HOST" ] || { echo "Tailscale geeft geen naam voor deze server" >&2; exit 1; }
 mkdir -p "$CONF" "$HOME/.config/systemd/user"; chmod 700 "$CONF"
-(umask 077; node -e 'process.stdout.write(JSON.stringify({ poort: 8790, gebruikers: process.argv.slice(1) }, null, 2) + "\n")' "$@" > "$CONF/config.json")
+(umask 077; node -e 'const [host, ...gebruikers] = process.argv.slice(1); process.stdout.write(JSON.stringify({ host, gebruikers }, null, 2) + "\n")' "$HOST" "$@" > "$CONF/config.json")
 cat > "$HOME/.config/systemd/user/usage-v2.service" <<EOF
 [Unit]
-Description=Usage Dashboard v2 (trial, loopback only)
+Description=Usage Dashboard v2 (trial, own socket only)
 
 [Service]
 ExecStart=$(command -v node) --max-old-space-size=64 $HERE/server.mjs
+RuntimeDirectory=usage-v2
+RuntimeDirectoryMode=0700
+UMask=0077
 Restart=on-failure
 NoNewPrivileges=yes
 MemoryMax=150M

@@ -1,4 +1,4 @@
-// node meetscripts/test-v2.cjs [--net] [--foto=<folder>]
+// node meetscripts/test-v2.cjs [--net] [--foto=<folder>] [--alleen=<text in the name of a check>]
 // v2 next to the app on main, with the same made-up figures: the Dashboard has to be the same to the pixel, on a pc and
 // a phone, light and dark. Then the new Analyze and Settings, and the locks of the trial, through the real v2/server.mjs.
 // Headless Edge with its own profile; nothing leaves this pc. --net also loads the real fonts and icons.
@@ -8,7 +8,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
-const repo = path.join(__dirname, '..'), net = process.argv.includes('--net'), foto = process.argv.find(a => a.startsWith('--foto='))?.slice(7);
+const repo = path.join(__dirname, '..'), net = process.argv.includes('--net'), optie = n => process.argv.find(a => a.startsWith(n + '='))?.slice(n.length + 1), foto = optie('--foto'), alleen = optie('--alleen');
 const KEY = 'LT-PROEF1', TOKEN = 'geheim-token-van-de-proef', WIE = 'iemand@voorbeeld.nl', UUR = 3600e3, DAG = 24 * UUR;
 const slaap = ms => new Promise(r => setTimeout(r, ms));
 async function tot(fn, wat) { for (let i = 0; i < 200; i++) { const v = await fn(); if (v) return v; await slaap(50); } throw new Error('took too long: ' + wat); }
@@ -73,18 +73,24 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
     for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'assets', 'lib', 'v2']) fs.cpSync(path.join(repo, f), path.join(nieuwMap, f), { recursive: true });
     for (const map of [oudMap, nieuwMap]) fs.writeFileSync(path.join(map, 'app.js'), fs.readFileSync(path.join(map, 'app.js'), 'utf8').replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"http://127.0.0.1:${dbPoort}"`));
     const { createServer } = await import('file:///' + path.join(nieuwMap, 'v2', 'server.mjs').replaceAll('\\', '/'));
-    const dienst = createServer({ gebruikers: [WIE], token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: nieuwMap }), dienstPoort = await open(dienst);
+    const dienst = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: nieuwMap }), dienstPoort = await open(dienst);
+    // The same service with an app.js that stops on its last line.
+    const stukMap = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-stuk-'));
+    fs.cpSync(nieuwMap, stukMap, { recursive: true }); fs.appendFileSync(path.join(stukMap, 'app.js'), "\n;throw new Error('halfway');");
+    const stuk = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: stukMap }), stukPoort = await open(stuk);
     // What tailscale serve does: say who it is. Also serves a plain copy, as the website does.
-    const deur = map => http.createServer((req, res) => {
+    const deur = (map, poort = dienstPoort) => http.createServer((req, res) => {
         if (map) {
             const f = path.join(map, new URL(req.url, 'http://x').pathname.replace(/^\/$/, '/index.html'));
             if (!fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404); return res.end(); }
             res.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream' });
             return res.end(fs.readFileSync(f));
         }
-        req.pipe(http.request({ port: dienstPoort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, 'tailscale-user-login': WIE } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
+        req.pipe(http.request({ port: poort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, 'tailscale-user-login': WIE, 'x-forwarded-for': '100.64.0.9' } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
     });
-    const servers = [deur(oudMap), deur(null), deur(nieuwMap)], [oud, v2, site] = (await Promise.all(servers.map(open))).map(p => `http://127.0.0.1:${p}/`);
+    // Another service on the same host: what the browser hands it along is kept.
+    const koekjes = [], buur = http.createServer((req, res) => { if (req.url === '/buur') koekjes.push(req.headers.cookie || ''); res.end('buur'); });
+    const servers = [deur(oudMap), deur(null), deur(nieuwMap), deur(null, stukPoort), buur], [oud, v2, site, half, buurAdres] = (await Promise.all(servers.map(open))).map(p => `http://127.0.0.1:${p}/`);
 
     const profiel = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-edge-'));
     const edge = spawn('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', ['--headless', '--no-first-run', '--disable-gpu', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--hide-scrollbars', '--disable-lcd-text', '--disable-partial-raster', '--disable-checker-imaging', '--disable-composited-antialiasing', '--font-render-hinting=none', '--disable-font-subpixel-positioning', '--remote-debugging-pipe', '--user-data-dir=' + profiel,
@@ -132,7 +138,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         return { js, ga, klaar, doe, beeld, tab: async t => { await js(`document.querySelector('[data-tab="tab-${t}"]').click()`); await slaap(300); }, sluit: () => cdp('Target.disposeBrowserContext', { browserContextId }) };
     }
     const mis = [];
-    const proef = async (naam, fn) => { try { await fn(); console.log('ok   ' + naam); } catch (e) { mis.push(naam); console.log('FAIL ' + naam + '\n     ' + String(e.message).split('\n').slice(0, 12).join('\n     ')); } };
+    const proef = async (naam, fn) => { if (alleen && !naam.includes(alleen)) return; try { await fn(); console.log('ok   ' + naam); } catch (e) { mis.push(naam); console.log('FAIL ' + naam + '\n     ' + String(e.message).split('\n').slice(0, 12).join('\n     ')); } };
     const bewaar = (naam, data) => { if (foto) { fs.mkdirSync(foto, { recursive: true }); fs.writeFileSync(path.join(foto, naam + '.png'), Buffer.from(data, 'base64')); } };
     // Two pictures next to each other, and the number of pixels that differ.
     let kijker;
@@ -178,7 +184,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             });
             await p[0].sluit(); await p[1].sluit();
         };
-        await Promise.all([[false, true], [false, false], [true, true], [true, false]].map(c => beelden(...c)));
+        if (!alleen || 'dashboard the same analytics fits settings fits'.includes(alleen)) await Promise.all([[false, true], [false, false], [true, true], [true, false]].map(c => beelden(...c)));
         geschreven.length = 0;
         const p = await pagina(v2), tekst = id => p.js(`document.getElementById('${id}').innerText`);
         await p.tab('analytics'); await tot(() => p.js('!!analyze.grafiek'), 'chart');
@@ -208,6 +214,15 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             const rij = o => p.js(`(() => { const oud = state.cloudProfiles; state.cloudProfiles = { x: { label: 'Eva', lastSeen: Date.now(), syncStatus: ${JSON.stringify(o)} } }; renderAccounts(); const r = document.querySelector('#accounts-body tr'), uit = [r.className, r.innerText.replace(/\\s+/g, ' ')]; state.cloudProfiles = oud; renderAccounts(); return uit; })()`);
             const weg = await rij({ claude: cijfers({ resetSessionAbsoluteTs: nu - 60000 }) }); assert.equal(weg[0], 'onzeker'); assert.match(weg[1], /~38%/);
             assert.match((await rij({ gemini: { lastSynced: nu, limitReached: true } }))[1], /Used 100%/);
+        });
+        await proef('analyze and settings: the gemini pot of Antigravity, and the account that is behind', async () => {
+            const v = n => p.js(`[['3p:week', 'gemini:week', '3p:5u', 'gemini:5u'], ['week:fable', 'week', '5u'], ['3p:week']].map(l => vensterVan({ vensters: l.map(venster => ({ venster })) }, '${n}') || null)`);
+            assert.deepEqual([await v('week'), await v('5u')], [['gemini:week', 'week', null], ['gemini:5u', '5u', null]]);
+            const stand = tijden => p.js(`(async () => { const echt = usageApi; usageApi = async () => ({ accounts: ${JSON.stringify(tijden)}.map(([naam, min, weg]) => ({ id: naam, naam, beeindigd_op: weg || null, vensters: min === null ? [] : [{ venster: 'week', gemeten_op: new Date(Date.now() - min * 60000).toISOString() }] })) });
+                await renderAgents(); usageApi = echt; const e = document.querySelector('#agents-status .health-age'); return [e.classList.contains('recent'), e.textContent]; })()`);
+            assert.deepEqual(await stand([['Anna', 1], ['Bram', 300]]), [false, 'Bram · 5h 0m ago']);
+            assert.deepEqual(await stand([['Anna', 1], ['Bram', null]]), [false, 'Bram · Never measured']);
+            assert.deepEqual(await stand([['Anna', 1], ['Cato', 4], ['Dirk', 9000, 'x']]), [true, '4m ago']);
         });
         await proef('analyze: no history gives one line, and the table stays', async () => {
             apiStuk = true; await p.tab('analytics'); await tot(async () => /not available/.test(await tekst('trend-empty')), 'message'); apiStuk = false;
@@ -251,6 +266,29 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             assert.deepEqual(await p.js('__csp.filter(c => !/^(style|font)/.test(c))'), []);
         });
         await p.sluit();
+        await proef('trial: the pairing never reaches another service on this host, and an old cookie is not used', async () => {
+            const naarBuur = async (w, zet) => {
+                const q = await pagina(w); if (zet) await zet(q);
+                koekjes.length = 0; await q.js(`fetch('${buurAdres}buur', { mode: 'no-cors', credentials: 'include' }).then(() => 1)`);
+                const uit = [koekjes.length, koekjes[0], await q.js("JSON.parse(localStorage.getItem('lt_sync_client_config')).binId")]; await q.sluit(); return uit;
+            };
+            assert.match((await naarBuur(site))[1], /lt_sync_client_config=.*PROEF1/, 'the website does set it, so this check can see one');
+            assert.deepEqual(await naarBuur(v2), [1, '', 'proef']);
+            const q = await pagina(v2, { gekoppeld: false });
+            await q.doe('Network.setCookie', { url: v2, name: 'lt_sync_client_config', value: encodeURIComponent(JSON.stringify({ enabled: true, binId: 'oud', pairingKey: KEY, provider: 'firebase' })), path: '/', secure: true, sameSite: 'Strict' });
+            assert.equal((await q.doe('Network.getCookies', { urls: [v2] })).cookies.length, 1);
+            await q.ga(); await slaap(300);
+            assert.deepEqual([await q.js('isSyncClient()'), await q.js("localStorage.getItem('lt_sync_client_config')"), (await q.doe('Network.getCookies', { urls: [v2] })).cookies.length], [null, null, 0]);
+            await q.sluit();
+        });
+        await proef('trial: the lock also holds when app.js stops halfway', async () => {
+            geschreven.length = 0;
+            const q = await pagina(half, { gekoppeld: false }); await q.ga(`?key=${KEY}&bin=proef&provider=firebase`); await slaap(1500);
+            assert.equal(await q.js('typeof usageApi'), 'object', 'the last part did not run');
+            await q.js("Promise.allSettled([publishPwaPresence(true), requestRemoteRefresh(undefined, true), fetch(FIREBASE_DB_URL + '/x.json', { method: 'PUT', body: '1' })])"); await slaap(500);
+            assert.deepEqual(geschreven.filter(g => g.startsWith(half.slice(0, -1))), []); await q.sluit();
+            const verwacht = fouten.filter(f => /halfway/.test(f)).length; assert.ok(verwacht); for (let i = fouten.length; i--;) if (/halfway/.test(fouten[i])) fouten.splice(i, 1);
+        });
         await proef('website: the same files work without the history', async () => {
             const w = await pagina(site, { telefoon: true }); await w.tab('analytics');
             assert.deepEqual(await w.js("[usageApi, document.getElementById('analyze-trend').hidden, document.getElementById('analyze-filter').hidden, document.querySelectorAll('#accounts-body tr').length, document.querySelectorAll('.model-lijst li').length > 0]"), [null, true, true, 5, true]);
@@ -261,8 +299,8 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         await proef('no errors in the page', async () => assert.deepEqual(fouten, []));
     } finally {
         await cdp('Browser.close').catch(() => {}); await Promise.race([klaar, slaap(5000)]);
-        for (const s of [db, api, dienst, ...servers]) { s.closeAllConnections(); s.close(); }
-        for (const m of [oudMap, nieuwMap, profiel]) fs.rmSync(m, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        for (const s of [db, api, dienst, stuk, ...servers]) { s.closeAllConnections(); s.close(); }
+        for (const m of [oudMap, nieuwMap, stukMap, profiel]) fs.rmSync(m, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
     if (mis.length) { console.log(`${mis.length} failed`); process.exit(1); }
     console.log('all good');

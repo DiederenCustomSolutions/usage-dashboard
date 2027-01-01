@@ -1,8 +1,10 @@
 // Usage Dashboard v2, the trial in the tailnet. Gives the files of this folder's own checkout and passes a few questions on
-// to usage-api. Listens on loopback only: tailscale serve is the one door, adds https and says who is asking.
+// to usage-api. Listens on a socket in a folder of its own user, no network port: tailscale serve is the one door, adds
+// https and says who is asking and from where. Nobody else on this server can reach it to make that up.
 // Writes nothing, keeps nothing, no timers. The token stays here: never in an answer, an address or the log.
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Readable, pipeline } from "node:stream";
@@ -15,7 +17,8 @@ const BESTAND = /^(index\.html|app\.js|style\.css|manifest\.webmanifest|assets\/
 // Questions v2 may ask, with the filters it uses. Reading only; ververs is the existing refresh.
 const VRAGEN = { usage: ["ververs"], quota: [], trend: ["account", "venster", "van", "tot", "per"], verbruik: ["van", "tot", "groep"], verloop: ["max"] };
 
-export function createServer({ gebruikers, token, api = "http://127.0.0.1:8787", repo = REPO, fetchImpl = fetch }) {
+const eigenAdressen = () => Object.values(os.networkInterfaces()).flat().map(a => a.address);
+export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, api = "http://127.0.0.1:8787", repo = REPO, fetchImpl = fetch }) {
     const mag = new Set(gebruikers.map(g => String(g).toLowerCase()));
     return http.createServer(async (req, res) => {
         const stuur = (code, soort, inhoud, extra = {}) => {
@@ -30,6 +33,11 @@ export function createServer({ gebruikers, token, api = "http://127.0.0.1:8787",
             // Set by tailscale serve, which removes what a visitor sends under this name. Absent for tagged devices.
             const wie = req.headers["tailscale-user-login"];
             if (typeof wie !== "string" || !mag.has(wie.toLowerCase())) return nee(403, "No access");
+            // Only under its own name, so no page elsewhere can point a name of its own here.
+            if (String(req.headers.host).toLowerCase().replace(/:\d+$/, "") !== host.toLowerCase()) return nee(403, "No access");
+            // Whoever works on this server and asks through Tailscale gets the login of its owner. So: another device only.
+            const van = String(req.headers["x-forwarded-for"]).replace(/^::ffff:/i, "");
+            if (!net.isIP(van) || lokaal().includes(van)) return nee(403, "No access");
             if (!["GET", "HEAD"].includes(req.method)) return nee(405, "Read only");
             const u = new URL(req.url, "http://localhost");
             if (u.pathname.startsWith("/api/")) {
@@ -49,8 +57,11 @@ export function createServer({ gebruikers, token, api = "http://127.0.0.1:8787",
             if (!BESTAND.test(naam)) return nee(404, "Not found");
             let inhoud;
             try { inhoud = await fs.promises.readFile(path.join(repo, naam)); } catch { return nee(404, "Not found"); }
-            // In one file, so the app never runs without the lock of the trial.
-            if (naam === "app.js") inhoud = Buffer.concat([inhoud, Buffer.from("\n;"), await fs.promises.readFile(path.join(MAP, "proef.js"))]);
+            // In one file and the lock first, so the app never runs without it, also not when it stops halfway.
+            if (naam === "app.js") {
+                const [slot, proef] = await Promise.all(["slot.js", "proef.js"].map(f => fs.promises.readFile(path.join(MAP, f))));
+                inhoud = Buffer.concat([slot, Buffer.from("\n;"), inhoud, Buffer.from("\n;"), proef]);
+            }
             stuur(200, SOORT[path.extname(naam)], inhoud);
         } catch { if (res.headersSent) res.destroy(); else nee(500, "Error"); }
     });
@@ -59,7 +70,9 @@ export function createServer({ gebruikers, token, api = "http://127.0.0.1:8787",
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const thuis = path.join(os.homedir(), ".config");
     const config = JSON.parse(fs.readFileSync(path.join(thuis, "usage-v2", "config.json"), "utf8"));
-    if (!Array.isArray(config.gebruikers) || !config.gebruikers.length) { console.error("usage-v2: gebruikers ontbreekt in config.json"); process.exit(1); }
-    const token = fs.readFileSync(path.join(thuis, "usage-api", "token"), "utf8").trim(), poort = config.poort ?? 8790;
-    createServer({ gebruikers: config.gebruikers, token, api: config.api }).listen(poort, "127.0.0.1", () => console.log(`usage-v2: 127.0.0.1:${poort}`));
+    if (!Array.isArray(config.gebruikers) || !config.gebruikers.length || typeof config.host !== "string" || !config.host) { console.error("usage-v2: gebruikers of host ontbreekt in config.json"); process.exit(1); }
+    // Made by systemd, for this user only, and gone when the service stops.
+    if (!process.env.RUNTIME_DIRECTORY) { console.error("usage-v2: start als dienst (v2/install.sh)"); process.exit(1); }
+    const token = fs.readFileSync(path.join(thuis, "usage-api", "token"), "utf8").trim(), sok = path.join(process.env.RUNTIME_DIRECTORY, "http.sock");
+    createServer({ gebruikers: config.gebruikers, host: config.host, token, api: config.api }).listen(sok, () => console.log("usage-v2: " + sok));
 }

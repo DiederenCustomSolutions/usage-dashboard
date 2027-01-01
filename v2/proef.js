@@ -1,15 +1,8 @@
-/* Only in the trial: v2/server.mjs puts this file behind app.js, the website never loads it.
+/* Only in the trial: v2/server.mjs puts this file behind app.js, the website never loads it. slot.js, in front of it, is the lock.
    Nothing leaves this page for the shared addresses: names, tiles and visibility stay in this browser, a refresh goes
    through usage-api, and logging in is off. Ends with the trial: remove this file. */
 (() => {
     const BEWAAR = "ud_v2_instellingen";
-    // The one lock: nothing but reading goes to another address, whatever asks for it.
-    const echt = window.fetch.bind(window);
-    window.fetch = (vraag, opties = {}) => {
-        const wijze = (opties.method || (vraag instanceof Request ? vraag.method : "GET")).toUpperCase();
-        const elders = new URL(vraag instanceof Request ? vraag.url : vraag, location.href).origin !== location.origin;
-        return elders && !["GET", "HEAD"].includes(wijze) ? Promise.reject(new Error("Trial: read only")) : echt(vraag, opties);
-    };
     usageApi = vraag => fetch("api/" + vraag, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error("http " + r.status); return r.json(); });
 
     // The first picture takes over the shared settings; from then on they belong to this browser. Per pairing.
