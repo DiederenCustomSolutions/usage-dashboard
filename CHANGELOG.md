@@ -4,7 +4,7 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
-## [0.50.0] — nog niet uitgebracht
+## [0.50.0] — 2027-01-01
 - De app werkt met het nieuwe, sterk versleutelde adres. Een toestel met de inlogsleutel stapt vanzelf over zodra de server het aanbiedt; zonder sleutel plak of scan je eerst de inloglink. Daarna leest het toestel het oude adres nooit meer. Oudere of gewijzigde berichten tellen niet: het laatste goede cijfer blijft staan, met zijn meettijd. Zolang de server het niet aanbiedt, verandert er niets.
 - Het eerste scherm dat overstapt, vraagt of zijn instellingen voor alle toestellen gelden.
 - De app zet het databaseadres niet meer in de console.
