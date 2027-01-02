@@ -3,6 +3,8 @@
 - `server.mjs`: geeft de app-bestanden uit deze checkout en vijf leesvragen aan usage-api door, en de groepen uit zijn eigen config. Geen netwerkpoort, alleen een socket in `/run/user/<uid>/usage-v2/` (map 0700).
 - `slot.js`: staat vóór `app.js`. Weigert elke schrijfactie naar een ander adres en elke cookie.
 - `proef.js`: staat achter `app.js`. Bewaart instellingen in de browser en zet verwijderen uit. Inloggen staat uit zolang de instelling hieronder niet aan staat.
+- `wizard.js` en `wizard.css`: eerst installeren, dan koppelen, dan de telefoon. Alleen op een toestel zonder koppeling; herkent pc, Android en iPhone/iPad.
+- `manifest.webmanifest` en `icoon/`: eigen naam ("Usage Dashboard 2", kort "Usage 2") en eigen icoon. `server.mjs` zet ze in de pagina; `index.html`, `assets/` en het manifest van de oude app blijven gelijk.
 - Het token blijft op de server.
 
 ## Wie komt erin

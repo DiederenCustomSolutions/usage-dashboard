@@ -13,6 +13,7 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 - Het pad voor een nieuwe gebruiker (uitnodiging openen, koppelen, eigen account toevoegen) is klaar, maar uitnodigingen staan uit tot de server ze per persoon kan uitgeven.
 - Een nieuwe gebruiker met een naam die al een tegel heeft: de app zegt dat er een tweede tegel bij komt en laat je de naam wijzigen. Bestaat het account al op de server, dan zegt de app dat meteen.
 - In de proef: bij twee of meer groepen staan ze in de profielwisselaar, boven de profielen. De keuze geldt voor tegels, tabel, Best, trend en modellen, en blijft op het toestel. Alleen weergave; de toegang is nog niet beperkt.
+- In de proef: een installatiewizard vóór het koppelen, met een eigen app-icoon en de naam "Usage 2". Na het koppelen op een pc volgt het aanbod om je telefoon toe te voegen.
 - `v2/`: een kleine proefdienst voor het tailnet, alleen lezen (zie `v2/README.md`). Staat niet op de website.
 
 ## [0.50.0] — 2027-01-01

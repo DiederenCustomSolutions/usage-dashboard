@@ -15,10 +15,12 @@ const SOORT = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 // Exactly what the website publishes. No sw.js: the trial never shows a stored older version.
 const BESTAND = /^(index\.html|app\.js|style\.css|manifest\.webmanifest|assets\/[\w.-]+\.(svg|png)|lib\/[\w.-]+\.js)$/;
 // Of v2 itself, so the installed app has its own name and icon and the files of the website stay as they are.
-const EIGEN = /^(manifest\.webmanifest|icoon\/[\w.-]+\.(svg|png))$/;
+const EIGEN = /^(manifest\.webmanifest|wizard\.(js|css)|icoon\/[\w.-]+\.(svg|png))$/;
 const KOP = [[/<link rel="apple-touch-icon" [^>]*>/, '<link rel="apple-touch-icon" href="icoon/apple-180.png">'],
     [/<link rel="icon" [^>]*>/, '<link rel="icon" type="image/png" sizes="32x32" href="icoon/icon-32.png">\n    <link rel="icon" type="image/svg+xml" href="icoon/icon.svg">'],
-    [/(<meta name="apple-mobile-web-app-title" content=)"[^"]*"/, '$1"Usage 2"']];
+    [/(<meta name="apple-mobile-web-app-title" content=)"[^"]*"/, '$1"Usage 2"'],
+    // First of all scripts: the browser offers to install only once.
+    [/<head>/, '<head>\n    <script src="wizard.js"></script>'], [/<\/head>/, '    <link rel="stylesheet" href="wizard.css">\n</head>']];
 // Questions v2 may ask, with the filters it uses. Reading only; ververs is the existing refresh.
 const VRAGEN = { usage: ["ververs"], quota: [], trend: ["account", "venster", "van", "tot", "per"], verbruik: ["van", "tot", "groep"], verloop: ["max"] };
 

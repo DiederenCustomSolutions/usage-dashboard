@@ -32,7 +32,7 @@ async function tot(fn, wat) { for (let i = 0; i < 240; i++) { let v; try { v = a
         await doe('Emulation.setDeviceMetricsOverride', { width: telefoon ? 390 : 1280, height: telefoon ? 844 : 900, deviceScaleFactor: 1, mobile: !!telefoon });
         if (telefoon) await doe('Emulation.setTouchEmulationEnabled', { enabled: true });
         await doe('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: licht ? 'light' : 'dark' }] });
-        await doe('Page.addScriptToEvaluateOnNewDocument', { source: `delete Navigator.prototype.serviceWorker; if (window.MediaDevices) MediaDevices.prototype.getUserMedia = () => Promise.reject(new Error('no')); window.__klem = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { __klem.push(t); } } });` });
+        await doe('Page.addScriptToEvaluateOnNewDocument', { source: `try { sessionStorage.setItem('ud_v2_in_browser', '1'); } catch {} delete Navigator.prototype.serviceWorker; if (window.MediaDevices) MediaDevices.prototype.getUserMedia = () => Promise.reject(new Error('no')); window.__klem = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { __klem.push(t); } } });` });
         const js = async expression => { const r = await doe('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression.slice(0, 140) + ': ' + r.exceptionDetails.exception?.description); return r.result.value; };
         const t = { js, doe, telefoon,
             ga: async a => { await doe('Page.navigate', { url: 'about:blank' }); await doe('Page.navigate', { url: a }); await tot(() => js("document.readyState === 'complete' && typeof initApp === 'function'"), 'load'); },

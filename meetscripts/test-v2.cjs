@@ -129,6 +129,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         await doe('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>*, ::before, ::after { animation: none !important; transition: none !important; } .toast-notification, #refresh-status-bar { display: none !important; }</style>'));
             delete Navigator.prototype.serviceWorker; window.__csp = []; document.addEventListener('securitypolicyviolation', e => __csp.push(e.violatedDirective + ' ' + e.blockedURI));
             { const Echt = Date, vast = ${nu + 5000}; window.Date = class extends Echt { constructor(...a) { a.length ? super(...a) : super(vast); } static now() { return vast; } }; }
+            /* installing comes first in the trial, see test-wizard.cjs; the checks here go on in the browser */ try { sessionStorage.setItem('ud_v2_in_browser', '1'); } catch {}
             ${vooraf}` });
         const js = async expression => { const r = await doe('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression.slice(0, 160) + ': ' + r.exceptionDetails.exception?.description); return r.result.value; };
         const ga = async (vraag = '') => { await doe('Page.navigate', { url: wortel + vraag }); await tot(async () => { try { return await js("document.readyState === 'complete' && typeof initApp === 'function'"); } catch { return false; } }, 'load'); };

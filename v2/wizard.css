@@ -1,0 +1,17 @@
+/* Only in the trial, with wizard.js. Installing comes before pairing; a local profile with data keeps its own start screen. */
+body:not(.koppelscherm) #wizard, html.wizard-aan body.koppelscherm #mobile-pairing-section { display: none; }
+#wizard { text-align: center; }
+#wizard .start-kop { margin-bottom: 14px; }
+#wizard p { margin: 0 0 14px; font-size: 0.9rem; }
+#wizard .wizard-adres { padding: 10px 12px; border-radius: 6px; border: 1px solid rgba(var(--fg-rgb), 0.12); overflow-wrap: anywhere; user-select: all; }
+#wizard ol { list-style: none; margin: 0 0 18px; padding: 0; text-align: left; }
+#wizard li { display: flex; align-items: center; gap: 14px; min-height: 52px; font-size: 0.9rem; }
+#wizard li + li { border-top: 1px solid rgba(var(--fg-rgb), 0.08); }
+#wizard li > svg, #wizard li > img { flex: none; }
+#wizard button { min-height: 44px; }
+#wizard [data-wizard=hier] { margin-top: 14px; }
+.wizard-balk { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 12px; border-radius: 18px; border: 1px solid rgba(var(--fg-rgb), 0.25); }
+.wizard-balk i { width: 46px; height: 6px; border-radius: 3px; background: rgba(var(--fg-rgb), 0.18); }
+/* The same width whatever the step says. */
+#wizard { min-width: min(276px, 70vw); }
+@media (min-width: 600px) { #wizard { min-width: 340px; } }
