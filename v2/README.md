@@ -48,6 +48,10 @@ Alleen weergave: wie v2 opent, kan nog steeds alles zien. In `~/.config/usage-v2
 
 `usage` is nodig voor trend en verbruik per model, `tegel` alleen bij een meter met een eigen tegel. Bij minder dan twee groepen is er geen keuze. Een fout in deze lijsten staat in het log; de dienst draait dan zonder groepen. `install.sh` laat deze instellingen staan.
 
+## Uitnodigen aanzetten
+
+Zet `"uitnodigen": true` in `~/.config/usage-v2/config.json` en herstart de dienst; alleen precies `true` telt. Doe dit tegelijk met het uitnodigen op de server. Aan: "New here? / Paste invite" staat bovenaan het beginscherm. Uit of niet ingevuld: dat blok is er niet en elke `#join`-link, ook een code voor een eigen toestel, geeft "Invites are not available yet".
+
 ## Wie mag koppelen
 
 Zonder toegang per persoon geeft de koppelcode toegang tot alles wat de app toont, met de inlogsleutel erin ook tot inloggen. "Pair a phone" is dan alleen voor eigen apparaten en uitnodigen is onzichtbaar.

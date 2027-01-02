@@ -50,6 +50,17 @@
     // Most devices still pair from the old app.
     document.querySelectorAll(".pairing-hint").forEach(h => { h.textContent = "In the old app: Settings, Add a phone"; });
 
+    // A device that is not paired cannot know whether the server invites people; the config of the trial does ("uitnodigen"). First on the
+    // start screen then: the installed app on an iPhone begins there, without the link. Otherwise a link says so at once.
+    if (V2_UITNODIGEN) {
+        const blok = document.getElementById("start-invite");
+        blok.hidden = false;
+        blok.parentElement.prepend(blok);
+    } else {
+        toegangDicht = true;
+        toegangWeiger();
+    }
+
     // A login goes through the same messages as in the old app; slot.js checks that it is one and nothing else.
     const werk = cs2UpdateEnc;
     cs2UpdateEnc = (cfg, sub, ...rest) => (V2_INLOGGEN && sub === "meta" ? werk(cfg, sub, ...rest) : Promise.reject(new Error("Trial: read only")));

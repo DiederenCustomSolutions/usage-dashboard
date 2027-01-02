@@ -11,7 +11,7 @@ const xor = b => { const k = Buffer.from(KEY); return b.map((x, i) => x ^ k[i % 
 const dicht = o => ({ data: xor(Buffer.from(JSON.stringify(o))).toString('base64') }), los = d => JSON.parse(xor(Buffer.from(d.data, 'base64')).toString());
 
 // inloggen: the setting of the trial service. vanzelf: a login is answered at once, as the real server would. andereDb: the address of another database (uitnodig-proef.cjs).
-async function maakWereld({ inloggen = true, vanzelf = false, poort = 0, andereDb } = {}) {
+async function maakWereld({ inloggen = true, vanzelf = false, poort = 0, andereDb, uitnodigen } = {}) {
     const { versleutel, ontsleutel, nieuwId } = await import('../agent-api/inlog-geheim.mjs');
     const nu = Date.now(), uur = 3600e3;
     const cijfers = (a, b) => ({ lastSynced: Date.now(), plan: 'Pro', pctRemaining: a, pctRemaining5h: a, pctRemainingWeekly: b, resetSessionAbsoluteTs: nu + 2 * uur, reset5hAbsoluteTs: nu + 2 * uur, resetWeeklyAbsoluteTs: nu + 60 * uur });
@@ -57,7 +57,7 @@ async function maakWereld({ inloggen = true, vanzelf = false, poort = 0, andereD
     for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'assets', 'lib', 'v2']) fs.cpSync(path.join(repo, f), path.join(map, f), { recursive: true });
     fs.writeFileSync(path.join(map, 'app.js'), fs.readFileSync(path.join(map, 'app.js'), 'utf8').replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"${andereDb || `http://127.0.0.1:${dbPoort}`}"`));
     const { createServer } = await import('file:///' + path.join(map, 'v2', 'server.mjs').replaceAll('\\', '/'));
-    const dienst = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: map, inloggen }), dienstPoort = await luister(dienst);
+    const dienst = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: map, inloggen, uitnodigen }), dienstPoort = await luister(dienst);
     // What tailscale serve puts on a request.
     const deur = http.createServer((req, res) => { req.pipe(http.request({ port: dienstPoort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, host: 'localhost', 'x-forwarded-host': req.headers.host, 'tailscale-user-login': WIE, 'x-forwarded-for': '100.64.0.9' } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); })); });
     const site = http.createServer((req, res) => {

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { maakWereld } = require('./onboarding-proef.cjs');
 const { maakUitnodigWereld } = require('./uitnodig-proef.cjs');
 const optie = n => process.argv.find(a => a.startsWith(n + '='))?.slice(n.length + 1), foto = optie('--foto'), alleen = optie('--alleen'), net = process.argv.includes('--net');
 const slaap = ms => new Promise(r => setTimeout(r, ms));
@@ -82,11 +83,12 @@ const UA = { android: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KH
             if (soort === 'iphone') {
                 // The installed app has a storage of its own.
                 await t.knop('#wizard', 'Copy invite'); const mee = await t.js('__klem'); assert.equal(mee, link); await t.sluit();
-                t = await toestel(w.v2, { soort, app: 'ios' }); assert.equal(await t.ziet('#uitnodiging-venster'), false); await t.plaatje('5-plakken-iphone', '#start-invite');
+                t = await toestel(w.v2, { soort, app: 'ios' }); assert.equal(await t.ziet('#uitnodiging-venster'), false); assert.match(await t.tekst('#login-container'), /New here\?[\s\S]*Paste invite[\s\S]*Add your own device/); await t.plaatje('5-plakken-iphone', '#start-invite');
+                await t.vul('#invite-input-url', 'https://voorbeeld.invalid/'); await t.klik('#btn-open-invite'); await tot(async () => /not an invite link/.test(await t.toast()), 'message');
                 await t.js(`__klem = ${JSON.stringify(mee)}`); await t.klik('#btn-open-invite');
             } else if (soort === 'android') { const app = await toestel(w.v2, { soort, app: true, bij: t }); t = app; }
             else await t.knop('#wizard', 'Continue in browser');
-            await t.uitn('Join Samen'); await t.uitn('Your name: ' + naam); await t.plaatje(`6-meedoen-${soort}`);
+            await t.uitn('Join Samen'); await t.uitn('Your name: ' + naam); await t.uitn('Members see your account name'); await t.plaatje(`6-meedoen-${soort}`);
             assert.equal(regels().personen.some(p => p.naam === naam), false, 'nothing happens before the button');
             await t.knop('#uitnodiging-venster', 'Join'); await t.binnen(); await schoon(t);
             assert.deepEqual(await t.js('[toegang.mij.ik.naam, toegang.mij.ik.beheerder, toegang.mij.groepen.map(g => g.naam).join()]'), [naam, false, 'Samen']); assert.equal(await t.js("localStorage.getItem('lt_uitnodiging')"), null);
@@ -123,6 +125,36 @@ const UA = { android: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KH
             const link = await nodig(anna, 'Jet'), t = await fris(link); await anna.knop('#leden-venster', 'Close'); await t.uitn('Join');
             await t.js("toegangStuur = () => new Promise(() => {})"); await t.knop('#uitnodiging-venster', 'Join'); await tot(() => t.js("!!JSON.parse(localStorage.lt_uitnodiging).pub"), 'pair'); await t.ga(w.v2); await t.binnen(); assert.equal(await t.js('toegang.mij.ik.naam'), 'Jet'); await t.sluit();
         });
+        for (const [stand, uitnodigen] of [['off', false], ['not in the config', undefined]]) await proef(`inviting ${stand}: no block on the start screen, and a link says so`, async () => {
+            const link = await nodig(anna, 'Lara'), z = await maakWereld({ inloggen: false, uitnodigen, andereDb: w.db }); await anna.knop('#leden-venster', 'Close'); await anna.lid('Lara', 'Withdraw');
+            try {
+                const hier = link.replace(w.v2, z.v2), NEE = 'Invites are not available yet', leeg = async t => { await t.uitn(NEE); assert.equal(await t.js("localStorage.getItem('lt_uitnodiging')"), null); await t.knop('#uitnodiging-venster', 'Close'); assert.equal(await t.ziet('#uitnodiging-venster'), false); };
+                for (const soort of ['pc', 'iphone']) {
+                    const t = await toestel(hier, { soort }); await t.uitn(NEE); if (uitnodigen === false) await t.plaatje(`18-uit-${soort}`); await leeg(t); assert.doesNotMatch(await t.tekst('#wizard'), /invite/i);
+                    await t.knop('#wizard', 'Continue in browser'); assert.equal(await t.ziet('#btn-open-qr-scanner'), true); assert.equal(await t.ziet('#start-invite'), false);
+                    await t.js(`handleQRResult(${JSON.stringify(hier)})`); await leeg(t); await t.sluit();
+                }
+            } finally { z.stop(); }
+        });
+        await proef('a press that comes twice, and a storage that is full: nothing is lost', async () => {
+            const link = await nodig(anna, 'Mila'); await anna.knop('#leden-venster', 'Close'); const t = await met('bram'), oud = await t.js('inlogSleutel()');
+            await t.js(`handleQRResult(${JSON.stringify(link)})`); await t.uitn('This replaces the access on this device');
+            // The last of the three that have to be kept does not fit.
+            await t.js("window.__paren = 0; { const echt = toegangPaar; toegangPaar = () => { __paren++; return echt(); }; const zet = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (window.__vol && k === 'lt_kluis_alleen') throw new Error('full'); return zet.call(this, k, v); }; } window.__vol = true; { const k = document.querySelector('[data-uitnodiging=ja]'); k.click(); k.click(); k.click(); }");
+            await t.uitn('Could not save. Try again'); assert.deepEqual(await t.js('[__paren, inlogSleutel(), kluisAlleen()]'), [1, oud, true]);
+            await t.js('window.__vol = false'); await t.knop('#uitnodiging-venster', 'Try again'); await tot(() => t.js(`typeof toegang !== 'undefined' && toegang.mij?.ik.naam === 'Mila' && inlogSleutel() !== ${JSON.stringify(oud)}`), 'joined after all'); await t.sluit();
+        });
+        await proef('HTML in the name of a group is text everywhere', async () => {
+            const NAAM = '<img src=x onerror="__html=1"><b>Groep</b>', x = await maakUitnodigWereld({ groep: NAAM });
+            try {
+                const b = await toestel(x.v2, { browser: true }), gewoon = async t => { await slaap(200); assert.deepEqual(await t.js("[typeof window.__html, document.querySelectorAll('img[src=x]').length]"), ['undefined', 0]); };
+                await b.js(`handleQRResult(${JSON.stringify(x.inlogLink('anna'))})`); await b.binnen(); await b.instellingen(); assert.ok((await b.tekst('#settings-toegang')).includes(NAAM)); await gewoon(b);
+                await b.js('renderPsmProfileList()'); assert.ok((await b.js("document.getElementById('psm-profile-list').textContent")).includes(NAAM)); await gewoon(b);
+                await b.js('inlogOpen()'); await tot(async () => (await b.tekst('#inlog-venster')).includes(NAAM), 'group choice'); await gewoon(b); await b.klik('[data-inlog=sluit]');
+                await b.klik('[data-leden=uitnodigen][data-id=samen]'); await b.leden('Invite to ' + NAAM); await gewoon(b); await b.vul('#leden-naam', 'Noor'); await b.knop('#leden-venster', 'Make link'); await b.leden('Works once'); await b.knop('#leden-venster', 'Copy link');
+                const t = await toestel(x.v2, { browser: true }); await t.ga(await b.js('__klem')); await t.uitn('Join ' + NAAM); await gewoon(t); await t.knop('#uitnodiging-venster', 'Join'); await t.binnen(); await gewoon(t); await t.sluit(); await b.sluit();
+            } finally { await x.stop(); }
+        });
         await proef('own extra device: a code that works once; a new own key ends the other devices', async () => {
             const bram = await met('bram'); await bram.instellingen(); await bram.klik('[data-leden=toestel]'); await bram.leden('Works once, for 10 minutes'); await bram.plaatje('12-eigen-toestel'); await bram.knop('#leden-venster', 'Copy link');
             const link = await bram.js('__klem'), twee = await toestel(w.v2, { soort: 'iphone', app: 'ios' });
@@ -140,8 +172,8 @@ const UA = { android: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KH
             await tot(() => bram.ziet('#start-weg'), 'removed device'); assert.equal(await bram.js("JSON.stringify({ ...localStorage }).includes('pid-')"), false); await bram.sluit();
         });
         await proef('the admin replaces the own key and keeps everything; open invites are gone', async () => {
-            await nodig(anna, 'Kees'); await anna.knop('#leden-venster', 'Close'); const oud = w.f.sleutel('anna'); await anna.klik('[data-leden=eigen-sleutel]'); await anna.knop('#leden-venster', 'Replace');
-            await tot(() => anna.js(`inlogSleutel() !== ${JSON.stringify(oud)} && document.readyState === 'complete'`), 'new key'); await anna.binnen(); assert.deepEqual(await anna.js('[toegang.mij.ik.beheerder, toegang.mij.uitnodigingen.length]'), [true, 0]);
+            await nodig(anna, 'Kees'); await anna.knop('#leden-venster', 'Close'); const oud = w.f.sleutel('anna'); await anna.js('window.__voor = 1'); await anna.klik('[data-leden=eigen-sleutel]'); await anna.knop('#leden-venster', 'Replace');
+            await tot(() => anna.js(`!window.__voor && inlogSleutel() !== ${JSON.stringify(oud)} && document.readyState === 'complete' && typeof initApp === 'function'`), 'new key'); await anna.binnen(); assert.deepEqual(await anna.js('[toegang.mij.ik.beheerder, toegang.mij.uitnodigingen.length]'), [true, 0]);
         });
         await proef('the lock of the trial: an own address is open, the shared one and the old one are not', async () => {
             const r = await anna.js(`(async () => { const stuur = async (sleutel, tak, inhoud, extra = '?print=silent') => { const d = await kluisDeur(sleutel), t = tak.split('/')[1]; return fetch(d.url(tak) + extra, { method: 'PUT', body: JSON.stringify(await d.sluit(tak, t, Date.now(), inhoud)) }).then(r => r.ok, e => e.message); };

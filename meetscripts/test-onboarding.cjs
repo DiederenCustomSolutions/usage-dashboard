@@ -116,8 +116,8 @@ async function tot(fn, wat) { for (let i = 0; i < 240; i++) { let v; try { v = a
             await t.vul('#inlog-naam', 'eva'); await t.js("document.querySelector('[value=antigravity]').checked = true"); await t.klik('[data-inlog=start]');
             const id = await tot(async () => Object.entries(w.wie).find(([, v]) => v.naam === 'eva')?.[0], 'start'); await w.link(id, 'eva', 'antigravity'); await t.venster('Open login page'); await t.vul('#inlog-code', 'verzonnen/code'); await t.klik('[data-inlog=code]');
             await tot(async () => Object.values(await w.vragen()).some(v => v?.type === 'code'), 'code'); await w.antwoord(id, { stap: 'fout', fout: 'code' }); await t.venster('Code not accepted'); await t.klik('[data-inlog=sluit]'); assert.equal(await t.ziet('#welkom-balk'), false);
-            await t.js("document.getElementById('btn-logout').click()"); await tot(() => t.ziet('#start-invite'), 'start screen'); assert.match(await t.tekst('.pairing-hint'), /Settings, Pair a phone/);
-            await t.vul('#invite-input-url', 'https://voorbeeld.invalid/'); await t.klik('#btn-open-invite'); await tot(async () => /not an invite link/.test(await t.js("[...document.querySelectorAll('.toast-notification')].pop()?.textContent || ''")), 'message'); await t.sluit();
+            await t.js("document.getElementById('btn-logout').click()"); await tot(() => t.ziet('#btn-open-qr-scanner'), 'start screen'); assert.equal(await t.ziet('#start-invite'), false); assert.match(await t.tekst('.pairing-hint'), /Settings, Pair a phone/);
+            await t.sluit();
         });
         await proef('no errors in the page', async () => assert.deepEqual(fouten, []));
     } finally {

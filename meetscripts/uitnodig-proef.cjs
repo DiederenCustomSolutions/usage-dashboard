@@ -4,10 +4,10 @@
 const http = require('node:http');
 const { maakWereld } = require('./onboarding-proef.cjs');
 
-async function maakUitnodigWereld({ inloggen = true, dicht = true } = {}) {
+async function maakUitnodigWereld({ inloggen = true, dicht = true, groep = 'Samen' } = {}) {
     const { TOEGANG, beide, dienst } = await import('../agent-api/test/nep-dienst.mjs'), { createKluis } = await import('../agent-api/kluis.mjs');
     const na = [], t = { after: fn => na.unshift(fn) }, regels = structuredClone(TOEGANG);
-    regels.groepen[0].naam = 'Studio'; regels.groepen[1].naam = 'Samen';
+    regels.groepen[0].naam = 'Studio'; regels.groepen[1].naam = groep;
     const f = await dienst(t, { toegang: regels }), { lees } = f.d;
     f.extra = { oude_adres_dicht: dicht };
     if (dicht) f.d.lees = pad => (pad === 'profiles/oud' ? null : lees(pad));      // the old address counts as empty
@@ -24,8 +24,8 @@ async function maakUitnodigWereld({ inloggen = true, dicht = true } = {}) {
     });
     await new Promise(r => deur.listen(0, '127.0.0.1', r));
     const w = { f, anna, bram, uit: false, gedeeld: Buffer.alloc(32, 7).toString('base64url'), createKluis, inlogLink: id => `usage-login:#lk=${f.sleutel(id)}` };
-    const app = await maakWereld({ inloggen, andereDb: `http://127.0.0.1:${deur.address().port}` });
-    Object.assign(w, { v2: app.v2, site: app.site });
+    const app = await maakWereld({ inloggen, uitnodigen: true, andereDb: `http://127.0.0.1:${deur.address().port}` });
+    Object.assign(w, { v2: app.v2, site: app.site, db: `http://127.0.0.1:${deur.address().port}` });
     w.stop = async () => { app.stop(); deur.closeAllConnections(); deur.close(); for (const fn of na) await fn(); };
     return w;
 }
