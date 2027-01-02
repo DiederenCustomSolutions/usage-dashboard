@@ -41,7 +41,7 @@ const perModel = x => isObject(x) ? Object.fromEntries(Object.entries(x).filter(
 const DAG = patroon(/^\d{4}-\d{2}-\d{2}$/), UUR = patroon(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/);
 const DAGEN = lijst(velden({ date: DAG, models: perModel }), 400), UREN = lijst(velden({ t: UUR, models: perModel }), 400);
 const LIMIETEN = { pctRemaining5h: pct, pctRemainingWeekly: pct, reset5hAbsoluteTs: getal, resetWeeklyAbsoluteTs: getal };
-// Not here on purpose: summary (free text) and account (the login name): that one only for the owner, see status().
+// Not here on purpose: summary (free text) and account (the login name): that one has its own form, see status().
 const STAND = {
     ...LIMIETEN, lastSynced: getal, pctRemaining: pct, pctRemainingMonthly: pct, usedPercent5h: pct,
     resetSessionAbsoluteTs: getal, resetMonthlyAbsoluteTs: getal, reset5hAt: moment,
@@ -176,7 +176,7 @@ export function laadToegang({ config, map, log = () => {} }) {
             const syncStatus = {}, ended = {}, sync = eigen(node, "syncStatus");
             for (const [a, dienst] of accounts.flatMap(a => [a.dienst, ...BIJ[a.dienst] ?? []].map(d => [a, d]))) {
                 const s = standVan[dienst](eigen(sync, dienst)), op = getal(eigen(eigen(sync, "ended"), dienst));
-                const naam = a.eigenaar === persoon ? loginnaam(eigen(eigen(sync, dienst), "account")) : undefined;
+                const naam = loginnaam(eigen(eigen(sync, dienst), "account"));      // for every member of the group, as Rob decided
                 if (s) syncStatus[dienst] = { ...s, ...(naam ? { account: naam } : {}) };
                 if (op) ended[dienst] = op;
             }

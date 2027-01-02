@@ -310,7 +310,7 @@ Met `"toegang": true` in `config.json` en een herstart, alleen samen met `nieuw_
 - **Regels** staan in `toegang.json` naast `config.json` en worden vlak voor elke verzending opnieuw gelezen (`toegang.mjs`). Ontbreekt het bestand of is het kapot, dan gaat er niets heen en niets weg.
 - **Map `personen/`**: per persoon `<id>.sleutel`, `<id>.json` (stand en nummers; niet wissen) en `<id>.inlog.json`. Sleutels ontstaan bij de start, dus een nieuwe persoon vraagt een herstart.
 - **Verversen** meet alleen de accounts die iemand ziet. **Inloggen** kan alleen de eigenaar, gecontroleerd bij de start en vlak voor het overnemen. Een nieuw account toevoegen kan niet via een persoonlijk adres.
-- De accountnaam gaat alleen naar de eigenaar, de versie en "laatst gezien" van de hele Chrome alleen naar de beheerder.
+- De accountnaam gaat naar iedereen in de groep, de versie en "laatst gezien" van de hele Chrome alleen naar de beheerder.
 - De gedeelde inlogsleutel, het token en de MCP blijven alles zien.
 
 ## Herstel van de meet-Chromes

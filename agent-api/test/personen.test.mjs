@@ -177,8 +177,7 @@ test("de beheerder ziet alles wat het gedeelde adres geeft, op gewiste vrije tek
         assert.deepEqual(zonder(anna.tak(`server/status/${plek}`), diensten), zonder(gedeeld.tak(`server/status/${plek}`), diensten), plek);
     const a = anna.tak("server/status/pid-a");
     assert.deepEqual([a.syncStatus.claude.account, a.appVersion, a.label, a.syncStatus.zai], ["login@example.invalid", "0.49.0", "anna", undefined]);
-    // The login name of somebody else is the one thing the admin does not get.
-    assert.equal(anna.tak("server/status/pid-b").syncStatus.claude.account, undefined);
+    assert.equal(anna.tak("server/status/pid-b").syncStatus.claude.account, "login@example.invalid");
     assert.deepEqual(anna.meta().meterTegels, gedeeld.meta().meterTegels);
     assert.equal(anna.meta().meterKnop, true);
 });
@@ -283,6 +282,23 @@ test("ingetrokken terwijl er al iets klaarstond: dat gaat niet meer weg", lang, 
     await tot(() => !bram.namen().length, "leeg");
     const na = bram.alles(), laatste = na.findLastIndex(([tak]) => tak === "server/status/pid-a");
     assert.ok(!na.slice(laatste + 1).some(([tak]) => tak.startsWith("server/status/") || tak.startsWith("archief/")));
+});
+
+test("regels die kapot gaan tijdens het wissen: daarna gaat er niets meer weg", lang, async t => {
+    const f = await dienst(t);
+    await f.start();
+    const { bram } = await beide(f), goed = fs.readFileSync(f.pad("toegang.json"), "utf8"), zet = f.d.zet; let weg = 0;
+    f.d.zet = (pad, x) => {
+        zet(pad, x);
+        if (x === null && pad.startsWith(`profiles/${bram.kluis.adres}/server/status/`) && !weg++) fs.writeFileSync(f.pad("toegang.json"), "{");
+    };
+    f.toegang().wijzig(d => { d.groepen[1].leden = ["anna"]; });
+    f.seintje();
+    await tot(() => weg, "eerste gewist"); await slaap(400);
+    assert.deepEqual([weg, bram.namen().length], [1, BRAM.length - 1]);
+    fs.writeFileSync(f.pad("toegang.json"), goed.replace(/"nummer": \d+/, '"nummer": 9').replace(/("naam": "Samen",\s*"leden": \[\s*"anna"),\s*"bram"/, "$1"));
+    f.seintje();
+    await tot(() => !bram.namen().length, "na herstel verder");
 });
 
 test("sleutels blijven gelijk na een herstart, staan alleen in hun map en een kapotte raakt de anderen niet", lang, async t => {

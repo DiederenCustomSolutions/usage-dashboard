@@ -126,11 +126,10 @@ test("elke persoon maal elk account maal elk veld", t => {
                     geweigerd++;
                 }
             }
-            // The login name only for the owner of that account.
-            const eigenaar = zichtbaar && BASIS.accounts.some(a => a.eigenaar === persoon && vanAccount(a).some(([p, d]) => p === plek && d === dienst));
-            assert.equal(kreeg?.account, eigenaar ? `${plek}.${dienst}@voorbeeld.test` : undefined);
-            if (!eigenaar) assert.ok(!waarden.has(`${plek}.${dienst}@voorbeeld.test`), `${persoon} ${plek} ${dienst}`);
-            if (zichtbaar) assert.deepEqual(Object.keys(kreeg).sort(), [...Object.keys(veld), ...(eigenaar ? ["account"] : [])].sort());
+            // The login name for who sees that account, and for nobody else.
+            assert.equal(kreeg?.account, zichtbaar ? `${plek}.${dienst}@voorbeeld.test` : undefined);
+            if (!zichtbaar) assert.ok(!waarden.has(`${plek}.${dienst}@voorbeeld.test`), `${persoon} ${plek} ${dienst}`);
+            if (zichtbaar) assert.deepEqual(Object.keys(kreeg).sort(), [...Object.keys(veld), "account"].sort());
             assert.equal(uit[plek]?.syncStatus.ended?.[dienst], zichtbaar ? ended : undefined);
         }
         for (const [plek, s] of Object.entries(uit)) assert.deepEqual([s.label === `Chrome ${plek}`, s.appVersion, s.pcOnline, s.lastSeen === 9e15], persoon === "anna" ? [true, "1.2.3", true, true] : [false, undefined, undefined, false]);
