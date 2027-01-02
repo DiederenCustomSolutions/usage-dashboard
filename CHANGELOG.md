@@ -8,6 +8,9 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 - Analyze heeft bovenaan één tabel met stand, tempo en leeftijd per account; oude of onzekere cijfers staan grijs met `~`. Beëindigde accounts zitten in een uitklap. Waar de historie bereikbaar is, staan eronder de trend over 7 of 30 dagen en het verbruik per model.
 - Settings heeft vier blokken: Accounts & meters, Phone & sharing, Display en Data & agents. In Display kies je thema, naam, zichtbaarheid en volgorde van de tegels.
 - Weg: de webchat-tellers en het webchat-log in Analyze, de limieten, de scraperstatus en het sync-log in Settings. Het Dashboard is niet veranderd.
+- Webapp zonder koppeling: het eerste scherm koppelt alleen nog, met de camera, een afbeelding (kiezen of plakken) of de link. Een leeg lokaal profiel komt daar ook; een lokaal profiel met gegevens blijft bereikbaar. De Setup guide staat alleen nog in de extensie.
+- "Pair a phone" toont één code in plaats van twee, alleen voor eigen apparaten. Staan op een afbeelding de twee codes van een oudere versie, dan kiest de app zelf de goede.
+- Het pad voor een nieuwe gebruiker (uitnodiging openen, koppelen, eigen account toevoegen) is klaar, maar uitnodigingen staan uit tot de server ze per persoon kan uitgeven.
 - `v2/`: een kleine proefdienst voor het tailnet, alleen lezen (zie `v2/README.md`). Staat niet op de website.
 
 ## [0.50.0] — 2027-01-01

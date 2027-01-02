@@ -290,10 +290,10 @@ async function main() {
                 await tot(() => q.js(`localStorage.getItem('lt_inlog_sleutel') === '${k}'`).catch(() => false), 'key');
                 assert.equal(vragen.length, 1);
                 assert.ok(!(await q.js("document.documentElement.outerHTML")).includes(k), 'not on the page');
-                // The code for the camera has no key; the other one is no web address.
+                // One code with everything; with a key in it, it is no web address.
                 await q.js("window.__qr = []; const echt = pairingQrSvg; pairingQrSvg = u => { window.__qr.push(u); return echt(u); }; document.getElementById('client-pair-phone').open = true");
-                await tot(() => q.js('window.__qr.length === 2'), 'two codes');
-                const codes = await q.js('window.__qr'); assert.ok(codes[0].startsWith('https://') && !/lk=/.test(codes[0])); assert.equal(codes[1], inlogtekst(k));
+                await tot(() => q.js('window.__qr.length === 1'), 'one code');
+                const codes = await q.js('window.__qr'); assert.deepEqual(codes, [inlogtekst(k)]);
                 await cdp('Target.disposeBrowserContext', { browserContextId });
             }
             // Other text: an ordinary paste, the clipboard stays.

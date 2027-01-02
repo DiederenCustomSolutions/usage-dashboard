@@ -109,7 +109,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         }
     });
     const cdp = (method, params = {}, sessionId) => new Promise((r, x) => { const id = ++volg; wacht.set(id, m => (m.error ? x(new Error(method + ' ' + m.error.message)) : r(m.result))); edge.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0'); });
-    async function pagina(wortel, { telefoon, licht, gekoppeld = true } = {}) {
+    async function pagina(wortel, { telefoon, licht, gekoppeld = true, vooraf = '' } = {}) {
         const { browserContextId } = await cdp('Target.createBrowserContext');
         const { targetId } = await cdp('Target.createTarget', { url: 'about:blank', browserContextId });
         const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true }), doe = (m, p) => cdp(m, p, sessionId);
@@ -117,12 +117,14 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         const breed = telefoon ? 390 : 1280;
         const maat = hoog => doe('Emulation.setDeviceMetricsOverride', { width: breed, height: hoog, deviceScaleFactor: 1, mobile: !!telefoon });
         await maat(telefoon ? 844 : 900);
+        if (telefoon) await doe('Emulation.setTouchEmulationEnabled', { enabled: true });
         await doe('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: licht ? 'light' : 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
         // One clock for both pages, so a picture never differs by a second. And nothing moves or comes and goes: that shifts
         // the rounding of half pixels, and then the old app differs from itself.
         await doe('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>*, ::before, ::after { animation: none !important; transition: none !important; } .toast-notification, #refresh-status-bar { display: none !important; }</style>'));
             delete Navigator.prototype.serviceWorker; window.__csp = []; document.addEventListener('securitypolicyviolation', e => __csp.push(e.violatedDirective + ' ' + e.blockedURI));
-            { const Echt = Date, vast = ${nu + 5000}; window.Date = class extends Echt { constructor(...a) { a.length ? super(...a) : super(vast); } static now() { return vast; } }; }` });
+            { const Echt = Date, vast = ${nu + 5000}; window.Date = class extends Echt { constructor(...a) { a.length ? super(...a) : super(vast); } static now() { return vast; } }; }
+            ${vooraf}` });
         const js = async expression => { const r = await doe('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(expression.slice(0, 160) + ': ' + r.exceptionDetails.exception?.description); return r.result.value; };
         const ga = async (vraag = '') => { await doe('Page.navigate', { url: wortel + vraag }); await tot(async () => { try { return await js("document.readyState === 'complete' && typeof initApp === 'function'"); } catch { return false; } }, 'load'); };
         const klaar = async (vraag = '') => {
@@ -254,11 +256,83 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             assert.match(await p.js('__b[0][1]'), /^\ufeffid,account,.*\r\n1,claude,.*,30,"'=1\+1,""x"""\r\n$/);
             assert.equal(await p.js("document.getElementById('local-data-actions').hidden && !document.getElementById('btn-unpair').hidden"), true);
         });
+        await proef('start: a new device and an empty local profile only see pairing', async () => {
+            const leeg = { passHash: 'x', logs: [], threads: [], settings: {}, syncStatus: { claude: null, chatgpt: null, zai: null } };
+            for (const telefoon of [false, true]) for (const licht of [false, true]) for (const users of [null, { anna: leeg }]) {
+                const voor = users ? { lt_users: JSON.stringify(users), lt_current_user: '"anna"', lt_remembered_login: '{"username":"anna","passHash":"x"}' } : {};
+                const q = await pagina(v2, { telefoon, licht, gekoppeld: false, vooraf: `if (!localStorage.length) for (const [k, v] of Object.entries(${JSON.stringify(voor)})) localStorage.setItem(k, v);` });
+                assert.deepEqual(await q.js(`['username', 'password', 'btn-login', 'btn-register', 'chk-remember-me', 'dashboard-container', 'btn-open-qr-scanner', 'pairing-input-url', 'btn-submit-pairing-url', 'start-invite'].map(id => !!document.getElementById(id).offsetHeight)`), [false, false, false, false, false, false, true, true, true, true]);
+                const beeldtekst = await q.js("document.getElementById('login-container').innerText");
+                assert.match(beeldtekst, /In the old app: Settings, Add a phone/); assert.equal(/Ctrl\+V/.test(beeldtekst), !telefoon); assert.doesNotMatch(beeldtekst, /Sign in|mobile client/);
+                assert.equal(await q.js('document.documentElement.scrollWidth <= innerWidth'), true);
+                for (const [k, v] of Object.entries(voor)) assert.equal(await q.js(`localStorage.getItem('${k}')`), v, 'nothing is wiped');
+                if (!users) bewaar(`begin-${telefoon ? 'telefoon' : 'pc'}-${licht ? 'licht' : 'donker'}`, await q.beeld());
+                await q.sluit();
+            }
+        });
+        await proef('start: a local profile with data opens, and can be logged in to after Log out', async () => {
+            const vol = JSON.stringify({ anna: { passHash: 'x', logs: [{ id: 1, provider: 'claude', tokens: 5, timestamp: nu }], threads: [], settings: {}, syncStatus: {} }, bram: { logs: [] } });
+            for (const wie of ['anna', 'bram']) {
+                const q = await pagina(v2, { gekoppeld: false, vooraf: `if (!localStorage.length) { localStorage.setItem('lt_users', ${JSON.stringify(vol)}); localStorage.setItem('lt_current_user', '"${wie}"'); }` });
+                assert.equal(await q.js("!!document.getElementById('dashboard-container').offsetHeight"), wie === 'anna');
+                if (wie === 'anna') await q.js("document.getElementById('btn-logout').click()");
+                assert.deepEqual(await q.js("['username', 'btn-login', 'btn-open-qr-scanner'].map(id => !!document.getElementById(id).offsetHeight)"), [true, true, true]);
+                await q.sluit();
+            }
+        });
+        // Makes a picture of the codes, and gives it to the page as a pasted or a chosen one.
+        const beeldVan = (q, teksten, hoe) => q.js(`(async () => {
+            const c = document.createElement('canvas'); c.width = 500; c.height = 420 * Math.max(1, ${teksten.length}); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 500, c.height);
+            for (const [n, t] of ${JSON.stringify(teksten)}.entries()) { const i = new Image(); i.src = 'data:image/svg+xml,' + encodeURIComponent(pairingQrSvg(t).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"').replace(/xmlns="[^"]*"(.*?)xmlns="[^"]*"/, 'xmlns="http://www.w3.org/2000/svg"$1')); await i.decode(); x.drawImage(i, 80, 40 + 420 * n, 340, 340); }
+            const d = new DataTransfer(); d.items.add(new File([await new Promise(r => c.toBlob(r))], 'code.png', { type: 'image/png' }));
+            if (${JSON.stringify(hoe)} === 'plak') document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+            else { const e = document.getElementById('qr-image-input'); e.files = d.files; e.dispatchEvent(new Event('change')); } })()`);
+        const LINK = `https://voorbeeld.invalid/index.html?key=${KEY}&bin=proef&provider=firebase`, ONDER = `usage-login:?key=${KEY}&bin=proef&provider=firebase#lk=${'Qr0-'.repeat(10)}Qr0`, LOS = `usage-login:#lk=${'Qr0-'.repeat(10)}Qr0`, FOUT = 'Pair this device first.';
+        const geenCamera = "MediaDevices.prototype.getUserMedia = () => Promise.reject(new Error('no'));";
+        await proef('start: an image of the code pairs, without a camera', async () => {
+            // The old app shows two: the lower one has everything; with only a login key in it, the upper one counts.
+            for (const [teksten, hoe, sleutel] of [[[LINK], 'plak'], [[LINK], 'kies'], [[LINK, ONDER], 'plak', 1], [[ONDER], 'kies', 1], [[LINK, LOS], 'kies']]) {
+                const q = await pagina(v2, { gekoppeld: false, vooraf: geenCamera });
+                await beeldVan(q, teksten, hoe);
+                await tot(() => q.js('!!isSyncClient()'), 'paired by ' + hoe);      // a second before the page reloads
+                assert.equal(await q.js("sessionStorage.getItem('lt_inlog_nieuw')"), sleutel ? 'Qr0-'.repeat(10) + 'Qr0' : null, 'login key: waits for the server and a yes');
+                await tot(async () => { try { return await q.js("document.querySelectorAll('.mp-card').length >= 4"); } catch { return false; } }, 'tiles after ' + hoe);
+                await q.sluit();
+            }
+        });
+        await proef('start: a code without a pairing, no code and no camera each say what to do', async () => {
+            for (const telefoon of [false, true]) {
+                const q = await pagina(v2, { telefoon, gekoppeld: false, vooraf: geenCamera }), toast = () => q.js("[...document.querySelectorAll('.toast-notification')].pop()?.textContent.trim()"), melding = () => q.js("document.getElementById('qr-scanner-msg').textContent");
+                await beeldVan(q, [LOS], 'plak'); await tot(async () => await toast() === FOUT, 'wrong code');
+                await beeldVan(q, [], 'plak'); await tot(async () => await toast() === 'No QR code found. Try another image.', 'no code');
+                await q.js(`document.getElementById('pairing-input-url').value = 'https://voorbeeld.invalid/'; document.querySelectorAll('.toast-notification').forEach(t => t.remove()); document.getElementById('btn-submit-pairing-url').click()`); assert.equal(await toast(), 'That is not a pairing link.');
+                await q.js("document.getElementById('btn-open-qr-scanner').click()"); await tot(async () => await melding() === 'No camera. Choose an image instead.', 'no camera');
+                assert.deepEqual(await q.js("[document.querySelector('#qr-scanner-modal [for=qr-image-input]'), document.querySelector('.foto-maken')].map(e => !!e.offsetHeight)"), [true, telefoon]);
+                assert.equal(await q.js("document.querySelector('.camera-beeld').offsetHeight"), 0, 'no empty frame'); bewaar(`begin-scanner-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
+                await beeldVan(q, [], 'plak'); await tot(async () => /No QR code/.test(await melding()), 'no code in the scanner'); assert.equal(await q.js('qrScannerOpen()'), true);
+                assert.equal(await q.js('isSyncClient()'), null); await q.sluit();
+            }
+        });
+        await proef('start: the extension is the same', async () => {
+            // As in the extension: its storage, and every other part of chrome that answers nothing.
+            const vooraf = `{ const niets = () => new Proxy(function () {}, { get: (t, k) => (k === 'then' || typeof k === 'symbol' ? undefined : niets()), apply: () => undefined }), la = {};
+                const local = { get: (k, f) => { const uit = {}; for (const n of [].concat(typeof k === 'object' && !Array.isArray(k) && k ? Object.keys(k) : k || Object.keys(la))) if (n in la) uit[n] = structuredClone(la[n]); return f ? void setTimeout(f, 0, uit) : Promise.resolve(uit); }, set: (o, f) => { Object.assign(la, structuredClone(o)); return f ? void setTimeout(f, 0) : Promise.resolve(); }, remove: (k, f) => { for (const n of [].concat(k)) delete la[n]; return f ? void setTimeout(f, 0) : Promise.resolve(); } };
+                Object.defineProperty(window, 'chrome', { value: { storage: { local, onChanged: { addListener() {} } }, runtime: { getManifest: () => ({ version: '0.50.0' }), getURL: u => u, onMessage: { addListener() {} }, sendMessage: (...a) => { const f = a.pop(); if (typeof f === 'function') setTimeout(f, 0); else return Promise.resolve(); } }, tabs: { query: (q, f) => (f ? void setTimeout(f, 0, []) : Promise.resolve([])), create() {}, onUpdated: { addListener() {} } } } }); }`;
+            for (const telefoon of [false, true]) {
+                const p = [await pagina(oud, { telefoon, gekoppeld: false, vooraf }), await pagina(site, { telefoon, gekoppeld: false, vooraf })], zichtbaar = q => q.js("[...document.querySelectorAll('#login-container *, #qr-scanner-modal *')].filter(e => e.offsetHeight && e.tagName !== 'I').map(e => e.tagName + '#' + e.id + ':' + [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight] + ':' + (e.children.length ? '' : e.textContent.trim()))");
+                for (const q of p) { await tot(() => q.js("state.currentUser === 'Dashboard User' && !!document.getElementById('dashboard-container').offsetHeight"), 'opens by itself'); await q.js("document.getElementById('btn-logout').click()"); await tot(() => q.js("!!document.getElementById('username').offsetHeight"), 'form'); }
+                assert.deepEqual(await zichtbaar(p[1]), await zichtbaar(p[0]));
+                assert.equal(await naast(await p[0].beeld(), await p[1].beeld()), 0, 'pixels that differ');
+                for (const q of p) { await q.js(geenCamera + "document.getElementById('btn-open-qr-scanner').click()"); await tot(() => q.js("document.getElementById('qr-file-fallback').style.display === 'block'"), 'scanner'); }
+                assert.deepEqual(await zichtbaar(p[1]), await zichtbaar(p[0]));
+                for (const q of p) await q.sluit();
+            }
+        });
         await proef('trial: refresh goes through usage-api, login is off, nothing is written', async () => {
             apiVragen.length = 0;
             await p.js("document.getElementById('btn-mobile-refresh').click()"); await tot(() => apiVragen.includes('GET /v1/usage?ververs=1'), 'refresh');
-            await p.js("document.getElementById('btn-inlog-nieuw').click()");
-            assert.deepEqual([await p.js("!!document.getElementById('inlog-venster')"), await p.js("document.querySelector('.toast-notification').textContent")], [false, 'Login is off in this trial.']);
+            await p.js("document.querySelectorAll('.toast-notification').forEach(t => t.remove()); inlogOpen()");
+            assert.deepEqual([await p.js("!!document.getElementById('inlog-venster')"), await p.js("document.querySelector('.toast-notification').textContent"), await p.js("document.getElementById('btn-inlog-nieuw').tagName")], [false, 'Login starts Tuesday 5 January', 'P']);
             await p.js("Promise.allSettled([cs2UpdateEnc(isSyncClient(), 'meta', m => ({ ...m, x: 1 })), publishPwaPresence(true), fetch(FIREBASE_DB_URL + '/profiles/proef/status.json', { method: 'DELETE' })])");
             await slaap(500);
             assert.deepEqual(geschreven.filter(g => g.startsWith(v2.slice(0, -1))), []);

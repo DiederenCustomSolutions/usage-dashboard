@@ -249,6 +249,49 @@ body.auth-view .app-container {
     justify-content: center;
 }
 
+/* The start screen of the web app only pairs, unless this browser has a local profile with data. The extension keeps its own. */
+body.webapp .ext-only,
+body:not(.webapp) .web-only,
+body.koppelscherm .lokaal-only {
+    display: none !important;
+}
+
+body.koppelscherm #mobile-pairing-section {
+    border-top: 0 !important;
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    body.webapp .foto-maken {
+        display: none !important;
+    }
+}
+
+/* In the light theme the scanner was see-through. */
+body.webapp #qr-scanner-modal {
+    background: var(--bg-dark) !important;
+}
+#client-pair-qr svg {
+    width: min(240px, 60vw);
+    height: auto;
+}
+@media not all and (hover: hover) and (pointer: fine) {
+    .pc-only {
+        display: none;
+    }
+}
+
+.start-kop { margin: 0 0 6px; font-size: 1rem; }
+#start-invite { margin-top: 26px; padding-top: 22px; border-top: 1px solid rgba(var(--fg-rgb), 0.1); }
+#start-invite input {
+    width: 100%; box-sizing: border-box; margin: 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 0.85rem; color: var(--text-main);
+    background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08);
+}
+#start-invite.dicht .bij-open, #start-invite:not(.dicht) .bij-dicht { display: none; }
+#start-invite button { padding: 10px 16px; font-size: 0.85rem; }
+body.webapp .geen-camera .camera-beeld { display: none; }
+
 /* Header */
 .app-header {
     display: flex;
@@ -3201,7 +3244,6 @@ a.psm-manage-btn { text-decoration: none; }
     font-size: 0.9rem; border: 1px solid var(--border-color); cursor: pointer;
 }
 .inlog-diensten label:has(:checked) { border-color: var(--color-gemini); background: rgba(var(--color-gemini-rgb), 0.1); }
-.inlog-diensten label:has(:disabled) { cursor: default; color: var(--text-muted); }
 .inlog-diensten small { margin-left: auto; }
 .inlog-code { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 16px; font: 700 1.5rem/1.4 monospace; letter-spacing: 1px; }
 .inlog-knoppen { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -38,7 +38,7 @@ function checkAccountsAndHealth() {
         'settings-client-sync', 'sync-devices-box', 'local-data-actions', 'btn-unpair'
     ].map(id => [id, veld()]));
     elements['settings-client-sync'].appendChild = function (child) { child.parentElement = this; };
-    const sandbox = vm.createContext({ kluisAlleen: () => false, inlogVerlopen: () => null,
+    const sandbox = vm.createContext({ kluisAlleen: () => false, inlogVerlopen: () => null, welkomInstellingen() {},
         Date: class extends Date { static now() { return now; } },
         setInterval() {}, // Do not start the dashboard's existing background work.
         document: {

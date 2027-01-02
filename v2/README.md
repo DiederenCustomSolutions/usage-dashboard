@@ -2,7 +2,7 @@
 
 - `server.mjs`: geeft de app-bestanden uit deze checkout en vijf leesvragen aan usage-api door. Geen netwerkpoort, alleen een socket in `/run/user/<uid>/usage-v2/` (map 0700).
 - `slot.js`: staat vóór `app.js`. Weigert elke schrijfactie naar een ander adres en elke cookie.
-- `proef.js`: staat achter `app.js`. Bewaart instellingen in de browser en zet inloggen en verwijderen uit.
+- `proef.js`: staat achter `app.js`. Bewaart instellingen in de browser en zet verwijderen uit. Inloggen staat uit zolang de instelling hieronder niet aan staat.
 - Het token blijft op de server.
 
 ## Wie komt erin
@@ -23,6 +23,15 @@ tailscale serve --bg --https=8444 unix:/run/user/$(id -u)/usage-v2/http.sock
 ```
 
 De gebruiker van de dienst moet operator van Tailscale zijn, anders met `sudo`. Bijwerken: `git pull && systemctl --user restart usage-v2`. Nooit `tailscale funnel` op deze poort.
+
+## Inloggen aanzetten
+
+Zet `"inloggen": true` in `~/.config/usage-v2/config.json` en herstart de dienst. Alleen precies `true` telt; standaard staat het uit.
+Inloggen loopt via dezelfde route als in de oude app: één versleuteld bericht (`meta.inlogVraag`) op het bestaande Firebase-adres. Met de instelling aan laat v2 alleen dat bericht door, en verder niets.
+
+## Wie mag koppelen
+
+De koppelcode geeft toegang tot alles wat de app toont, en met de inlogsleutel erin ook tot inloggen. Daarom is "Pair a phone" alleen voor eigen apparaten en is er geen knop om iemand anders uit te nodigen. Het openen van een uitnodiging zit klaar in `lib/welkom.js` (`uitnodigingRuil`), maar doet niets tot de server een eenmalige code per persoon kan inwisselen.
 
 ## Weghalen
 

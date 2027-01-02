@@ -81,7 +81,7 @@ async function main() {
                 if (foto) fs.writeFileSync(path.join(foto, `${naam}-${wat}-${thema === 'dark' ? 'donker' : 'licht'}.png`), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
             }
         }
-        const menu = () => js("[...document.querySelectorAll('.sidebar-body > button')].filter(b => b.style.display !== 'none').map(b => b.innerText.trim() || b.textContent.trim())");
+        const menu = () => js("[...document.querySelectorAll('.sidebar-body > button')].filter(b => getComputedStyle(b).display !== 'none').map(b => b.innerText.trim() || b.textContent.trim())");
         await cdp('Runtime.enable'); await cdp('Page.enable');
         await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `delete Navigator.prototype.serviceWorker;
             document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '#refresh-status-bar, .toast-notification { display: none !important; }'; document.head.append(s); });` });
@@ -89,19 +89,19 @@ async function main() {
 
         // A paired device without the login key: a hint, nothing sent.
         // Off: the menu as it always was. On: only "Add user"; the rest works from Settings. And back.
-        const oudMenu = ['Add profile', 'Guided setup', 'Add measuring profile'];
+        const oudMenu = ['Add profile', 'Add measuring profile'];      // the guide is about the extension, not on the web app
         await laad(`${basis}?key=${KEY}&bin=proef&provider=firebase`);
-        await tot(async () => (await menu()).length === 2, 'menu uit');
-        assert.deepEqual(await menu(), oudMenu.slice(0, 2), 'no measuring profile while the server does not handle it');
+        await tot(async () => (await menu()).length === 1, 'menu uit');
+        assert.deepEqual(await menu(), oudMenu.slice(0, 1), 'no measuring profile while the server does not handle it');
         schrijf({ ...meta, chromeInlog: true });
-        await tot(async () => (await menu()).length === 3, 'menu Chrome');
+        await tot(async () => (await menu()).length === 2, 'menu Chrome');
         assert.deepEqual(await menu(), oudMenu);
         const volgorde = () => js("[...document.querySelector('.sidebar-body').children].map(e => e.id)"), eerst = await volgorde();
         await stand([]);
-        await tot(async () => (await menu()).length === 1, 'menu aan');
+        await tot(async () => (await menu())[0] === 'Add user', 'menu aan');
         assert.deepEqual(await menu(), ['Add user']);
         schrijf({ ...meta, inlogStand: null });
-        await tot(async () => (await menu()).length === 3, 'menu weer uit');
+        await tot(async () => (await menu()).length === 2, 'menu weer uit');
         assert.deepEqual([await volgorde(), await js("document.getElementById('settings-chrome').hidden")], [eerst, true]);
         await stand([]);
         await tot(() => js("document.getElementById('btn-inlog-nieuw').style.display === ''"), 'knop');
@@ -122,11 +122,11 @@ async function main() {
         await leg('7-settings', 'settings-chrome');
         await klik('#btn-open-add-measuring'); await klik('#btn-open-add-profile');
         assert.ok(await js("['add-measuring-name', 'add-profile-panel'].every(id => document.getElementById(id).offsetParent)"), 'panels open in Settings');
-        await klik('#btn-open-onboarding-sidebar'); assert.ok(await js("document.getElementById('onboarding-modal').style.display === 'flex'"));
-        await klik('#btn-close-onboarding'); await klik('#btn-open-add-measuring'); await klik('#btn-open-add-profile');
+        assert.equal(await js("document.getElementById('btn-open-onboarding-sidebar').getClientRects().length"), 0);
+        await klik('#btn-open-add-measuring'); await klik('#btn-open-add-profile');
         await klik('[data-tab=tab-dashboard]');
         await klik('#btn-inlog-nieuw'); await toont('Add user');
-        assert.ok(await js("document.querySelector('#inlog-venster [value=claude]').disabled")); await toont('Not available yet');
+        assert.deepEqual(await js("[...document.querySelectorAll('#inlog-venster [name=inlog-dienst]')].map(e => e.value)"), ['codex', 'antigravity'], 'only what works');
         await js("document.getElementById('inlog-naam').value = 'Anna'");
         await leg('1-gebruiker-toevoegen');
         await js("document.getElementById('inlog-naam').value = ''"); await klik('[data-inlog=start]'); await toont('Use 2–24 letters');
@@ -207,7 +207,7 @@ async function main() {
         await tot(async () => { for (const [id, b] of Object.entries(meta.inlogVraag)) if (!bekend.includes(id) && (await ontsleutel(SLEUTEL, id, 'app', b))?.type === 'start') return true; }, 'laatste start');
         const uit = { ...meta }; delete uit.inlogStand; delete uit.inlogVraag; delete uit.inlogAntwoord; schrijf(uit);
         await weg();
-        await tot(async () => (await menu()).length === 3, 'menu uit na gebruik');
+        await tot(async () => (await menu()).length === 2, 'menu uit na gebruik');
         assert.deepEqual(await menu(), oudMenu);
         await tot(() => js("!document.querySelector('[data-inlog-account]')"), 'geen oude tegels');
         await slaap(300);

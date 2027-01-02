@@ -1,6 +1,6 @@
 /* Only in the trial: v2/server.mjs puts this file behind app.js, the website never loads it. slot.js, in front of it, is the lock.
    Nothing leaves this page for the shared addresses: names, tiles and visibility stay in this browser, a refresh goes
-   through usage-api, and logging in is off. Ends with the trial: remove this file. */
+   through usage-api, and logging in is off until "inloggen" is on in the config of the server (V2_INLOGGEN). Ends with the trial: remove this file. */
 (() => {
     const BEWAAR = "ud_v2_instellingen";
     usageApi = vraag => fetch("api/" + vraag, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error("http " + r.status); return r.json(); });
@@ -43,10 +43,28 @@
         bezig = false;
     };
 
-    // Before every other handler.
+    // Most devices still pair from the old app.
+    document.querySelectorAll(".pairing-hint").forEach(h => { h.textContent = "In the old app: Settings, Add a phone"; });
+
+    // A login goes through the same messages as in the old app, and only those may be written.
+    const werk = cs2UpdateEnc, alleenLezen = () => Promise.reject(new Error("Trial: read only"));
+    cs2UpdateEnc = (cfg, sub, zet, ...rest) => (V2_INLOGGEN && sub === "meta" ? werk(cfg, sub, m => {
+        const zonder = o => JSON.stringify({ ...o, inlogVraag: 0 }), voor = zonder(m), na = zet(m) || m;
+        if (na !== CS2_SKIP && zonder(na) !== voor) throw new Error("Trial: read only");
+        return na;
+    }, ...rest) : alleenLezen());
+    document.getElementById("btn-open-add-measuring").remove();       // writes something else, so not here
+    if (!V2_INLOGGEN) {
+        const UIT = "Login starts Tuesday 5 January";
+        welkomLoginUit = UIT;
+        inlogOpen = () => showToast(UIT);
+        document.getElementById("btn-inlog-nieuw").outerHTML = `<p id="btn-inlog-nieuw" class="section-desc" style="display:none">${UIT}</p>`;
+    }
+    // Before every other handler: a login through Chrome, and every login while it is off.
     window.addEventListener("click", e => {
-        if (!e.target.closest?.(".login-btn, #btn-inlog-nieuw, #btn-open-add-measuring")) return;
+        const knop = e.target.closest?.(".login-btn");
+        if (!knop || (V2_INLOGGEN && knop.dataset.inlogAccount)) return;
         e.preventDefault(); e.stopImmediatePropagation();
-        showToast("Login is off in this trial.");
+        showToast(V2_INLOGGEN ? "Log in from the old app." : welkomLoginUit);
     }, true);
 })();

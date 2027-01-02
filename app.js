@@ -362,6 +362,7 @@ applyTheme();
    INITIALIZATION & AUTHENTICATION
    ========================================================================== */
 document.addEventListener("DOMContentLoaded", () => {
+    document.body.classList.toggle("webapp", !DB.isExtension);
     initThemeToggle();
     setupEventListeners();
     initUsageByModel();
@@ -1085,9 +1086,10 @@ function initApp() {
         return;
     }
 
-    // PWA-modus: login-scherm tonen (meerdere gebruikers op zelfde apparaat mogelijk)
-    DB.get(["lt_current_user", "lt_remembered_login"], (res) => {
-        if (res.lt_current_user) {
+    // Web app without a pairing: the start screen pairs. Only a local profile that holds something opens by itself; an empty
+    // one stays stored, but shows nothing but a dashboard without figures.
+    DB.get(["lt_current_user", "lt_remembered_login", "lt_users", "lt_sync_config"], (res) => {
+        if (res.lt_current_user && (res.lt_sync_config?.enabled || hasOwnData(res.lt_users?.[res.lt_current_user]))) {
             state.currentUser = res.lt_current_user;
             showView("dashboard");
             loadUserData();
@@ -1095,7 +1097,7 @@ function initApp() {
             const { username, passHash } = res.lt_remembered_login;
             DB.get(["lt_users"], (r2) => {
                 const users = r2.lt_users || {};
-                if (users[username] && users[username].passHash === passHash) {
+                if (hasOwnData(users[username]) && users[username].passHash === passHash) {
                     state.currentUser = username;
                     DB.set({ lt_current_user: username }, () => {
                         showView("dashboard");
@@ -1272,7 +1274,12 @@ function simpleHash(str) {
     return "h" + Math.abs(hash);
 }
 
+const hasOwnData = user => !!user && !!(user.logs?.length || user.threads?.length || Object.values(user.syncStatus || {}).some(Boolean));
+
 function showView(view) {
+    // Logging in to a local profile is only offered where there is one with data.
+    if (view === "login" && !DB.isExtension) DB.get(["lt_users", "lt_sync_config"], res =>
+        document.body.classList.toggle("koppelscherm", !res.lt_sync_config?.enabled && !Object.values(res.lt_users || {}).some(hasOwnData)));
     const loginBox = document.getElementById("login-container");
     const dashBox = document.getElementById("dashboard-container");
     document.body.classList.toggle("auth-view", view === "login");
@@ -2920,6 +2927,7 @@ function setupEventListeners() {
     if (btnSubmitPairing) {
         btnSubmitPairing.addEventListener("click", () => {
             const urlVal = document.getElementById("pairing-input-url").value.trim();
+            if (!DB.isExtension) return welkomLink(urlVal, "That is not a pairing link.");
             if (kluisAlleen() || inlogUitLink(urlVal)) return handleQRResult(urlVal);
             if (!urlVal) {
                 alert("Please enter a valid pairing URL.");
@@ -4527,7 +4535,7 @@ function renderProfileChips(elementId, model) {
    ========================================================================== */
 function renderGettingStartedBanner() {
     const banner = document.getElementById("getting-started-banner");
-    if (!banner) return;
+    if (!banner || !DB.isExtension) return;      // about the extension; on the web app lib/welkom.js shows the way
 
     const claudeSynced  = !!(state.syncStatus && state.syncStatus.claude);
     const chatgptSynced = !!(state.syncStatus && state.syncStatus.chatgpt);
@@ -7325,6 +7333,7 @@ function applyMobileSyncUI() {
                 localStorage.removeItem("lt_users");
                 CookieStorage.remove("lt_sync_client_config");
                 inlogVergeet();
+                welkomKlaar();
                 kluisVergeet();
                 window.location.reload();
             }
@@ -7358,29 +7367,7 @@ function applyMobileSyncUI() {
             showToast(`<i class="fa-solid fa-check"></i> Saved`);
         });
     }
-    // Phone pairing from a paired PWA: same link as the extension's QR, built only when opened.
-    const pairPhone = document.getElementById("client-pair-phone");
-    if (pairPhone && !pairPhone.dataset.bound) {
-        pairPhone.dataset.bound = "1";
-        pairPhone.addEventListener("toggle", () => {
-            const qrEl = document.getElementById("client-pair-qr");
-            const cfg = isSyncClient();
-            if (!pairPhone.open || !qrEl || !cfg?.pairingKey || !cfg?.binId) {
-                if (qrEl) qrEl.innerHTML = "";
-                document.getElementById("client-login-code").hidden = true;
-                document.getElementById("client-login-qr").innerHTML = "";
-                return;
-            }
-            const params = new URLSearchParams({ key: cfg.pairingKey, bin: cfg.binId });
-            if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
-            const loginKey = inlogSleutel();
-            // The camera opens the first code as a page, so the login key is in its own code, for the scanner in the app.
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html${cfg.kluis ? "" : `?${params}`}`);
-            document.getElementById("client-login-code").hidden = !loginKey;
-            if (cfg.kluis) document.querySelector("#client-login-code p").textContent = "Then scan this in the app";     // that is enough there
-            document.getElementById("client-login-qr").innerHTML = loginKey ? pairingQrSvg(`usage-login:${cfg.kluis ? "" : `?${params}`}#lk=${loginKey}`) : "";
-        });
-    }
+    welkomInstellingen();
     const devicesBox = document.getElementById("sync-devices-box");
     if (devicesBox && devicesBox.parentElement !== clientPanel) {
         clientPanel.appendChild(devicesBox);
@@ -7423,15 +7410,34 @@ function initQRScanner() {
         if (document.visibilityState === "hidden" && document.getElementById("qr-file-fallback").style.display !== "block") closeQRScanner();
     });
     if (fileInput) fileInput.addEventListener("change", handleQRFileInput);
+    document.getElementById("qr-image-input").addEventListener("change", handleQRFileInput);
+    // A picture of the code, pasted on the start screen or in the scanner.
+    if (!DB.isExtension) document.addEventListener("paste", e => {
+        const picture = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/"));
+        if (!picture || !(qrScannerOpen() || document.body.classList.contains("auth-view"))) return;
+        e.preventDefault();
+        readQRPicture(picture);
+    });
 
     // Draai chevron-icoon van <details> open/dicht
     const details = document.querySelector("#mobile-pairing-section details");
     const icon = document.getElementById("pairing-details-icon");
+    if (details && !DB.isExtension) {
+        details.open = true;
+        document.getElementById("pairing-input-url").placeholder = "Paste the pairing link here";
+        document.getElementById("btn-open-invite").addEventListener("click", () => welkomLink(document.getElementById("invite-input-url").value.trim(), "That is not an invite link."));
+    }
     if (details && icon) {
         details.addEventListener("toggle", () => {
             icon.style.transform = details.open ? "rotate(90deg)" : "rotate(0deg)";
         });
     }
+}
+
+// "Add a phone" in older versions shows two codes close together. The one with everything counts; a code with only the login
+// key does nothing yet on a device without a pairing.
+function qrPick(texts) {
+    return texts.find(t => inlogUitLink(t) && (isSyncClient() || /[?&]key=/.test(t))) || texts.find(t => !inlogUitLink(t)) || texts[0];
 }
 
 // Reads the QR code in a picture or a camera image: async source => text, or undefined without a code. The browser's own
@@ -7443,8 +7449,7 @@ function qrReader() {
         if (own && own.includes("qr_code")) {
             const detector = new BarcodeDetector({ formats: ["qr_code"] });
             return async source => {
-                const texts = (await detector.detect(source)).map(c => c.rawValue);
-                return texts.find(t => inlogUitLink(t)) || texts[0];      // "Add a phone" shows two codes close together
+                return qrPick((await detector.detect(source)).map(c => c.rawValue));
             };
         }
         await new Promise((ok, fail) => {
@@ -7467,8 +7472,17 @@ function qrReader() {
                 canvas.width = Math.round(w * scale);
                 canvas.height = Math.round(h * scale);
                 ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-                const code = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
-                if (code && code.data) return code.data;
+                const look = () => jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
+                const code = look();
+                if (!code || !code.data) continue;
+                if (video) return code.data;
+                // jsQR gives one code: cover it and look for the other one.
+                const { topLeftCorner: a, topRightCorner: b, bottomRightCorner: c, bottomLeftCorner: d } = code.location;
+                ctx.fillStyle = "#fff";
+                ctx.beginPath();
+                for (const p of [a, b, c, d]) ctx.lineTo(p.x, p.y);
+                ctx.fill();
+                return qrPick([code.data, look()?.data].filter(Boolean));
             }
         };
     })().catch(e => { _qrReader = null; throw e; }));
@@ -7492,7 +7506,8 @@ function openQRScanner() {
     modal.style.display = "flex";
     document.getElementById("qr-file-fallback").style.display = "none";
 
-    setQRScannerMsg("Point your camera at the QR code shown on your PC.");
+    setQRScannerMsg(DB.isExtension ? "Point your camera at the QR code shown on your PC." : "Point your camera at the code.");
+    modal.classList.remove("geen-camera");
 
     // Probeer camera te openen
     (navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } }) : Promise.reject(new Error("camera")))
@@ -7509,9 +7524,10 @@ function openQRScanner() {
             // Camera geweigerd of niet beschikbaar — toon file-fallback
             closeQRScanner();
             modal.style.display = "flex";
+            modal.classList.add("geen-camera");
             document.getElementById("qr-video").style.display = "none";
             document.getElementById("qr-file-fallback").style.display = "block";
-            document.getElementById("qr-scanner-msg").textContent = "Camera access denied. Take a photo instead:";
+            document.getElementById("qr-scanner-msg").textContent = DB.isExtension ? "Camera access denied. Take a photo instead:" : "No camera. Choose an image instead.";
         });
 }
 
@@ -7535,20 +7551,31 @@ function startLiveQRScan(video, stream) {
 
 function handleQRFileInput(e) {
     const file = e.target.files[0];
-    if (!file) return;
-    const img = new Image(), url = URL.createObjectURL(file);
-    img.onload = () => {
-        qrReader().then(read => read(img)).then(text => {
-            if (!text) setQRScannerMsg("⚠️ No QR code found in the photo. Try again with better lighting.", true);
-            else if (!qrIsOwnPairing(text)) handleQRResult(text);
-        }).catch(() => setQRScannerMsg("⚠️ Could not read the photo. Try again.", true)).finally(() => URL.revokeObjectURL(url));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); setQRScannerMsg("⚠️ Could not read the photo. Try again.", true); };
-    img.src = url;
+    if (file) readQRPicture(file);
     e.target.value = "";    // the same photo can be chosen again
 }
 
-function handleQRResult(rawUrl) {
+const qrScannerOpen = () => document.getElementById("qr-scanner-modal").style.display === "flex";
+// In the scanner when that is open, else as a toast.
+function qrTell(text, short = text) {
+    if (qrScannerOpen()) setQRScannerMsg(text, true);
+    else showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> ${short}`);
+}
+
+function readQRPicture(file) {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+        qrReader().then(read => read(img)).then(text => {
+            if (!text) qrTell("⚠️ No QR code found in the photo. Try again with better lighting.", "No QR code found. Try another image.");
+            else if (!qrIsOwnPairing(text)) handleQRResult(text);
+        }).catch(() => qrTell("⚠️ Could not read the photo. Try again.", "Could not read the image. Try again.")).finally(() => URL.revokeObjectURL(url));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); qrTell("⚠️ Could not read the photo. Try again.", "Could not read the image. Try again."); };
+    img.src = url;
+}
+
+// gevraagd: an invite, whose own window already asked about the login key. True when the pairing is there.
+function handleQRResult(rawUrl, gevraagd = false) {
     closeQRScanner();
     if (kluisAlleen()) {
         const sleutel = inlogUitLink(rawUrl);
@@ -7575,7 +7602,7 @@ function handleQRResult(rawUrl) {
         // Only the login key is new: no reload.
         const paired = isSyncClient();
         if (inlogUitLink(rawUrl) && (paired ? !key || samePairing(paired, { pairingKey: key, binId: bin, provider }) : !key)) {
-            if (paired) { inlogNeemSleutel(rawUrl); loadCloudUserData(); }
+            if (paired) { inlogNeemSleutel(rawUrl, false, false, false, gevraagd); loadCloudUserData(); return true; }
             else kluisNieuweSleutel(inlogUitLink(rawUrl), "Pair this device first.");
             return;
         }
@@ -7588,12 +7615,13 @@ function handleQRResult(rawUrl) {
         const config = { pairingKey: key, binId: bin, provider, enabled: true };
         const current = isSyncClient();
         if (!mayReplacePairing(current, config)) return;
-        inlogNeemSleutel(rawUrl, otherPairing(current, config), true);
+        inlogNeemSleutel(rawUrl, otherPairing(current, config), true, true, gevraagd);
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
 
         showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Pairing…`);
         setTimeout(() => window.location.reload(), 1000);
+        return true;
     } catch (err) {
         showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Could not process QR code.`);
     }

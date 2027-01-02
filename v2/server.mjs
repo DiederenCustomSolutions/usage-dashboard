@@ -18,7 +18,7 @@ const BESTAND = /^(index\.html|app\.js|style\.css|manifest\.webmanifest|assets\/
 const VRAGEN = { usage: ["ververs"], quota: [], trend: ["account", "venster", "van", "tot", "per"], verbruik: ["van", "tot", "groep"], verloop: ["max"] };
 
 const eigenAdressen = () => Object.values(os.networkInterfaces()).flat().map(a => a.address);
-export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, api = "http://127.0.0.1:8787", repo = REPO, fetchImpl = fetch }) {
+export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, api = "http://127.0.0.1:8787", repo = REPO, inloggen = false, fetchImpl = fetch }) {
     const mag = new Set(gebruikers.map(g => String(g).toLowerCase()));
     return http.createServer(async (req, res) => {
         const stuur = (code, soort, inhoud, extra = {}) => {
@@ -61,7 +61,7 @@ export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, 
             // In one file and the lock first, so the app never runs without it, also not when it stops halfway.
             if (naam === "app.js") {
                 const [slot, proef] = await Promise.all(["slot.js", "proef.js"].map(f => fs.promises.readFile(path.join(MAP, f))));
-                inhoud = Buffer.concat([slot, Buffer.from("\n;"), inhoud, Buffer.from("\n;"), proef]);
+                inhoud = Buffer.concat([Buffer.from(`const V2_INLOGGEN = ${inloggen === true};\n`), slot, Buffer.from("\n;"), inhoud, Buffer.from("\n;"), proef]);
             }
             stuur(200, SOORT[path.extname(naam)], inhoud);
         } catch { if (res.headersSent) res.destroy(); else nee(500, "Error"); }
@@ -75,5 +75,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // Made by systemd, for this user only, and gone when the service stops.
     if (!process.env.RUNTIME_DIRECTORY) { console.error("usage-v2: start als dienst (v2/install.sh)"); process.exit(1); }
     const token = fs.readFileSync(path.join(thuis, "usage-api", "token"), "utf8").trim(), sok = path.join(process.env.RUNTIME_DIRECTORY, "http.sock");
-    createServer({ gebruikers: config.gebruikers, host: config.host, token, api: config.api }).listen(sok, () => console.log("usage-v2: " + sok));
+    createServer({ gebruikers: config.gebruikers, host: config.host, token, api: config.api, inloggen: config.inloggen }).listen(sok, () => console.log("usage-v2: " + sok));
 }

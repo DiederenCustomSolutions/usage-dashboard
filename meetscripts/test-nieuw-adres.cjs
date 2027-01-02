@@ -271,10 +271,10 @@ async function main() {
         await a.wacht(a.alleen, 'sleutel terug');
         assert.deepEqual(opOud(), [], 'not one request to the old address since the move');
 
-        stap('Add a phone: no old pairing in the codes; the second one is enough for a new device');
-        await a.klik('[data-tab=tab-settings]'); await a.js("window.__qr = []; const echt = pairingQrSvg; pairingQrSvg = t => { __qr.push(t); return echt(t); }; document.getElementById('client-pair-phone').open = true"); await a.wacht('__qr.length === 2');
+        stap('Add a phone: no old pairing in the code; it is enough for a new device');
+        await a.klik('[data-tab=tab-settings]'); await a.js("window.__qr = []; const echt = pairingQrSvg; pairingQrSvg = t => { __qr.push(t); return echt(t); }; document.getElementById('client-pair-phone').open = true"); await a.wacht('__qr.length === 1');
         const codes = await a.js('__qr');
-        assert.ok(/\/index\.html$/.test(codes[0]) && codes[1] === LINK && !codes.join().includes(KEY));
+        assert.ok(codes[0] === LINK && !codes.join().includes(KEY));
         await leg(a, '4-telefoon-toevoegen', 'client-pair-phone');
         const c = await tab(await toestel()); await c.laad(basis); await c.js('inlogSleutel()');
         await c.js(`handleQRResult(${JSON.stringify(LINK)})`); await c.wacht(c.alleen, 'nieuw toestel');
