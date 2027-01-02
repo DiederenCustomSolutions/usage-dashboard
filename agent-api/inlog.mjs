@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { decrypt, encrypt } from "./server.mjs";
 import { laadInlogApp, opruimer } from "./inlog-app.mjs";
 import { beideKanalen, laadDoorgever } from "./doorgeven.mjs";
+import { laadPersonen } from "./personen.mjs";
 import { KNOPVELDEN, LIJSTVELD, createTegels } from "./tegels.mjs";
 import { loadProfielen, byPid, setField, defaultFile, NAAM_RE } from "./profielen.mjs";
 
@@ -200,7 +201,7 @@ export function createLoginService(config, secrets, { fetchImpl = fetch, run = r
 
 // Called once when the service starts. Fixed order: first decide here, without the database, what is allowed; only then
 // open the stream, and only when something is. A request is never read before that. Measuring does not depend on any of this.
-export async function startInlog({ config, configPath, secrets, meters, koppelingen = [], vraag, bijLezen, lezer = null, vraagVerversing, log = console }) {
+export async function startInlog({ config, configPath, secrets, meters, koppelingen = [], vraag, bijLezen, lezer = null, vraagVerversing, log = console, systeem }) {
     let chrome = false;           // the Chrome routes (loginRequests, addRequests): only with their own setting, off by default
     try { chrome = config.chrome_inlog === true && loadProfielen().profielen.length > 0; } catch { log.error("usage-api: profielen.json is niet leesbaar; inloggen via Chrome staat uit"); }
     const app = laadInlogApp({ config, configPath, meters });
@@ -213,6 +214,8 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     const tegelsNieuw = nieuw && createTegels({ meters, koppelingen, vraag, kanaal: nieuw.kanaal, vraagMinS: config.ververs_vraag_min_s ?? 120,
         bestand: path.join(path.dirname(configPath), "tegels-nieuw.json") });
     if (nieuw) { app?.koppel(beideKanalen(dienst.kanaal, nieuw.kanaal)); nieuw.koppel({ tegels: tegelsNieuw, app, bijGelukt: vertel }); }
+    // An address per person (personen.mjs); null without the setting toegang.
+    const personen = laadPersonen({ config, configPath, secrets, lezer: nieuw && lezer, meters, koppelingen, vraag, log, systeem });
     // Once per start: tells the screens at the old address that they can look at the new one (lib/kluis.js).
     let verteld = false;
     async function vertel() {
@@ -239,5 +242,6 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     tegelsNieuw.verwerk().catch(() => {});       // the switch for the button; the old address does this at its first event
     // With nieuw_adres the API does not read the old status any more, so the stream on it tells which names are there.
     nieuw.start({ oudeStatus: `${secrets.dbUrl.replace(/\/$/, "")}/profiles/${secrets.binId}/status.json`, bijNamen: gezien });
-    return { close() { stroom?.close(); nieuw.close(); } };
+    personen?.start();
+    return { close() { stroom?.close(); nieuw.close(); personen?.close(); tegels.close(); tegelsNieuw.close(); } };
 }

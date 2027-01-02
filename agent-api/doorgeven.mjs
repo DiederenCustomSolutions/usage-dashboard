@@ -100,7 +100,11 @@ export function kinderen(pad, data) {
 }
 
 // lezer: chrome-lezen.mjs. vraagVerversing(now): asks the measuring Chromes to measure.
-export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversing, clock = Date.now, fetchImpl = fetch, herkansing = HERKANSING_MS, log = console }) {
+// eigen: for the address of one person (personen.mjs); null for the shared one. Then lezer gives only what that person may see,
+//   mag() reads the rules again and says whether anything may go out at all, lid() whether the person is still in them,
+//   meta() the fields of meta that depend on them, archief(pid) whether that history may be there, and opdracht(x) gets what
+//   this person asks about the access itself (uitnodigen.mjs).
+export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversing, eigen = null, clock = Date.now, fetchImpl = fetch, herkansing = HERKANSING_MS, log = console }) {
     const kluis = createKluis(sleutel), basis = `${dbUrl.replace(/\/$/, "")}/profiles/${kluis.adres}/`;
     let staat = leesStaat(bestand, clock());
     bewaarStaat(bestand, staat);            // cannot be stored: the route stays off
@@ -108,11 +112,18 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
     const verstuurd = new Map(), gewist = new Set();
     const archieven = new Map(), ververst = new Map();      // device -> its last refresh: a next message can hold it again
     let tegels = null, app = null, bijGelukt = null, rij = Promise.resolve(), nogEens = false, gemeld = false, allesOp = -Infinity, dicht = false;
+    const onderweg = new Set();
 
     // First on disk, then in memory: what could not be stored did not happen.
     function wijzig(fn) { const nieuw = structuredClone(staat); fn(nieuw); bewaarStaat(bestand, nieuw); staat = nieuw; }
 
-    async function zet(tak, inhoud) {
+    function zet(tak, inhoud) {
+        if (eigen && dicht) return Promise.reject(new Error("dicht"));     // the address may be empty already
+        const werk = schrijf(tak, inhoud).finally(() => onderweg.delete(werk));
+        onderweg.add(werk);
+        return werk;
+    }
+    async function schrijf(tak, inhoud) {
         const signal = AbortSignal.timeout(15000);
         let body = "null";
         if (inhoud !== null) {
@@ -128,14 +139,20 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
     function beeld() {
         const namen = [...new Set([...lezer.pids(), ...Object.keys(staat.tegels)])];
         const { meterRefreshAt, ...meta } = staat.meta;
-        return { namen, meta: { schema: 2, ...meta, profielen: namen } };
+        return { namen, meta: eigen && !eigen.lid() ? { schema: 2, profielen: [] } : { schema: 2, ...meta, ...eigen?.meta(), profielen: namen } };
+    }
+    function inhouden() {
+        const { meta } = beeld();
+        return [...Object.entries(lezer.standen()).map(([pid, s]) => [STATUS + pid, JSON.stringify(s)]),
+            ...Object.entries(staat.tegels).map(([naam, tekst]) => [STATUS + naam, tekst]), [META, JSON.stringify(meta)]];
     }
     async function ronde() {
-        const { namen, meta } = beeld();
-        const wil = [...Object.entries(lezer.standen()).map(([pid, s]) => [STATUS + pid, JSON.stringify(s)]),
-            ...Object.entries(staat.tegels).map(([naam, tekst]) => [STATUS + naam, tekst]), [META, JSON.stringify(meta)]];
-        for (const [tak, tekst] of wil) {
-            if (verstuurd.get(tak) === tekst) continue;
+        if (eigen && !eigen.mag()) return;
+        const { namen } = beeld();
+        for (const [tak, eerst] of inhouden()) {
+            // For a person: by the rules of this very moment, nothing waits between here and the sending.
+            const tekst = !eigen ? eerst : eigen.mag() ? new Map(inhouden()).get(tak) : undefined;
+            if (tekst === undefined || verstuurd.get(tak) === tekst) continue;
             verstuurd.delete(tak);
             await zet(tak, JSON.parse(tekst));
             verstuurd.set(tak, tekst); gewist.delete(tak);
@@ -143,7 +160,9 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
         // After the list, so a screen never misses something that the list still names. Their number stays.
         for (const tak of Object.keys(staat.nummers)) {
             const [, naam] = /^(?:server\/status|archief)\/(.+)$/.exec(tak) ?? [];
-            if (naam === undefined || namen.includes(naam) || gewist.has(tak)) continue;
+            if (eigen && !eigen.mag()) return;            // not known who may see what: also nothing goes away
+            const blijft = !eigen ? namen.includes(naam) : tak.startsWith("archief/") ? eigen.archief(naam) : beeld().namen.includes(naam);
+            if (naam === undefined || blijft || gewist.has(tak)) continue;
             await zet(tak, null);
             gewist.add(tak); verstuurd.delete(tak); archieven.delete(naam);
         }
@@ -187,6 +206,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
 
     // One request of one device. Its number is stored before anything happens, so it counts once, also after a restart.
     function verwerkVerzoek(toestel, bericht) {
+        if (eigen && !(eigen.mag() && eigen.lid())) return;
         const now = clock();
         if (!TOESTEL_RE.test(toestel) || !(bericht?.n > (staat.gezien[toestel] ?? staat.vloer)) || bericht.n > now + DAG) return;
         const inhoud = kluis.open(`verzoek/${toestel}`, toestel, bericht, MAX_VERZOEK);
@@ -213,6 +233,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
             for (const id of [...vragen.keys()].slice(0, -MAX_VRAGEN)) vragen.delete(id);
             app?.verwerk().catch(() => {});
         }
+        if (eigen && isObject(inhoud.toegang)) eigen.opdracht(inhoud.toegang, toestel);
         if (isObject(inhoud.archief)) for (const [pid, at] of Object.entries(inhoud.archief).slice(0, 50)) if (vers(at)) stuurArchief(pid);
         if (ververs) {
             ververst.set(toestel, inhoud.ververs);
@@ -246,16 +267,18 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
 
     const stromen = [];
     return {
-        kanaal, verwerkVerzoek, oudeWijziging, leesChromes,
+        kanaal, verwerkVerzoek, oudeWijziging, leesChromes, stuur,
         // bijGelukt: called when everything is at the new address.
         koppel(delen) { ({ tegels = null, app = null, bijGelukt = null } = delen); },
-        // oudeStatus: address of the old status branch. bijNamen: gets the names an event there touched.
-        start({ oudeStatus, bijNamen }) {
-            stromen.push(luister(oudeStatus, (pad, data) => { bijNamen?.(oudeWijziging(pad, data)); }, { fetchImpl }),
-                luister(`${basis}verzoek.json`, (pad, data) => { for (const [toestel, bericht] of kinderen(pad, data)) if (bericht) { try { verwerkVerzoek(toestel, bericht); } catch { log.error("usage-api: nieuw adres: bewaren mislukt"); } } }, { fetchImpl }));
+        // oudeStatus: address of the old status branch, not for a person. bijNamen: gets the names an event there touched.
+        start({ oudeStatus, bijNamen } = {}) {
+            if (oudeStatus) stromen.push(luister(oudeStatus, (pad, data) => { bijNamen?.(oudeWijziging(pad, data)); }, { fetchImpl }));
+            stromen.push(luister(`${basis}verzoek.json`, (pad, data) => { for (const [toestel, bericht] of kinderen(pad, data)) if (bericht) { try { verwerkVerzoek(toestel, bericht); } catch { log.error("usage-api: nieuw adres: bewaren mislukt"); } } }, { fetchImpl }));
             leesChromes().catch(() => {});
         },
         close() { dicht = true; stromen.forEach(s => s.close()); },
+        // For good: after this nothing of here arrives at the address any more.
+        async sluitAf() { this.close(); await Promise.allSettled([...onderweg]); },
         rust: () => rij
     };
 }

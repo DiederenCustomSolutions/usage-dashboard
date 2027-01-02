@@ -8,6 +8,7 @@
 //
 //   node agent-api/inlog-geheim.mjs            makes the key if there is none; does not show it
 //   node agent-api/inlog-geheim.mjs --link     prints the text to paste (pairing and key); for the shortcut on the pc
+//   node agent-api/inlog-geheim.mjs --beheerder   the same with the personal key of the admin (personen.mjs); others get an invitation
 import { randomBytes, webcrypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -59,7 +60,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
         if (!config.inlog_app) throw new Error("uit");
         const bestand = naast(config.inlog_app.sleutel_bestand ?? "inlog-sleutel");
-        if (process.argv[2] === "--link") {
+        if (process.argv[2] === "--beheerder") {
+            const { beheerder } = JSON.parse(fs.readFileSync(naast("toegang.json"), "utf8"));
+            console.log(`usage-login:#lk=${leesSleutel(naast(path.join("personen", `${beheerder}.sleutel`)))}`);
+        } else if (process.argv[2] === "--link") {
             const { pairingKey, binId } = JSON.parse(fs.readFileSync(naast(config.sync_bestand || "sync.json"), "utf8"));
             if (!pairingKey || !binId) throw new Error("koppeling");
             console.log(`usage-login:?${new URLSearchParams({ key: pairingKey, bin: binId, provider: "firebase" })}#lk=${leesSleutel(bestand)}`);
