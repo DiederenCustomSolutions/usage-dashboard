@@ -43,11 +43,14 @@
     };
 
     const knop = (wat, tekst, soort) => `<button type="button" class="btn-${soort} w-100" data-wizard="${wat}">${tekst}</button>`;
+    // An invite that was opened here (lib/toegang.js). On an iPhone the installed app cannot see it, so it is copied first.
+    const uitnodiging = () => (typeof toegangWacht === "function" && !toegangWacht()?.zelf && toegangWacht()?.code) || "";
     function inhoud() {
         if (bewaard("localStorage", GEDAAN)) return `<p>${dit.soort === "pc" ? `Open the ${APP} app to continue` : `Open ${APP} from your home screen`}</p>`;
         if (aanbod && !geweigerd) return knop("installeer", "Install app", "primary");
         if (dit.ander) return `<p>Open this page in ${dit.ander}</p><p class="wizard-adres">${location.origin}</p>${knop("kopieer", "Copy link", "primary")}`;
-        return `<ol>${STAPPEN[dit.soort].map(([beeld, tekst]) => `<li>${beeld}<span>${tekst}</span></li>`).join("")}</ol>`;
+        const mee = dit.soort === "ios" && uitnodiging(), stappen = mee ? [...STAPPEN.ios.slice(0, 2), [OPEN, `Open ${APP}, then tap Paste invite`]] : STAPPEN[dit.soort];
+        return `${mee ? knop("uitnodiging", "Copy invite", "primary") : ""}<ol>${stappen.map(([beeld, tekst]) => `<li>${beeld}<span>${tekst}</span></li>`).join("")}</ol>`;
     }
     function toon() {
         const aan = !alsApp() && !bewaard("sessionStorage", HIER);
@@ -68,7 +71,8 @@
     });
     window.addEventListener("appinstalled", () => { aanbod = null; bewaard("localStorage", GEDAAN, "1"); toon(); });
     // On a pc the page itself moves into the window of the app.
-    matchMedia("(display-mode: standalone)").addEventListener("change", toon);
+    matchMedia("(display-mode: standalone)").addEventListener("change", () => { toon(); if (typeof toegangVenster === "function") toegangVenster(); });
+    window.addEventListener("hashchange", toon);
 
     const doe = {
         async installeer(k) {
@@ -80,14 +84,19 @@
             toon();
         },
         async kopieer() {
-            try { await navigator.clipboard.writeText(location.origin + location.pathname); showToast("Link copied."); }
+            try { await navigator.clipboard.writeText(uitnodiging() ? toegangLink(uitnodiging()) : location.origin + location.pathname); showToast("Link copied."); }
             catch (e) { getSelection().selectAllChildren(document.querySelector(".wizard-adres")); showToast("Copy the selected address."); }
         },
-        hier() { bewaard("sessionStorage", HIER, "1"); if (link) return location.replace(link); toon(); },
+        async uitnodiging() {
+            try { await navigator.clipboard.writeText(toegangLink(uitnodiging())); showToast("Invite copied."); } catch (e) { showToast("Could not copy. Scan it instead."); }
+        },
+        hier() { bewaard("sessionStorage", HIER, "1"); if (link) return location.replace(link); toon(); toegangVenster(); },
         // The existing code for an own device, in Settings.
         telefoon() {
             doe.klaar();
             document.querySelector('[data-tab="tab-settings"]').click();
+            const eigen = document.querySelector('[data-leden="toestel"]');        // with access per person: a code for one device
+            if (eigen) return eigen.click();
             const code = document.getElementById("client-pair-phone");
             code.open = true;
             code.scrollIntoView({ block: "start" });

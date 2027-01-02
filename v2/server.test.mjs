@@ -89,12 +89,12 @@ test("no token in an answer, also when usage-api refuses or is away", async () =
     antwoord = () => { throw new Error("weg " + TOKEN); };
     const r = await vraag("/api/quota"); assert.equal(r.code, 502); assert.ok(!(r.tekst + JSON.stringify(r.kop)).includes(TOKEN));
 });
-test("logging in at a service is off, unless the setting says exactly true", async () => {
+test("logging in at a service and inviting are off, unless the setting says exactly true", async () => {
     for (const [inloggen, aan] of [[undefined, false], ["true", false], [1, false], [true, true]]) {
-        const s = createServer({ gebruikers: [WIE], host: HOST, token: TOKEN, inloggen });
+        const s = createServer({ gebruikers: [WIE], host: HOST, token: TOKEN, inloggen, uitnodigen: inloggen });
         await new Promise(r => s.listen(0, "127.0.0.1", r));
         const tekst = await new Promise((r, x) => http.get({ host: "127.0.0.1", port: s.address().port, path: "/app.js", headers: viaTailscale({ wie: WIE, host: HOST + ":8444", van: VAN }) }, res => { let t = ""; res.setEncoding("utf8").on("data", d => { t += d; }).on("end", () => r(t)); }).on("error", x));
         s.closeAllConnections(); s.close();
-        assert.ok(tekst.startsWith(`const V2_INLOGGEN = ${aan};\n`), String(inloggen));
+        assert.ok(tekst.startsWith(`const V2_INLOGGEN = ${aan}, V2_UITNODIGEN = ${aan};\n`), String(inloggen));
     }
 });

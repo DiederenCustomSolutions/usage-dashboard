@@ -284,11 +284,13 @@ body.webapp #qr-scanner-modal {
 
 .start-kop { margin: 0 0 6px; font-size: 1rem; }
 #start-invite { margin-top: 26px; padding-top: 22px; border-top: 1px solid rgba(var(--fg-rgb), 0.1); }
+#start-invite[hidden] { display: none; }
+#start-invite:first-child { margin: 0 0 22px; padding: 0 0 24px; border-top: 0; border-bottom: 1px solid rgba(var(--fg-rgb), 0.1); }
 #start-invite input {
     width: 100%; box-sizing: border-box; margin: 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 0.85rem; color: var(--text-main);
     background: rgba(var(--sink-rgb, 0,0,0), calc(0.3 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.08);
 }
-#start-invite.dicht .bij-open, #start-invite:not(.dicht) .bij-dicht { display: none; }
+#start-weg { margin: 18px 0 20px; text-align: center; font-size: 0.9rem; color: var(--accent-red); }
 #start-invite button { padding: 10px 16px; font-size: 0.85rem; }
 body.webapp .geen-camera .camera-beeld { display: none; }
 
@@ -1819,6 +1821,10 @@ body.webapp .geen-camera .camera-beeld { display: none; }
 .settings-veld input { flex: 1; min-width: 9rem; max-width: 22rem; }
 .settings-knoppen { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; }
 .settings-knoppen .settings-knoppen { margin-top: 0; }
+#settings-toegang h4 { margin: 0; font-size: 0.95rem; }
+#settings-toegang .settings-kop { margin-top: 1.1rem; }
+.leden-knoppen { display: flex; gap: 0.4rem; margin-left: auto; }
+.leden-knoppen .btn-secondary { min-height: 2.4rem; padding: 0.35rem 0.75rem; font-size: 0.8rem; }
 #client-pair-phone > summary { display: inline-flex; list-style: none; cursor: pointer; }
 .health-age { color: var(--text-muted); }
 .health-age::before {
@@ -3254,6 +3260,9 @@ a.psm-manage-btn { text-decoration: none; }
     color: var(--text-main); background: rgba(var(--fg-rgb), 0.06); border: 1px solid var(--border-hover);
 }
 .inlog-knop.hoofd { color: #fff; background: hsl(245, 66%, 54%); border-color: transparent; }
+.inlog-knop.gevaar { background: #b3261e; }
+.leden-qr { display: table; margin: 0 auto 14px; padding: 8px; border-radius: 4px; background: #fff; }
+.leden-qr svg { display: block; width: 220px; height: 220px; }
 .inlog-knop.blok { width: 100%; margin-bottom: 14px; }
 .inlog-code .inlog-knop { flex: none; padding: 0 12px; }
 .inlog-knop:focus-visible, .inlog-diensten label:focus-within { outline: 2px solid var(--color-gemini); outline-offset: 2px; }

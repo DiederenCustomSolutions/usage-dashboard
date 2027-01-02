@@ -315,7 +315,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             for (const telefoon of [false, true]) for (const licht of [false, true]) for (const users of [null, { anna: leeg }]) {
                 const voor = users ? { lt_users: JSON.stringify(users), lt_current_user: '"anna"', lt_remembered_login: '{"username":"anna","passHash":"x"}' } : {};
                 const q = await pagina(v2, { telefoon, licht, gekoppeld: false, vooraf: `if (!localStorage.length) for (const [k, v] of Object.entries(${JSON.stringify(voor)})) localStorage.setItem(k, v);` });
-                assert.deepEqual(await q.js(`['username', 'password', 'btn-login', 'btn-register', 'chk-remember-me', 'dashboard-container', 'btn-open-qr-scanner', 'pairing-input-url', 'btn-submit-pairing-url', 'start-invite'].map(id => !!document.getElementById(id).offsetHeight)`), [false, false, false, false, false, false, true, true, true, true]);
+                assert.deepEqual(await q.js(`['username', 'password', 'btn-login', 'btn-register', 'chk-remember-me', 'dashboard-container', 'btn-open-qr-scanner', 'pairing-input-url', 'btn-submit-pairing-url', 'start-invite'].map(id => !!document.getElementById(id).offsetHeight)`), [false, false, false, false, false, false, true, true, true, false]);
                 const beeldtekst = await q.js("document.getElementById('login-container').innerText");
                 assert.match(beeldtekst, /In the old app: Settings, Add a phone/); assert.equal(/Ctrl\+V/.test(beeldtekst), !telefoon); assert.doesNotMatch(beeldtekst, /Sign in|mobile client/);
                 assert.equal(await q.js('document.documentElement.scrollWidth <= innerWidth'), true);

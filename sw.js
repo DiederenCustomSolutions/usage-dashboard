@@ -23,6 +23,8 @@ const ASSETS = [
   './lib/analyze.js?v=0.51.0',
   './lib/settings.js?v=0.51.0',
   './lib/welkom.js?v=0.51.0',
+  './lib/toegang.js?v=0.51.0',
+  './lib/leden.js?v=0.51.0',
   './assets/usage-dashboard-logo.svg',
   './assets/icon-small.svg',
   './assets/icon-180.png',

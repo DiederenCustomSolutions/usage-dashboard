@@ -9,6 +9,7 @@ body:not(.koppelscherm) #wizard, html.wizard-aan body.koppelscherm #mobile-pairi
 #wizard li + li { border-top: 1px solid rgba(var(--fg-rgb), 0.08); }
 #wizard li > svg, #wizard li > img { flex: none; }
 #wizard button { min-height: 44px; }
+#wizard [data-wizard=uitnodiging] { margin-bottom: 14px; }
 #wizard [data-wizard=hier] { margin-top: 14px; }
 .wizard-balk { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 12px; border-radius: 18px; border: 1px solid rgba(var(--fg-rgb), 0.25); }
 .wizard-balk i { width: 46px; height: 6px; border-radius: 3px; background: rgba(var(--fg-rgb), 0.18); }

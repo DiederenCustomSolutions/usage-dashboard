@@ -70,6 +70,8 @@
 
             <div id="auth-message" class="auth-message error" style="display: none;"></div>
 
+            <p id="start-weg" role="alert" hidden>Access ended. Ask for a new link</p>
+
             <!-- Mobile Pairing Panel (back-up fallback) -->
             <div id="mobile-pairing-section" class="mobile-pairing-section mt-4" style="border-top: 1px solid rgba(var(--fg-rgb), 0.06); padding-top: 20px; margin-top: 20px; text-align: center;">
                 <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;" class="ext-only">Pair this device as a mobile client:</p>
@@ -99,13 +101,12 @@
                     </button>
                 </details>
 
-                <!-- New user: lib/welkom.js -->
-                <div id="start-invite" class="web-only">
+                <!-- New user: lib/toegang.js. Hidden until the server says it invites people -->
+                <div id="start-invite" class="web-only" hidden>
                     <h3 class="start-kop">New here?</h3>
-                    <p class="section-desc bij-open">Ask the dashboard owner for an invite</p>
-                    <p class="section-desc bij-dicht">Invites come later. Ask the dashboard owner</p>
-                    <input type="text" id="invite-input-url" class="bij-open" aria-label="Invite link" placeholder="Paste the invite link here" autocomplete="off" autocapitalize="none" spellcheck="false">
-                    <button type="button" id="btn-open-invite" class="btn-secondary w-100 bij-open"><i class="fa-solid fa-envelope-open"></i> Open invite</button>
+                    <p class="section-desc">Ask the dashboard owner for an invite</p>
+                    <input type="text" id="invite-input-url" aria-label="Invite link" placeholder="Paste the invite link here" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <button type="button" id="btn-open-invite" class="btn-secondary w-100"><i class="fa-solid fa-paste"></i> Paste invite</button>
                 </div>
             </div>
         </div>
@@ -886,6 +887,7 @@
                     <nav class="settings-nav" aria-label="Settings sections">
                         <a href="#settings-accounts">Accounts</a>
                         <a href="#settings-sync">Phone</a>
+                        <a href="#settings-toegang" id="nav-toegang" hidden>People</a>
                         <a href="#settings-display">Display</a>
                         <a href="#settings-data">Data</a>
                     </nav>
@@ -902,6 +904,9 @@
                                 <p class="section-desc">For Claude, Gemini and Z.Ai</p>
                             </details>
                         </div>
+
+                        <!-- Only when the server offers it: lib/leden.js -->
+                        <div id="settings-toegang" class="glass-panel" hidden></div>
 
                         <div id="settings-sync" class="glass-panel">
                             <h3><i class="fa-solid fa-mobile-screen-button"></i> Phone &amp; sharing</h3>
@@ -1122,7 +1127,7 @@
                 <i class="fa-solid fa-route"></i> Guided setup
             </button>
             <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-inlog-nieuw" style="display:none;">
-                <i class="fa-solid fa-right-to-bracket"></i> Add user
+                <i class="fa-solid fa-right-to-bracket"></i> <span id="inlog-nieuw-tekst">Add user</span>
             </button>
             <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-open-add-measuring" style="display:none;">
                 <i class="fa-solid fa-server"></i> Add measuring profile
@@ -1253,6 +1258,8 @@
     <script src="lib/analyze.js?v=0.51.0"></script>
     <script src="lib/settings.js?v=0.51.0"></script>
     <script src="lib/welkom.js?v=0.51.0"></script>
+    <script src="lib/toegang.js?v=0.51.0"></script>
+    <script src="lib/leden.js?v=0.51.0"></script>
     <script src="app.js?v=0.51.0"></script>
 </body>
 </html>
