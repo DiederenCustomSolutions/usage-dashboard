@@ -92,7 +92,7 @@ async function dienst(t, { toegang = TOEGANG, nieuw = true } = {}) {
     const secrets = { dbUrl: d.url, binId: "oud", pairingKey: KEY };
     f.oud = (tak, x) => d.zet(`profiles/oud/${tak}`, { data: encrypt(JSON.stringify(x), KEY) });
     f.oud("meta", { schema: 2 });
-    f.config = { accounts: [{ id: "account7", naam: "GEHEIM", dienst: "chatgpt", profiel: "pid-a" }], cache_s: 0, backup_map: pad("backup"), inlog_app: { profielen: pad("profielen"), programmas: { codex: pad("x"), antigravity: pad("x") } },
+    f.config = { accounts: [{ id: "account7", naam: "GEHEIM", dienst: "chatgpt", profiel: "pid-a" }], cache_s: 0, backup_map: pad("backup"), inlog_app: { profielen: pad("profielen"), eenheid: `personen-proef${process.pid}`, programmas: { codex: pad("x"), antigravity: pad("x") } },
         meters: Object.entries(METERS).map(([account, wie]) => ({ account, naam: account.split("-")[1], soort: account.split("-")[0], programma: pad("x"), profielmap: pad("profielen", account), aan: true, ...(account === "codex-bram" ? {} : { account_hash: accountHash(wie) }) })) };
     f.start = async () => {
         const config = { ...f.config, ...(nieuw ? { nieuw_adres: true } : {}), ...(f.aan === undefined ? {} : { toegang: f.aan }) };
