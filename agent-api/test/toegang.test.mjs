@@ -83,12 +83,12 @@ function metGeheim(x) {
 function maakBeeld() {
     const ruw = {}, goed = {};
     for (const plek of PLEKKEN) {
-        ruw[plek] = { label: "GEHEIM", lastSeen: 9e15, appVersion: "GEHEIM", lastError: "GEHEIM", pcOnline: true, syncStatus: { ended: { nieuw: "GEHEIM" }, nieuweDienst: { plan: "GEHEIM" } } };
+        ruw[plek] = { label: `Chrome ${plek}`, lastSeen: 9e15, appVersion: "1.2.3", lastError: "GEHEIM", pcOnline: true, syncStatus: { ended: { nieuw: "GEHEIM" }, nieuweDienst: { plan: "GEHEIM" } } };
         goed[plek] = {};
         for (const dienst of DIENSTEN) {
             const veld = { ...DOOR(), ...EXTRA[dienst]?.() }, ended = n();
             goed[plek][dienst] = { veld, ended };
-            const vuil = metGeheim(veld);
+            const vuil = { ...metGeheim(veld), account: `${plek}.${dienst}@voorbeeld.test` };
             if (vuil.modelUsageLog) vuil.modelUsageLog.account = usageVan[plek] ?? "account9";
             ruw[plek].syncStatus[dienst] = vuil;
             ruw[plek].syncStatus.ended[dienst] = ended;
@@ -117,16 +117,22 @@ test("elke persoon maal elk account maal elk veld", t => {
             const kreeg = uit[plek]?.syncStatus[dienst];
             for (const [naam, waarde] of Object.entries(veld)) {
                 const log = naam === "modelUsageLog" && !usageVan[plek];
-                if (zichtbaar && !log) { assert.deepEqual(kreeg[naam], waarde, `${persoon} ${plek} ${dienst} ${naam}`); gezien++; }
+                // The admin gets the log with the account it names.
+                const verwacht = naam === "modelUsageLog" && persoon === "anna" ? { ...waarde, account: usageVan[plek] } : waarde;
+                if (zichtbaar && !log) { assert.deepEqual(kreeg[naam], verwacht, `${persoon} ${plek} ${dienst} ${naam}`); gezien++; }
                 else {
                     assert.equal(kreeg?.[naam], undefined, `${persoon} ${plek} ${dienst} ${naam}`);
                     for (const w of bladeren(waarde)) assert.ok(!waarden.has(w), `${persoon} ${plek} ${dienst} ${naam}`);
                     geweigerd++;
                 }
             }
-            if (zichtbaar) assert.deepEqual(Object.keys(kreeg).sort(), Object.keys(veld).sort());
+            // The login name for who sees that account, and for nobody else.
+            assert.equal(kreeg?.account, zichtbaar ? `${plek}.${dienst}@voorbeeld.test` : undefined);
+            if (!zichtbaar) assert.ok(!waarden.has(`${plek}.${dienst}@voorbeeld.test`), `${persoon} ${plek} ${dienst}`);
+            if (zichtbaar) assert.deepEqual(Object.keys(kreeg).sort(), [...Object.keys(veld), "account"].sort());
             assert.equal(uit[plek]?.syncStatus.ended?.[dienst], zichtbaar ? ended : undefined);
         }
+        for (const [plek, s] of Object.entries(uit)) assert.deepEqual([s.label === `Chrome ${plek}`, s.appVersion, s.pcOnline, s.lastSeen === 9e15], persoon === "anna" ? [true, "1.2.3", true, true] : [false, undefined, undefined, false]);
         assert.deepEqual(Object.keys(uit).sort(), [...new Set([...mag].map(x => x.split("/")[0]))].sort());
     }
     assert.ok(gezien > 200 && geweigerd > 2000, `${gezien} ${geweigerd}`);
@@ -295,6 +301,23 @@ test("een foute wijziging verandert niets", t => {
     toegang.wijzig(d => { d.nummer = 1; d.groepen[2].accounts = ["d-zai"]; });     // the number is not up to the caller
     assert.equal(lees(dir).nummer, 2);
     assert.equal(toegang.ziet("cleo", "d-zai"), true);
+});
+
+test("een wijziging met async geeft een fout en verandert niets", t => {
+    const dir = map(t), toegang = laad(dir), voor = fs.readFileSync(pad(dir), "utf8");
+    assert.throws(() => toegang.wijzig(async d => { d.groepen[1].leden = ["anna"]; }), /async/);
+    assert.equal(fs.readFileSync(pad(dir), "utf8"), voor);
+    assert.equal(toegang.ziet("bram", "b-gpt"), true);
+});
+
+test("plekken, eigenaar en archief per plek", t => {
+    const toegang = laad(map(t));
+    assert.deepEqual(toegang.personen(), ["anna", "bram", "cleo", "dirk"]);
+    assert.deepEqual([toegang.plekken("anna"), toegang.plekken("bram"), toegang.plekken("cleo"), toegang.plekken("x")], [["chrome-a", "meter-agy1", "chrome-b"], ["chrome-a", "chrome-b"], [], []]);
+    assert.deepEqual([["anna", "meter-agy1", "antigravity"], ["anna", "meter-agy1", "claude"], ["bram", "chrome-b", "chatgpt"], ["anna", "chrome-b", "chatgpt"], ["bram", "chrome-a", "claude"], ["dirk", "chrome-d", "zai"]].map(a => toegang.isEigenaarVan(...a)),
+        [true, false, true, false, false, false]);
+    // Only the owner of everything in that Chrome, and the admin where he sees everything.
+    assert.deepEqual(["anna", "bram", "cleo"].map(p => ["chrome-a", "chrome-b", "chrome-d", "chrome-x"].filter(c => toegang.magArchief(p, c))), [["chrome-a", "chrome-b"], ["chrome-b"], []]);
 });
 
 test("wat eruit komt, verandert de regels niet", t => {

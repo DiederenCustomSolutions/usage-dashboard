@@ -303,6 +303,16 @@ Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan w
 
 **Geheim.** Het adres staat niet in het log, in `kluis.json` of op het oude adres. Wie de inlogsleutel heeft, kent het wel.
 
+## Toegang per persoon (`toegang`)
+
+Met `"toegang": true` in `config.json` en een herstart, alleen samen met `nieuw_adres`. Standaard uit; dan verandert er niets. Ieder mens krijgt een eigen sleutel en een eigen versleuteld adres, met daarop alleen de accounts uit de eigen groepen. De vorm is die van het tweede adres hierboven.
+
+- **Regels** staan in `toegang.json` naast `config.json` en worden vlak voor elke verzending opnieuw gelezen (`toegang.mjs`). Ontbreekt het bestand of is het kapot, dan gaat er niets heen en niets weg.
+- **Map `personen/`**: per persoon `<id>.sleutel`, `<id>.json` (stand en nummers; niet wissen) en `<id>.inlog.json`. Sleutels ontstaan bij de start, dus een nieuwe persoon vraagt een herstart.
+- **Verversen** meet alleen de accounts die iemand ziet. **Inloggen** kan alleen de eigenaar, gecontroleerd bij de start en vlak voor het overnemen. Een nieuw account toevoegen kan niet via een persoonlijk adres.
+- De accountnaam gaat naar iedereen in de groep, de versie en "laatst gezien" van de hele Chrome alleen naar de beheerder.
+- De gedeelde inlogsleutel, het token en de MCP blijven alles zien.
+
 ## Herstel van de meet-Chromes
 
 `herstel-meetchromes.sh` start één keer per aanleiding, nooit op een timer:
@@ -364,6 +374,8 @@ node --test agent-api/test/meters.test.mjs      # op Windows alleen de lezers
 node --test agent-api/test/inlog-app.test.mjs   # nagemaakte programma's; op Windows alleen de versleuteling
 node --test agent-api/test/inlog-start.test.mjs # wat aan staat bij de start
 node --test agent-api/test/nieuw-adres.test.mjs # tweede adres; nagemaakte database en Chromes
+node --test agent-api/test/toegang.test.mjs     # wie wat ziet: persoon, account en veld
+node --test agent-api/test/personen.test.mjs    # adres per persoon, met de lektest
 node --test agent-api/test/tegels.test.mjs      # bron per account, tegel en verversknop; nagemaakte meters
 node meetscripts/test-metertegels.cjs [fotomap] # tegels van meters in Edge, met een nagemaakte database
 node meetscripts/test-veilig.cjs                # tekst van buiten, koppeling en inlogsleutel vervangen

@@ -1,4 +1,4 @@
-// Who may see which account. Rules only: nothing in the server uses this file yet.
+// Who may see which account. Rules only; personen.mjs uses them for the address of every person.
 // An account is one service in one measuring Chrome, never a whole Chrome. Persons, groups and accounts have fixed ids;
 // names are only for display. Everything that is not on a list here stays out: persons, accounts, services and fields.
 // config.json: "toegang": true turns it on. On, but toegang.json missing, broken or put back: nobody gets anything.
@@ -21,6 +21,7 @@ const pct = ofNull(mag(x => Number.isFinite(x) && x >= 0 && x <= 100));
 const janee = mag(x => typeof x === "boolean");
 const patroon = re => mag(x => typeof x === "string" && re.test(x));
 const tekst = patroon(/^[^@\p{Cc}]{0,80}$/u);       // never an e-mail address
+const loginnaam = patroon(/^[^\p{Cc}]{1,120}$/u);
 const code = patroon(/^[a-z0-9][a-z0-9-]{0,39}$/);
 const moment = x => getal(x) ?? tekst(x) ?? (x === null ? null : undefined);
 const MODEL = /^[a-z0-9][a-z0-9 ._:()-]{0,79}$/i;
@@ -40,7 +41,7 @@ const perModel = x => isObject(x) ? Object.fromEntries(Object.entries(x).filter(
 const DAG = patroon(/^\d{4}-\d{2}-\d{2}$/), UUR = patroon(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/);
 const DAGEN = lijst(velden({ date: DAG, models: perModel }), 400), UREN = lijst(velden({ t: UUR, models: perModel }), 400);
 const LIMIETEN = { pctRemaining5h: pct, pctRemainingWeekly: pct, reset5hAbsoluteTs: getal, resetWeeklyAbsoluteTs: getal };
-// Not here on purpose: account (the login name) and summary (free text).
+// Not here on purpose: summary (free text) and account (the login name): that one has its own form, see status().
 const STAND = {
     ...LIMIETEN, lastSynced: getal, pctRemaining: pct, pctRemainingMonthly: pct, usedPercent5h: pct,
     resetSessionAbsoluteTs: getal, resetMonthlyAbsoluteTs: getal, reset5hAt: moment,
@@ -61,6 +62,7 @@ const PER_DIENST = {
     antigravity: { thirdParty: velden(LIMIETEN) }
 };
 const standVan = Object.fromEntries([...DIENSTEN, "codex"].map(d => [d, velden({ ...STAND, ...PER_DIENST[d] })]));
+const heleChrome = velden({ label: patroon(/^[^\p{Cc}]{1,80}$/u), lastSeen: getal, pcOnline: janee, appVersion: patroon(/^\d+(\.\d+){1,3}$/) });
 // Never a title, project, task or session.
 const verbruikVan = velden({
     dag: DAG, uur: x => UUR(x) ?? mag(Number.isSafeInteger)(x), model: patroon(MODEL), bron: code, regels: getal,
@@ -148,7 +150,7 @@ export function laadToegang({ config, map, log = () => {} }) {
     function wijzig(fn) {
         eis(herlaad(), "toegang dicht");
         const nieuw = structuredClone(data);
-        fn(nieuw);
+        eis(typeof fn(nieuw)?.then !== "function", "wijzig werkt niet met async");     // it would change the copy too late
         nieuw.nummer = hoogste + 1;
         controleer(nieuw);
         schrijf(bestand, nieuw);
@@ -160,31 +162,37 @@ export function laadToegang({ config, map, log = () => {} }) {
         const ids = new Set(data.groepen.filter(g => g.leden.includes(persoon)).flatMap(g => g.accounts));
         return data.accounts.filter(a => ids.has(a.id));
     };
+    const plekkenVan = a => [...new Set([a.profiel, a.tegel ?? a.profiel])];
+    const isBeheerder = persoon => data !== null && data.beheerder === persoon;
     const ziet = (persoon, account) => zichtbaar(persoon).some(a => a.id === account);
 
     // statussen: key of a Chrome or meter tile -> its state. Gives the same form with only what this person may see.
     function status(persoon, statussen) {
-        const perPlek = new Map(), uit = {};
-        for (const a of zichtbaar(persoon)) for (const plek of new Set([a.profiel, a.tegel ?? a.profiel])) perPlek.set(plek, [...perPlek.get(plek) ?? [], a]);
+        const perPlek = new Map(), uit = {}, beheer = isBeheerder(persoon);
+        for (const a of zichtbaar(persoon)) for (const plek of plekkenVan(a)) perPlek.set(plek, [...perPlek.get(plek) ?? [], a]);
         for (const [plek, accounts] of perPlek) {
             const node = eigen(statussen, plek);
             if (!isObject(node)) continue;
             const syncStatus = {}, ended = {}, sync = eigen(node, "syncStatus");
-            for (const dienst of accounts.flatMap(a => [a.dienst, ...BIJ[a.dienst] ?? []])) {
+            for (const [a, dienst] of accounts.flatMap(a => [a.dienst, ...BIJ[a.dienst] ?? []].map(d => [a, d]))) {
                 const s = standVan[dienst](eigen(sync, dienst)), op = getal(eigen(eigen(sync, "ended"), dienst));
-                if (s) syncStatus[dienst] = s;
+                const naam = loginnaam(eigen(eigen(sync, dienst), "account"));      // for every member of the group, as Rob decided
+                if (s) syncStatus[dienst] = { ...s, ...(naam ? { account: naam } : {}) };
                 if (op) ended[dienst] = op;
             }
-            // The log of the PCs counts only when it says itself that it belongs to this account.
+            // The log of the PCs counts only when it says itself that it belongs to this account. The admin gets it with what it
+            // says, as before: the app then does that check.
             const gpt = accounts.find(a => a.dienst === "chatgpt"), van = eigen(eigen(eigen(sync, "chatgpt"), "modelUsageLog"), "account");
-            if (syncStatus.chatgpt && (gpt?.usage === undefined || van !== gpt.usage)) delete syncStatus.chatgpt.modelUsageLog;
-            // Name and last seen of the whole Chrome could tell about hidden services.
+            if (beheer && syncStatus.chatgpt?.modelUsageLog) Object.assign(syncStatus.chatgpt.modelUsageLog, code(van) ? { account: van } : {});
+            else if (syncStatus.chatgpt && (gpt?.usage === undefined || van !== gpt.usage)) delete syncStatus.chatgpt.modelUsageLog;
+            // Name, version and last seen of the whole Chrome could tell about hidden services: only for the admin.
             uit[plek] = { label: [...new Set(accounts.map(a => a.naam))].join(", "),
                 lastSeen: Math.max(0, ...Object.values(syncStatus).map(s => s.lastSynced ?? 0)),
-                syncStatus: { ...syncStatus, ...(Object.keys(ended).length ? { ended } : {}) } };
-            const meter = eigen(node, "meter"), eigenMeter = accounts.find(a => a.tegel === plek && a.dienst === eigen(meter, "dienst"));
+                syncStatus: { ...syncStatus, ...(Object.keys(ended).length ? { ended } : {}) },
+                ...(beheer ? heleChrome(node) : {}) };
+            const meter = eigen(node, "meter"), eigenMeter = accounts.find(a => a.dienst === eigen(meter, "dienst"));
             if (eigenMeter) uit[plek].meter = { dienst: eigenMeter.dienst, fout: code(eigen(meter, "fout")) ?? null,
-                ...(eigen(meter, "voor") === eigenMeter.profiel ? { voor: eigenMeter.profiel } : {}) };
+                ...(eigenMeter.profiel !== plek && eigen(meter, "voor") === eigenMeter.profiel ? { voor: eigenMeter.profiel } : {}) };
         }
         return uit;
     }
@@ -204,6 +212,15 @@ export function laadToegang({ config, map, log = () => {} }) {
         groepen: persoon => (data?.groepen ?? []).filter(g => g.leden.includes(persoon)).map(({ id, naam, accounts }) => ({ id, naam, accounts: [...accounts] })),
         // Unknown and forbidden give the same answer. The admin gets no extra right to log in.
         magInloggen: (persoon, account) => ziet(persoon, account) && data.accounts.some(a => a.id === account && a.eigenaar === persoon),
-        isBeheerder: persoon => data !== null && data.beheerder === persoon
+        isBeheerder,
+        personen: () => (data?.personen ?? []).map(p => p.id),
+        // By place: the Chromes and meter tiles with something this person may see, and who owns what is there.
+        plekken: persoon => [...new Set(zichtbaar(persoon).flatMap(plekkenVan))],
+        isEigenaarVan: (persoon, plek, dienst) => zichtbaar(persoon).some(a => a.eigenaar === persoon && a.dienst === dienst && plekkenVan(a).includes(plek)),
+        // The measuring history is of a whole Chrome: for who owns every account in it, and for the admin if he sees them all.
+        magArchief(persoon, plek) {
+            const hier = (data?.accounts ?? []).filter(a => plekkenVan(a).includes(plek)), ziet = zichtbaar(persoon);
+            return hier.length > 0 && hier.every(a => ziet.includes(a) && (a.eigenaar === persoon || isBeheerder(persoon)));
+        }
     };
 }

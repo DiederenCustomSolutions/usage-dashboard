@@ -1,6 +1,7 @@
 // Reads the figures of the measuring Chromes straight from their extension, over DevTools on this pc (ext-cdp.mjs).
 // Used for the screens, the history, the API and the MCP once nieuw_adres is on: nothing from the old address counts
-// any more. Which profiles there are, and their names, comes from profielen.json. Read only; never a click or a restart.
+// any more. Which profiles there are, and their names, comes from profielen.json. Never a click or a restart; the one
+// thing it can ask is that the extension measures certain services now, as its own refresh does (meet, for personen.mjs).
 import { evalInExtension } from "./ext-cdp.mjs";
 import { loadProfielen } from "./profielen.mjs";
 
@@ -15,6 +16,12 @@ const vraagCode = (kies = "() => ({})") => `new Promise(r => chrome.storage.loca
 }))`;
 const STATUS = vraagCode();
 const ARCHIEF = vraagCode(`u => ({ logs: (u.logs || []).filter(l => l && l.timestamp >= Date.now() - ${LOGS_DAGEN} * 86400000).slice(-${LOGS_MAX}), threads: u.threads || [] })`);
+
+const MEET_TUSSEN_MS = 10000;
+const meetCode = diensten => `new Promise(r => chrome.storage.local.get(["lt_sync_config", "lt_profile_id", "lt_profile_label"], x => {
+    for (const d of ${JSON.stringify(diensten)}) triggerScrapeFromBackground(d, x.lt_sync_config, x.lt_profile_id, x.lt_profile_label || "Profile");
+    r(true);
+}))`;
 
 // Only known services, with a time that can be right.
 export function maakStatus(ruw, profiel, now) {
@@ -35,7 +42,7 @@ export function maakStatus(ruw, profiel, now) {
 // gets the last state with its own measuring time. Failed reads count too.
 export function createChromeLezer({ profielen = () => loadProfielen().profielen, evalIn = evalInExtension, clock = Date.now, leestijd_ms = 3000, tussenMs = 10000 } = {}) {
     const chromes = new Map();    // pid -> { status, op: start of the last read, gelezenOp: last good one, goed, lopend, straks }
-    const luisteraars = [];
+    const luisteraars = [], gemeten = new Map();
     const bekend = () => profielen().filter(p => p.pid);
     const pids = () => bekend().map(p => p.pid);
     const van = pid => { if (!chromes.has(pid)) chromes.set(pid, { status: null, op: -Infinity, gelezenOp: 0, goed: false, lopend: null, straks: null }); return chromes.get(pid); };
@@ -84,8 +91,16 @@ export function createChromeLezer({ profielen = () => loadProfielen().profielen,
         if (!Array.isArray(logs) || !Array.isArray(threads) || JSON.stringify([logs, threads]).length > MAX_ARCHIEF) return null;
         return { logs, threads };
     }
+    // Measures these services of one Chrome now, each at most once per MEET_TUSSEN_MS. The new figure comes by the usual signal.
+    async function meet(pid, diensten) {
+        const profiel = bekend().find(p => p.pid === pid), nu = clock();
+        const wie = diensten.filter(d => DIENSTEN.includes(d) && !(Math.abs(nu - gemeten.get(`${pid}/${d}`)) < MEET_TUSSEN_MS));
+        if (!profiel || !wie.length) return;
+        for (const d of wie) gemeten.set(`${pid}/${d}`, nu);
+        await evalIn(profiel.debugpoort, meetCode(wie), { timeoutMs: leestijd_ms });
+    }
     return {
-        pids, lees, straks, archief, standen,
+        meet, pids, lees, straks, archief, standen,
         // What was known before a restart (the cache of the API), until the Chrome answers.
         begin(oud) { for (const pid of pids()) if (isObject(oud?.[pid]?.syncStatus)) van(pid).status ??= oud[pid]; },
         bereikt: () => pids().some(pid => chromes.get(pid)?.goed),
