@@ -2826,6 +2826,7 @@ a.psm-manage-btn { text-decoration: none; }
 .psm-profile-item.active { background: rgba(99,102,241,0.18); color: var(--text-strong, #fff); }
 .psm-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .psm-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.psm-note { margin: 2px 10px 8px; font-size: 0.7rem; color: var(--text-muted); }
 .psm-divider { height: 1px; background: rgba(var(--fg-rgb), 0.07); margin: 0; }
 .psm-manage-btn {
     display: flex; align-items: center; gap: 8px;

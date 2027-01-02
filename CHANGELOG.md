@@ -11,6 +11,8 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 - Webapp zonder koppeling: het eerste scherm koppelt alleen nog, met de camera, een afbeelding (kiezen of plakken) of de link. Een leeg lokaal profiel komt daar ook; een lokaal profiel met gegevens blijft bereikbaar. De Setup guide staat alleen nog in de extensie.
 - "Pair a phone" toont één code in plaats van twee, alleen voor eigen apparaten. Staan op een afbeelding de twee codes van een oudere versie, dan kiest de app zelf de goede.
 - Het pad voor een nieuwe gebruiker (uitnodiging openen, koppelen, eigen account toevoegen) is klaar, maar uitnodigingen staan uit tot de server ze per persoon kan uitgeven.
+- Een nieuwe gebruiker met een naam die al een tegel heeft: de app zegt dat er een tweede tegel bij komt en laat je de naam wijzigen. Bestaat het account al op de server, dan zegt de app dat meteen.
+- In de proef: bij twee of meer groepen staan ze in de profielwisselaar, boven de profielen. De keuze geldt voor tegels, tabel, Best, trend en modellen, en blijft op het toestel. Alleen weergave; de toegang is nog niet beperkt.
 - `v2/`: een kleine proefdienst voor het tailnet, alleen lezen (zie `v2/README.md`). Staat niet op de website.
 
 ## [0.50.0] — 2027-01-01

@@ -72,8 +72,12 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
     const oudMap = pak('v2-oud-', 'bb941e5'), nieuwMap = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-nieuw-'));
     for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'assets', 'lib', 'v2']) fs.cpSync(path.join(repo, f), path.join(nieuwMap, f), { recursive: true });
     for (const map of [oudMap, nieuwMap]) fs.writeFileSync(path.join(map, 'app.js'), fs.readFileSync(path.join(map, 'app.js'), 'utf8').replace(/(FIREBASE_DB_URL = )"[^"]+"/, `$1"http://127.0.0.1:${dbPoort}"`));
-    const { createServer } = await import('file:///' + path.join(nieuwMap, 'v2', 'server.mjs').replaceAll('\\', '/'));
-    const dienst = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: nieuwMap }), dienstPoort = await open(dienst);
+    const { createServer, groepenVan } = await import('file:///' + path.join(nieuwMap, 'v2', 'server.mjs').replaceAll('\\', '/'));
+    // Groups as in config.json; the door gives another list when a check asks for it.
+    const TWEE = groepenVan({ groepen: [{ id: 'een', naam: 'Groep Een', accounts: ['a', 'c'] }, { id: 'twee', naam: 'Groep Twee', accounts: ['a', 'b', 'd'] }],
+        accounts: [['a', 'pid-a', 'claude', 'claude'], ['b', 'pid-b', 'chatgpt', 'account2'], ['c', 'pid-c', 'chatgpt'], ['d', 'pid-d', 'chatgpt', 'account3']].map(([id, profiel, dienst, usage]) => ({ id, profiel, dienst, usage })) });
+    let groepenNu = null;
+    const dienst = createServer({ gebruikers: [WIE], host: '127.0.0.1', token: TOKEN, api: `http://127.0.0.1:${apiPoort}`, repo: nieuwMap, groepen: TWEE }), dienstPoort = await open(dienst);
     // The same service with an app.js that stops on its last line.
     const stukMap = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-stuk-'));
     fs.cpSync(nieuwMap, stukMap, { recursive: true }); fs.appendFileSync(path.join(stukMap, 'app.js'), "\n;throw new Error('halfway');");
@@ -87,6 +91,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             res.writeHead(200, { 'content-type': { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[path.extname(f)] || 'application/octet-stream' });
             return res.end(fs.readFileSync(f));
         }
+        if (groepenNu && req.url === '/api/groepen') { res.writeHead(groepenNu.code || 200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(groepenNu)); }
         req.pipe(http.request({ port: poort, host: '127.0.0.1', path: req.url, method: req.method, headers: { ...req.headers, host: 'localhost', 'x-forwarded-host': req.headers.host, 'x-forwarded-proto': 'https', 'tailscale-user-login': WIE, 'x-forwarded-for': '100.64.0.9' } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
     });
     // Another service on the same host: what the browser hands it along is kept.
@@ -135,7 +140,9 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         await klaar(gekoppeld ? `?key=${KEY}&bin=proef&provider=firebase` : '');
         const beeld = async () => {
             await js("document.querySelectorAll('.toast-notification').forEach(e => e.remove()); document.getElementById('refresh-status-bar').style.display = 'none'");
-            const hoog = await js('Math.ceil(document.documentElement.scrollHeight)'); await maat(hoog); await slaap(250);
+            const hoog = await js('Math.ceil(document.documentElement.scrollHeight)'); await maat(hoog);
+            // Laid out and drawn again as a whole: what was there before the resize decides the rounding of half pixels otherwise.
+            await js("(async () => { const b = document.body, beurt = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); b.style.display = 'none'; await beurt(); b.style.display = ''; await beurt(); })()"); await slaap(250);
             const { data } = await doe('Page.captureScreenshot', { format: 'png' }); await maat(telefoon ? 844 : 900); return data;
         };
         return { js, ga, klaar, doe, beeld, tab: async t => { await js(`document.querySelector('[data-tab="tab-${t}"]').click()`); await slaap(300); }, sluit: () => cdp('Target.disposeBrowserContext', { browserContextId }) };
@@ -230,6 +237,45 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
         await proef('analyze: no history gives one line, and the table stays', async () => {
             apiStuk = true; await p.tab('analytics'); await tot(async () => /not available/.test(await tekst('trend-empty')), 'message'); apiStuk = false;
             assert.equal(await p.js("document.querySelectorAll('#accounts-body tr').length"), 5);
+        });
+        for (const telefoon of [false, true]) await proef(`groups: the choice decides tiles, table, best, trend and models (${telefoon ? 'phone' : 'pc'})`, async () => {
+            const q = await pagina(v2, { telefoon }), menu = async () => { await q.js("document.getElementById('profile-switcher-menu').style.display = 'none'; document.getElementById('btn-profile-switcher').click()"); return q.js("[...document.querySelectorAll('#psm-profile-list > :not(.psm-divider)')].map(e => (e.classList.contains('active') ? '*' : '') + (e.querySelector('.psm-name') || e).textContent.trim())"); };
+            const kies = async naam => { await menu(); await q.js(`[...document.querySelectorAll('#psm-profile-list button')].find(b => b.querySelector('.psm-name').textContent === '${naam}').click()`); await slaap(200); };
+            const tegels = () => q.js("[...document.querySelectorAll('.mp-card')].filter(t => t.offsetHeight).map(t => t.dataset.tileKey).filter(k => k.includes('|')).sort().join()"), titel = () => q.js("document.getElementById('ps-label').textContent");
+            const modellen = () => q.js("[...new Set([...document.querySelectorAll('#usage-by-model .um-row')].map(r => r.textContent.match(/Anna|Bram|Cato/)?.[0]))].join()");
+            const analyse = () => q.js("({ rijen: [...document.querySelectorAll('#accounts-body tr')].map(r => r.querySelector('th').innerText.replace(/\\s+/g, ' ').trim()), lijnen: (analyze.grafiek?.data.datasets || []).map(d => d.label), keuze: [...document.querySelectorAll('#analyze-account option')].map(o => o.value), klaar: document.querySelectorAll('#accounts-ended li').length, modellen: [...document.querySelectorAll('.model-lijst small')].map(s => s.textContent) })");
+            await tot(() => q.js('groepen.lijst.length === 2'), 'groups');
+            const alles = await tegels(); assert.equal(await titel(), 'All profiles');
+            const M = ['Groep Een', 'Groep Twee', 'Preview. Access is not limited yet.', 'Anna', 'Bram', 'Cato', 'Dirk'];
+            assert.deepEqual(await menu(), ['*All', ...M]); bewaar(`groepen-menu-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
+            assert.equal(await q.js("document.getElementById('block-fab-hidden-badge').textContent"), '1');
+            await kies('Groep Twee'); assert.deepEqual([await tegels(), await titel(), await menu()], ['pid-a|claude,pid-b|chatgpt', 'Groep Twee', ['All', M[0], '*' + M[1], ...M.slice(2)]]);
+            assert.deepEqual([await q.js("document.getElementById('block-fab-hidden-badge').style.display"), await modellen()], ['none', 'Anna,Bram']);
+            await q.js("document.getElementById('profile-switcher-menu').style.display = 'none'"); bewaar(`groepen-dashboard-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
+            await q.tab('analytics'); await tot(() => q.js('!!analyze.grafiek'), 'chart');
+            let a = await analyse(); assert.equal(a.rijen.length, 2); assert.match(a.rijen.join('|'), /Anna werk · Claude[^|]* Best/); assert.deepEqual([a.lijnen, a.keuze, a.klaar], [['Claude Anna', 'ChatGPT Bram'], ['', 'claude', 'account2', 'account3'], 1]);
+            assert.deepEqual([...new Set(a.modellen)].sort(), ['ChatGPT Bram', 'Claude Anna']); bewaar(`groepen-analyze-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
+            // An account of this group that is not in the next one: the choice goes back to all of them.
+            await q.js("(k => { k.value = 'account2'; k.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('analyze-account'))"); await tot(async () => (await analyse()).lijnen.join() === 'ChatGPT Bram', 'one account');
+            await kies('Groep Een'); await tot(async () => (await analyse()).lijnen.join() === 'Claude Anna', 'other group'); a = await analyse();
+            assert.deepEqual([a.keuze, a.klaar, a.rijen.length, await q.js('analyze.account')], [['', 'claude'], 0, 2, '']); assert.match(a.rijen.join('|'), /Cato · ChatGPT/);
+            // Kept on this device; the settings keep showing everything.
+            await q.ga(); await tot(async () => await titel() === 'Groep Een', 'kept'); await tot(async () => await tegels() === 'pid-a|claude', 'its tiles');
+            await q.tab('settings'); assert.ok(await q.js("document.querySelectorAll('#meters-list li').length >= 5 && document.querySelectorAll('#tiles-list li').length >= 5")); await q.tab('dashboard');
+            await kies('Bram'); assert.deepEqual([await titel(), (await menu()).filter(x => x[0] === '*')], ['Bram', ['*Bram']]);
+            await kies('All'); assert.deepEqual([await tegels(), await titel(), await q.js("localStorage.getItem('lt_groep')")], [alles, 'All profiles', null]);
+            await q.sluit();
+        });
+        await proef('groups: one group, none or no answer gives no choice, and everything shows', async () => {
+            for (const g of [{ groepen: TWEE.slice(0, 1) }, { groepen: [] }, { code: 500 }]) {
+                groepenNu = g; const q = await pagina(v2, { vooraf: "localStorage.setItem('lt_groep', 'een');" }); await slaap(300);
+                await q.js("document.getElementById('btn-profile-switcher').click()");
+                assert.deepEqual(await q.js("[...document.querySelectorAll('#psm-profile-list .psm-name')].map(e => e.textContent)"), ['All profiles', 'Anna', 'Bram', 'Cato', 'Dirk']);
+                assert.deepEqual(await q.js("[document.querySelectorAll('.psm-note').length, document.querySelectorAll('.mp-card').length >= 4]"), [0, true]); await q.sluit();
+            }
+            // A chosen group of which nothing is there says so.
+            groepenNu = { groepen: [TWEE[0], { id: 'leeg', naam: 'Leeg', tegels: [], historie: [] }] }; const q = await pagina(v2); await tot(() => q.js('groepen.lijst.length === 2'), 'groups');
+            await q.js("kiesWeergave(null, 'leeg')"); assert.match(await q.js("document.getElementById('multi-profile-grid').innerText"), /No accounts in this group yet/); await q.sluit(); groepenNu = null;
         });
         await p.tab('settings');
         await proef('settings: names, tiles and services stay in v2 and work on the dashboard', async () => {

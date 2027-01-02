@@ -1475,7 +1475,7 @@ function renderBlockFabMenu() {
             if (!isBlockVisible(p)) return; // globaal uit → aparte toggle in Settings
             const present = hasProviderData(p, profile.syncStatus || {}, []) || isBlockAdded(id, p);
             if (!present) return;
-            if (isBlockHidden(id, p)) hiddenItems.push({ pid: id, provider: p, label: profile.label || id });
+            if (isBlockHidden(id, p) && inGroep(id, p)) hiddenItems.push({ pid: id, provider: p, label: profile.label || id });
         });
     });
     // Dedupliceer voor single-profiel weergave (pid kan eigen id zijn)
@@ -1592,9 +1592,9 @@ function updateProfileContextBar() {
 
     if (!pid || ids.length <= 1) {
         dot.style.background = "var(--color-gemini)";
-        label.textContent = ids.length > 1
+        label.textContent = actieveGroep()?.naam || (ids.length > 1
             ? "All profiles"
-            : (allProfileMap[ids[0]]?.label || "Dashboard");
+            : (allProfileMap[ids[0]]?.label || "Dashboard"));
     } else {
         const profile = allProfileMap[pid] || {};
         const onlineSt = profileOnlineStatus(profile.lastSeen);
@@ -1646,21 +1646,22 @@ function renderPsmProfileList() {
     }
     const ids = Object.keys(allProfileMap);
     let html = "";
+    const groepKeuze = groepMenuHTML();
 
-    if (ids.length > 1) {
-        const allActive = !state.selectedProfileId ? "active" : "";
+    if (ids.length > 1 || groepKeuze) {
+        const allActive = !state.selectedProfileId && !actieveGroep() ? "active" : "";
         const onlineCount = Object.values(allProfileMap).filter(p => (Date.now() - (p.lastSeen || 0)) < 10 * 60 * 1000).length;
         html += `<button class="psm-profile-item ${allActive}" data-psm-pid="all">
             <span class="psm-dot" style="background:var(--color-gemini);"></span>
-            <span class="psm-name">All profiles</span>
+            <span class="psm-name">${groepKeuze ? "All" : "All profiles"}</span>
             <span style="font-size:0.68rem;color:var(--text-muted);">${onlineCount} online</span>
-        </button>`;
+        </button>` + groepKeuze;
     }
     ids.forEach(id => {
         const p = allProfileMap[id];
         const onlineSt = profileOnlineStatus(p.lastSeen);
         const isMe = id === state.myProfileId;
-        const active = state.selectedProfileId === id || (ids.length === 1 && !state.selectedProfileId) ? "active" : "";
+        const active = state.selectedProfileId === id || (ids.length === 1 && !state.selectedProfileId && !groepKeuze) ? "active" : "";
         html += `<button class="psm-profile-item ${active}" data-psm-pid="${escapeHtmlSafe(id)}">
             <span class="psm-dot" style="background:${onlineSt.color};"></span>
             <span class="psm-name">${escapeHtmlSafe(p.label || id)}</span>
@@ -1669,16 +1670,11 @@ function renderPsmProfileList() {
     });
 
     list.innerHTML = html;
-    list.querySelectorAll(".psm-profile-item[data-psm-pid]").forEach(btn => {
+    list.querySelectorAll(".psm-profile-item").forEach(btn => {
         btn.addEventListener("click", () => {
             const pid = btn.getAttribute("data-psm-pid");
-            state.selectedProfileId = (pid === "all") ? null : pid;
             document.getElementById("profile-switcher-menu").style.display = "none";
-            renderProfileBar();
-            renderDashboardProgress();
-            applyBlockVisibility();
-            renderMultiProfileCards();
-            renderMobileSyncSettings();
+            kiesWeergave(pid === "all" ? null : pid, btn.getAttribute("data-psm-groep") || "");
         });
     });
 }
@@ -4647,7 +4643,7 @@ function renderProfileBar() {
 
         // "All" tab — alleen tonen bij 2+ profielen
         if (allIds.length > 1) {
-            const allActive = !state.selectedProfileId ? "active" : "";
+            const allActive = !state.selectedProfileId && !actieveGroep() ? "active" : "";
             html += `<button class="profile-tab ${allActive}" data-pid="all">
                 <span class="ptab-dot" style="background:var(--color-gemini);"></span>All profiles
             </button>`;
@@ -4693,12 +4689,7 @@ function renderProfileBar() {
                 // Klik op ✕ wordt apart afgehandeld
                 if (e.target.closest(".ptab-delete")) return;
                 const pid = btn.getAttribute("data-pid");
-                state.selectedProfileId = (pid === "all") ? null : pid;
-                renderProfileBar();
-                renderDashboardProgress();
-                applyBlockVisibility();
-                renderMultiProfileCards();
-                renderMobileSyncSettings();
+                kiesWeergave(pid === "all" ? null : pid);
             });
         });
 
@@ -5692,7 +5683,7 @@ function usageRowsFromProfiles() {
         const log = accountMismatch ? undefined : configuredLog;
         const hasLimitUse = (chatgpt.pctRemainingWeekly ?? 100) < 100 || (chatgpt.pctRemaining5h ?? 100) < 100;
         const gaps = usageModelGaps(chatgpt, log);
-        if (accountMismatch || hasLimitUse || gaps.length || [gpt, log].some(s => Array.isArray(s?.days) && (s.days.length || s.checkedAt))) {
+        if (inGroep(profile.id, "chatgpt") && (accountMismatch || hasLimitUse || gaps.length || [gpt, log].some(s => Array.isArray(s?.days) && (s.days.length || s.checkedAt)))) {
             const checkedAt = Math.max(gpt?.checkedAt || 0, log?.checkedAt || 0, chatgpt.lastSynced || 0);
             const week = usageReportWeek(gpt, log, checkedAt);
             for (const day of week) {
@@ -5724,7 +5715,7 @@ function usageRowsFromProfiles() {
             measuredAt = Math.max(measuredAt, checkedAt);
         }
         const claude = sync.claude && sync.claude.usageBreakdown;
-        if (claude && Array.isArray(claude.rows)) {
+        if (claude && Array.isArray(claude.rows) && inGroep(profile.id, "claude")) {
             const surfaces = claude.rows.filter(r => r && Number.isFinite(r.pct))
                 .map(r => ({ label: r.name, colour: usageSurfaceColours.get(r.name) || "other", value: r.pct }));
             const limits = (sync.claude.scopedWeekly || []).filter(l => l && Number.isFinite(l.pctUsed));
@@ -6193,7 +6184,7 @@ function renderMultiProfileCards() {
     clearTileArrangement(multiGrid);
 
     const profiles = getAllProfilesForGrid();
-    const combined = (state.selectedProfileId === null) && profiles.length >= 2;
+    const combined = (state.selectedProfileId === null) && (profiles.length >= 2 || !!actieveGroep());
 
     if (!combined) {
         // Keep the rich static cards and use the same arrange controls for them.
@@ -6229,6 +6220,7 @@ function renderMultiProfileCards() {
             const present = hasProviderData(provider, profile.syncStatus, []) || isBlockAdded(profile.id, provider);
             if (!present) return;                               // geen data en niet toegevoegd → geen card
             if (!isBlockVisible(provider)) return;              // globaal verborgen
+            if (!inGroep(profile.id, provider)) return;
             if (isBlockHidden(profile.id, provider)) {          // verborgen → restore-chip
                 hiddenRestore.push({ pid: profile.id, provider, label: profile.label });
                 return;
@@ -6237,6 +6229,7 @@ function renderMultiProfileCards() {
         });
     });
 
+    if (!cardList.length && actieveGroep()) cardList.push({ key: "", html: '<div class="glass-panel" style="grid-column:1/-1; text-align:center; padding:30px; color:var(--text-muted);">No accounts in this group yet.</div>' });
     if (usageTile) cardList.push({ key: "usage-by-model", html: '<div data-usage-model-slot></div>' });
     let cards = sortTilesBySavedOrder(cardList).map(c => c.html).join("");
     if (!cards) {

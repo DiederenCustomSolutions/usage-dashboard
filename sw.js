@@ -19,6 +19,7 @@ const ASSETS = [
   './lib/qrcode.min.js',
   './lib/inloggen.js?v=0.51.0',
   './lib/kluis.js?v=0.51.0',
+  './lib/groepen.js?v=0.51.0',
   './lib/analyze.js?v=0.51.0',
   './lib/settings.js?v=0.51.0',
   './lib/welkom.js?v=0.51.0',

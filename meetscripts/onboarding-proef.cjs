@@ -25,7 +25,7 @@ async function maakWereld({ inloggen = true, uitnodigen = false, vanzelf = false
     w.antwoord = async (id, inhoud) => { w.n = Math.max(w.n + 1, Date.now()); w.antwoorden[id] = inhoud; w.zet({ ...w.meta, inlogAntwoord: { ...w.meta.inlogAntwoord, [id]: { at: w.n, ...await versleutel(SLEUTEL, id, 'server', w.n, inhoud) } } }); };
     w.vragen = async () => Object.fromEntries(await Promise.all(Object.entries(w.meta.inlogVraag || {}).map(async ([id, b]) => [id, await ontsleutel(SLEUTEL, id, 'app', b)])));
     w.link = async (id, naam, soort) => w.antwoord(id, soort === 'codex' ? { stap: 'inloggen', link: 'https://auth.openai.com/voorbeeld', code: 'ABCD-12345', plakken: false, tot: Date.now() + 9e5 } : { stap: 'inloggen', link: 'https://accounts.google.com/voorbeeld', plakken: true, tot: Date.now() + 9e5 });
-    w.tegel = (naam, soort) => { const dienst = soort === 'codex' ? 'chatgpt' : 'antigravity', id = 'meter-' + naam; w.status[id] = { label: naam, lastSeen: Date.now(), meter: { dienst }, syncStatus: { [dienst]: cijfers(91, 77) } }; w.zet({ ...w.meta, meterTegels: { ...w.meta.meterTegels, [id]: { dienst } } }); };
+    w.tegel = (naam, soort) => { const dienst = soort === 'codex' ? 'chatgpt' : 'antigravity', id = `meter-${soort}-${naam}`; w.status[id] = { label: naam, lastSeen: Date.now(), meter: { dienst }, syncStatus: { [dienst]: cijfers(91, 77) } }; w.zet({ ...w.meta, meterTegels: { ...w.meta.meterTegels, [id]: { dienst } } }); };
     // What the login page of the service tells the real server.
     w.ingelogd = async () => { for (const [id, v] of Object.entries(await w.vragen())) if (v?.type !== 'stop' && w.antwoorden[id]?.stap === 'inloggen') { const wie = w.wie[id]; await w.antwoord(id, { stap: 'controle' }); await w.antwoord(id, { stap: 'gelukt' }); return wie; } };
     w.wie = {};
@@ -55,7 +55,7 @@ async function maakWereld({ inloggen = true, uitnodigen = false, vanzelf = false
         });
     });
     // The refresh of usage-api measures: a new account gets its first figures.
-    const api = http.createServer((req, res) => { if (/ververs=1/.test(req.url)) for (const [id, a] of Object.entries(w.antwoorden)) if (a.stap === 'gelukt' && !w.status['meter-' + w.wie[id].naam]) w.tegel(w.wie[id].naam, w.wie[id].soort); res.setHeader('content-type', 'application/json'); res.end('{"accounts":[],"ververst":true}'); });
+    const api = http.createServer((req, res) => { if (/ververs=1/.test(req.url)) for (const [id, a] of Object.entries(w.antwoorden)) if (a.stap === 'gelukt' && !w.status[`meter-${w.wie[id].soort}-${w.wie[id].naam}`]) w.tegel(w.wie[id].naam, w.wie[id].soort); res.setHeader('content-type', 'application/json'); res.end('{"accounts":[],"ververst":true}'); });
     const luister = (s, p = 0) => new Promise(r => s.listen(p, '127.0.0.1', () => r(s.address().port)));
     const dbPoort = await luister(db), apiPoort = await luister(api), map = fs.mkdtempSync(path.join(os.tmpdir(), 'onboarding-'));
     for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'assets', 'lib', 'v2']) fs.cpSync(path.join(repo, f), path.join(map, f), { recursive: true });

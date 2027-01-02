@@ -14,7 +14,7 @@ const at = Date.parse('2026-10-21T05:00:00Z');
 const row = {dataset:{lastTurn:new Date(at).toISOString()},querySelector(selector){return selector==='.um-cst'?label:fill}};
 const tile = {addEventListener(name,fn){tileEvents[name]=fn}};
 let requests = [], renders = 0;
-const context = vm.createContext({ kluisAlleen: () => false,
+const context = vm.createContext({ kluisAlleen: () => false, inGroep: () => true,
     console, Date, Set, Map, AbortController,
     localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},
     document:{visibilityState:'visible',getElementById:()=>tile,querySelectorAll:()=>[row],addEventListener(name,fn){documentEvents[name]=fn}},
@@ -47,7 +47,7 @@ function checkAccountsAndHealth() {
         },
         localStorage: {getItem: () => null}
     });
-    for (const f of ['analyze', 'settings']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'lib', f + '.js'), 'utf8'), sandbox);
+    for (const f of ['groepen', 'analyze', 'settings']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'lib', f + '.js'), 'utf8'), sandbox);
     vm.runInContext(source, sandbox);
     const state = vm.runInContext('state', sandbox);
     state.myProfileId = 'A';
@@ -109,7 +109,7 @@ async function checkMonthlyReset() {
     // The second 02:30 in Amsterdam, after the clock has gone back.
     const resetAt = Date.parse('2026-10-25T01:30:00Z');
     const monthlyWindow = {used_percent: 10, limit_window_seconds: 30 * 86400, reset_at: resetAt / 1000};
-    const resetContext = vm.createContext({ kluisAlleen: () => false,
+    const resetContext = vm.createContext({ kluisAlleen: () => false, inGroep: () => true,
         now,
         fetch: async url => {
             assert.ok(['/api/auth/session', '/backend-api/wham/usage'].includes(url));
@@ -213,7 +213,7 @@ async function checkCodexLogSync() {
     };
     const calls = [], timeouts = [];
     let mode = 'ok', pushed, now = checkedAt;
-    const sandbox = vm.createContext({ kluisAlleen: () => false,
+    const sandbox = vm.createContext({ kluisAlleen: () => false, inGroep: () => true,
         Date: class extends Date { static now() { return now; } },
         chrome: {storage: {local}}, broadcastStateUpdate() {}, cs2PruneLogs: logs => logs,
         pushUserDataToCloud: async user => { pushed = JSON.parse(JSON.stringify(user)); },
@@ -336,7 +336,7 @@ function checkCodexLogDashboard() {
         {date: '2026-11-18', models: {'gpt-6.1-sol': 0}}
     ]};
     const chatgpt = {modelUsage: report};
-    const ui = vm.createContext({ kluisAlleen: () => false,
+    const ui = vm.createContext({ kluisAlleen: () => false, inGroep: () => true,
         state: {}, getAllProfilesForGrid: () => [{id: 'one', label: 'Test', syncStatus: {chatgpt}}],
         document: {getElementById: () => tile, createElement: element, querySelectorAll: () => []}
     });

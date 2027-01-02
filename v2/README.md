@@ -1,6 +1,6 @@
 # Proef van v2 in het tailnet
 
-- `server.mjs`: geeft de app-bestanden uit deze checkout en vijf leesvragen aan usage-api door. Geen netwerkpoort, alleen een socket in `/run/user/<uid>/usage-v2/` (map 0700).
+- `server.mjs`: geeft de app-bestanden uit deze checkout en vijf leesvragen aan usage-api door, en de groepen uit zijn eigen config. Geen netwerkpoort, alleen een socket in `/run/user/<uid>/usage-v2/` (map 0700).
 - `slot.js`: staat vóór `app.js`. Weigert elke schrijfactie naar een ander adres en elke cookie.
 - `proef.js`: staat achter `app.js`. Bewaart instellingen in de browser en zet verwijderen uit. Inloggen staat uit zolang de instelling hieronder niet aan staat.
 - Het token blijft op de server.
@@ -27,7 +27,24 @@ De gebruiker van de dienst moet operator van Tailscale zijn, anders met `sudo`. 
 ## Inloggen aanzetten
 
 Zet `"inloggen": true` in `~/.config/usage-v2/config.json` en herstart de dienst. Alleen precies `true` telt; standaard staat het uit.
-Inloggen loopt via dezelfde route als in de oude app: één versleuteld bericht (`meta.inlogVraag`) op het bestaande Firebase-adres. Met de instelling aan laat v2 alleen dat bericht door, en verder niets.
+Inloggen loopt via dezelfde route als in de oude app: één versleuteld bericht (`meta.inlogVraag`) op het bestaande Firebase-adres. Met de instelling aan laat het slot (`slot.js`) alleen dat bericht door. Het ontsleutelt zelf wat er stond en wat er komt: precies één nieuw bericht, dat met de inlogsleutel van het toestel opengaat als start, code of stop, en verder niets anders. Bij twijfel gaat er niets uit.
+
+## Groepen
+
+Alleen weergave: wie v2 opent, kan nog steeds alles zien. In `~/.config/usage-v2/config.json`, dezelfde vorm als `toegang.json`; herstart daarna de dienst. Nooit echte namen of ids in deze repo.
+
+```json
+"groepen": [
+  { "id": "een", "naam": "Groep Een", "accounts": ["anna-claude"] },
+  { "id": "twee", "naam": "Groep Twee", "accounts": ["anna-claude", "bram-chatgpt"] }
+],
+"accounts": [
+  { "id": "anna-claude", "profiel": "<id Chrome-profiel>", "dienst": "claude", "usage": "<account in usage-api>" },
+  { "id": "bram-chatgpt", "profiel": "<id Chrome-profiel>", "dienst": "chatgpt", "tegel": "meter-<account>", "usage": "<account in usage-api>" }
+]
+```
+
+`usage` is nodig voor trend en verbruik per model, `tegel` alleen bij een meter met een eigen tegel. Bij minder dan twee groepen is er geen keuze. Een fout in deze lijsten staat in het log; de dienst draait dan zonder groepen. `install.sh` laat deze instellingen staan.
 
 ## Wie mag koppelen
 

@@ -10,7 +10,8 @@ CONF="$HOME/.config/usage-v2"
 HOST="$(tailscale status --json | node -e 'let t = ""; process.stdin.on("data", d => t += d).on("end", () => console.log(JSON.parse(t).Self.DNSName.replace(/\.$/, "")))')"
 [ -n "$HOST" ] || { echo "Tailscale geeft geen naam voor deze server" >&2; exit 1; }
 mkdir -p "$CONF" "$HOME/.config/systemd/user"; chmod 700 "$CONF"
-(umask 077; node -e 'const [host, ...gebruikers] = process.argv.slice(1); process.stdout.write(JSON.stringify({ host, gebruikers }, null, 2) + "\n")' "$HOST" "$@" > "$CONF/config.json")
+# What else is in there stays: inloggen, groepen, accounts.
+(umask 077; node -e 'const fs = require("fs"), [pad, host, ...gebruikers] = process.argv.slice(1), oud = fs.existsSync(pad) ? JSON.parse(fs.readFileSync(pad, "utf8")) : {}; fs.writeFileSync(pad, JSON.stringify({ ...oud, host, gebruikers }, null, 2) + "\n")' "$CONF/config.json" "$HOST" "$@")
 cat > "$HOME/.config/systemd/user/usage-v2.service" <<EOF
 [Unit]
 Description=Usage Dashboard v2 (trial, own socket only)

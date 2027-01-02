@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
-import { createServer } from "./server.mjs";
+import { createServer, groepenVan } from "./server.mjs";
 
 const TOKEN = "geheim-token", WIE = "iemand@voorbeeld.nl", HOST = "server.voorbeeld.ts.net", VAN = "100.64.0.9", ZELF = "100.64.0.1";
 const gevraagd = [];
@@ -58,6 +58,18 @@ test("only the files of the website; the app always with the lock", async () => 
     const app = await vraag("/app.js?v=1");
     assert.match(app.tekst, /function initApp/); assert.ok(app.tekst.indexOf("Trial: read only") > 0 && app.tekst.indexOf("Trial: read only") < app.tekst.indexOf("const APP_VERSION"), "the lock comes first");
     assert.doesNotMatch((await vraag("/")).tekst, /proef\.js/);
+});
+test("groups: tiles and history per group, no owners or members, and a wrong form is refused", async () => {
+    const config = { groepen: [{ id: "een", naam: "Een", leden: ["anna"], accounts: ["a1", "a2"] }, { id: "twee", naam: "Twee", accounts: ["a2"] }],
+        accounts: [{ id: "a1", naam: "Anna", eigenaar: "anna", profiel: "pid-a", dienst: "claude", usage: "claude" }, { id: "a2", naam: "Bram", profiel: "pid-b", dienst: "chatgpt", tegel: "meter-codex-bram", usage: "account2" }] };
+    const groepen = groepenVan(config);
+    assert.deepEqual(groepen, [{ id: "een", naam: "Een", tegels: ["pid-a|claude", "pid-b|chatgpt", "meter-codex-bram|chatgpt"], historie: ["claude", "account2"] }, { id: "twee", naam: "Twee", tegels: ["pid-b|chatgpt", "meter-codex-bram|chatgpt"], historie: ["account2"] }]);
+    assert.deepEqual(groepenVan({}), []);
+    const [a, b] = config.accounts, [g] = config.groepen;
+    for (const fout of [{ groepen: {} }, { groepen: [g], accounts: [a] }, { groepen: [g, g], accounts: [a, b] }, { accounts: [a, a] }, { accounts: [{ ...a, dienst: "x" }] }, { accounts: [{ ...a, profiel: "a|b" }] }, { groepen: [{ ...g, naam: "" }], accounts: [a, b] }, { groepen: [null] }]) assert.throws(() => groepenVan(fout), JSON.stringify(fout));
+    gevraagd.length = 0;
+    assert.deepEqual([(await vraag("/api/groepen")).tekst, gevraagd.length], ['{"groepen":[]}', 0]);
+    assert.deepEqual([(await vraag("/api/groepen", { wie: "ander@voorbeeld.nl" })).code, (await vraag("/api/groepen", { site: "cross-site" })).code], [403, 403]);
 });
 test("no token in an answer, also when usage-api refuses or is away", async () => {
     antwoord = () => new Response("{}", { status: 401 }); assert.equal((await vraag("/api/quota")).code, 502);

@@ -46,13 +46,11 @@
     // Most devices still pair from the old app.
     document.querySelectorAll(".pairing-hint").forEach(h => { h.textContent = "In the old app: Settings, Add a phone"; });
 
-    // A login goes through the same messages as in the old app, and only those may be written.
-    const werk = cs2UpdateEnc, alleenLezen = () => Promise.reject(new Error("Trial: read only"));
-    cs2UpdateEnc = (cfg, sub, zet, ...rest) => (V2_INLOGGEN && sub === "meta" ? werk(cfg, sub, m => {
-        const zonder = o => JSON.stringify({ ...o, inlogVraag: 0 }), voor = zonder(m), na = zet(m) || m;
-        if (na !== CS2_SKIP && zonder(na) !== voor) throw new Error("Trial: read only");
-        return na;
-    }, ...rest) : alleenLezen());
+    laadGroepen();
+
+    // A login goes through the same messages as in the old app; slot.js checks that it is one and nothing else.
+    const werk = cs2UpdateEnc;
+    cs2UpdateEnc = (cfg, sub, ...rest) => (V2_INLOGGEN && sub === "meta" ? werk(cfg, sub, ...rest) : Promise.reject(new Error("Trial: read only")));
     document.getElementById("btn-open-add-measuring").remove();       // writes something else, so not here
     if (!V2_INLOGGEN) {
         const UIT = "Login starts Tuesday 5 January";

@@ -86,6 +86,25 @@ async function tot(fn, wat) { for (let i = 0; i < 240; i++) { let v; try { v = a
             const eerder = w.geschreven.length;
             const r = await t.js("Promise.allSettled([cs2UpdateEnc(isSyncClient(), 'meta', m => ({ ...m, x: 1 })), cs2UpdateEnc(isSyncClient(), 'status', m => m), ...['meta', 'status'].map(s => fetch(FIREBASE_DB_URL + '/profiles/proef/' + s + '.json', { method: 'PUT', body: '{}' })), fetch(FIREBASE_DB_URL + '/profiles/proef/status.json', { method: 'PUT', headers: { 'if-match': 'e' }, body: '{}' }), fetch(FIREBASE_DB_URL + '/profiles/proef/meta.json', { method: 'DELETE', headers: { 'if-match': 'e' } })]).then(r => r.map(x => x.status))");
             assert.deepEqual([r, w.geschreven.length], [Array(6).fill('rejected'), eerder]);
+            // The lock itself, past proef.js: what is written with the right version, and differs from one login message.
+            await t.js(`window.__schrijf = async (maak, { lees = true, versie, raw } = {}) => {
+                const c = isSyncClient(), { obj, etag } = await cs2ReadEnc(c, 'meta'), na = await maak(structuredClone(obj)), body = raw || JSON.stringify({ data: CryptoSync.encrypt(JSON.stringify(na), c.pairingKey) });
+                return fetch(cs2Url(c.binId, 'meta'), { method: 'PUT', headers: versie === null ? {} : { 'if-match': versie || etag }, body }).then(r => r.status, e => e.message); };
+                window.__id = k => k.repeat(22); window.__bij = (m, id, b) => ({ ...m, inlogVraag: { ...m.inlogVraag, [id]: b } });
+                window.__start = { type: 'start', naam: 'gijs', soort: 'codex' }; window.__b = (id, i, r = 'app') => inlogVersleutel(id, r, Date.now(), i); 1`);
+            const mag = [`async m => __bij(m, __id('a'), await __b(__id('a'), { type: 'stop' }))`, `async m => __bij(m, __id('a'), await __b(__id('a'), { type: 'code', code: 'abcd' }))`];
+            for (const m of mag) assert.equal(await t.js(`__schrijf(${m})`), 200, m);
+            const voor = w.geschreven.length, NEE = 'Trial: read only', eerste = `__bij(m, __id('b'), await __b(__id('b'), __start))`;
+            for (const [wat, maak, o] of [
+                ['something else changed too', `async m => ({ ...${eerste}, x: 1 })`], ['something else gone', `async m => { const { inlogStand, ...r } = ${eerste}; return r; }`], ['nothing new', 'm => m'],
+                ['two messages', `async m => __bij(${eerste}, __id('c'), await __b(__id('c'), __start))`], ['another message gone', `async m => ({ ...m, inlogVraag: { [__id('b')]: await __b(__id('b'), __start) } })`],
+                ['no id', `async m => __bij(m, 'x', await __b('x', __start))`], ['an extra field', `async m => __bij(m, __id('b'), { ...await __b(__id('b'), __start), x: 1 })`], ['plain text', `m => __bij(m, __id('b'), { n: 1, iv: 'a', d: 'hello' })`],
+                ['not a login', `async m => __bij(m, __id('b'), await __b(__id('b'), { type: 'remove' }))`], ['a login with more in it', `async m => __bij(m, __id('b'), await __b(__id('b'), { ...__start, x: 'y' }))`], ['of another kind', `async m => __bij(m, __id('b'), await __b(__id('b'), __start, 'server'))`],
+                ['older than what is there', `async m => __bij(m, __id('a'), { ...m.inlogVraag[__id('a')], n: 1 })`], ['no version', `async m => ${eerste}`, '{ versie: null }'], ['a version it never read', `async m => ${eerste}`, "{ versie: 'zelf' }"], ['not our form', 'm => m', `{ raw: '{"data":"AAAA","x":1}' }`], ['no form', 'm => m', `{ raw: 'null' }`]
+            ]) assert.equal(await t.js(`__schrijf(${maak}, ${o || '{}'})`), NEE, wat);
+            assert.equal(await t.js(`(async () => { const c = isSyncClient(), { obj, etag } = await cs2ReadEnc(c, 'meta'), m = obj, goed = JSON.stringify({ data: CryptoSync.encrypt(JSON.stringify(${eerste}), c.pairingKey) }), o = { method: 'PUT', headers: { 'if-match': etag }, body: goed };
+                return (await Promise.allSettled([fetch(new Request(cs2Url(c.binId, 'meta'), o)), fetch(cs2Url('ander', 'meta'), o), fetch(cs2Url(c.binId, 'meta') + '?x=1', o), fetch(cs2Url(c.binId, 'status'), o), fetch(cs2Url(c.binId, 'meta'), { ...o, method: 'PATCH' }), cs2WriteEnc(c, 'meta', { leeg: 1 }, etag)])).map(r => r.status).join(); })()`), Array(6).fill('rejected').join());
+            assert.equal(w.geschreven.length, voor, 'nothing got out'); assert.equal(await t.js(`__schrijf(async m => ${eerste})`), 200, 'and the good one still does');
             assert.equal(await t.js("!!document.getElementById('btn-open-add-measuring')"), false); await t.sluit();
         });
         for (const telefoon of [false, true]) await proef(`trial with login off: joining works, adding says when (${telefoon ? 'phone' : 'pc'})`, async () => {

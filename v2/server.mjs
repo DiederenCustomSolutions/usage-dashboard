@@ -17,8 +17,24 @@ const BESTAND = /^(index\.html|app\.js|style\.css|manifest\.webmanifest|assets\/
 // Questions v2 may ask, with the filters it uses. Reading only; ververs is the existing refresh.
 const VRAGEN = { usage: ["ververs"], quota: [], trend: ["account", "venster", "van", "tot", "per"], verbruik: ["van", "tot", "groep"], verloop: ["max"] };
 
+// "groepen" and "accounts" of config.json, in the form of toegang.json (agent-api): the tiles and the history accounts per group.
+// A view only: who may see what is decided somewhere else. Gives no owners, members or account names. A wrong form throws.
+const DIENSTEN = ["claude", "chatgpt", "zai", "gemini", "antigravity"];
+const sleutel = x => typeof x === "string" && /^[\w-]{1,128}$/.test(x), leeg = x => x === undefined || sleutel(x);
+export function groepenVan({ groepen = [], accounts = [] }) {
+    const eis = (ok, wat) => { if (!ok) throw new Error(wat); }, uniek = rij => new Set(rij.map(x => x.id)).size === rij.length;
+    eis(Array.isArray(groepen) && Array.isArray(accounts), "geen lijst");
+    eis(accounts.every(a => a && sleutel(a.id) && sleutel(a.profiel) && DIENSTEN.includes(a.dienst) && leeg(a.tegel) && leeg(a.usage)) && uniek(accounts), "accounts");
+    const bij = new Map(accounts.map(a => [a.id, a]));
+    eis(groepen.every(g => g && sleutel(g.id) && typeof g.naam === "string" && g.naam.trim() && g.naam.length <= 40 && Array.isArray(g.accounts) && g.accounts.every(id => bij.has(id))) && uniek(groepen), "groepen");
+    return groepen.map(g => {
+        const van = g.accounts.map(id => bij.get(id));
+        return { id: g.id, naam: g.naam, tegels: van.flatMap(a => [a.profiel, a.tegel].filter(Boolean).map(t => `${t}|${a.dienst}`)), historie: [...new Set(van.map(a => a.usage).filter(Boolean))] };
+    });
+}
+
 const eigenAdressen = () => Object.values(os.networkInterfaces()).flat().map(a => a.address);
-export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, api = "http://127.0.0.1:8787", repo = REPO, inloggen = false, fetchImpl = fetch }) {
+export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, api = "http://127.0.0.1:8787", repo = REPO, inloggen = false, groepen = [], fetchImpl = fetch }) {
     const mag = new Set(gebruikers.map(g => String(g).toLowerCase()));
     return http.createServer(async (req, res) => {
         const stuur = (code, soort, inhoud, extra = {}) => {
@@ -44,7 +60,9 @@ export function createServer({ gebruikers, host, token, lokaal = eigenAdressen, 
             if (u.pathname.startsWith("/api/")) {
                 // Not from a page of somebody else that happens to be open.
                 if (req.headers["sec-fetch-site"] !== "same-origin") return nee(403, "No access");
-                const soort = u.pathname.slice(5), velden = Object.hasOwn(VRAGEN, soort) ? VRAGEN[soort] : null;
+                const soort = u.pathname.slice(5);
+                if (soort === "groepen") return stuur(200, "application/json; charset=utf-8", JSON.stringify({ groepen }), { "Cache-Control": "no-store" });
+                const velden = Object.hasOwn(VRAGEN, soort) ? VRAGEN[soort] : null;
                 if (!velden) return nee(404, "Not found");
                 if ([...u.searchParams.keys()].some(k => !velden.includes(k))) return nee(400, "Unknown filter");
                 let antwoord;
@@ -72,8 +90,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const thuis = path.join(os.homedir(), ".config");
     const config = JSON.parse(fs.readFileSync(path.join(thuis, "usage-v2", "config.json"), "utf8"));
     if (!Array.isArray(config.gebruikers) || !config.gebruikers.length || typeof config.host !== "string" || !config.host) { console.error("usage-v2: gebruikers of host ontbreekt in config.json"); process.exit(1); }
+    let groepen;
+    try { groepen = groepenVan(config); } catch (e) { console.error("usage-v2: geen groepen, fout in config.json: " + e.message); }
     // Made by systemd, for this user only, and gone when the service stops.
     if (!process.env.RUNTIME_DIRECTORY) { console.error("usage-v2: start als dienst (v2/install.sh)"); process.exit(1); }
     const token = fs.readFileSync(path.join(thuis, "usage-api", "token"), "utf8").trim(), sok = path.join(process.env.RUNTIME_DIRECTORY, "http.sock");
-    createServer({ gebruikers: config.gebruikers, host: config.host, token, api: config.api, inloggen: config.inloggen }).listen(sok, () => console.log("usage-v2: " + sok));
+    createServer({ gebruikers: config.gebruikers, host: config.host, token, api: config.api, inloggen: config.inloggen, groepen }).listen(sok, () => console.log("usage-v2: " + sok));
 }
