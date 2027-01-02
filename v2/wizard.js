@@ -17,7 +17,14 @@
     const alsApp = () => navigator.standalone === true || ["standalone", "minimal-ui", "window-controls-overlay"].some(m => matchMedia(`(display-mode: ${m})`).matches);
 
     const dit = toestel(), html = document.documentElement;
-    let aanbod = null, geweigerd = false;
+    let aanbod = null, geweigerd = false, link = "";
+    // A pairing link that opens in Safari would pair Safari and not the app. So it waits for "Continue in browser", only in this
+    // page; the installed app scans the same code. Not where something is paired or kept already, and an old invite goes its own way.
+    const vraag = new URLSearchParams(location.search);
+    if (dit.soort === "ios" && vraag.get("key") && vraag.get("join") !== "1" && !alsApp() && !bewaard("sessionStorage", HIER) && !["lt_sync_client_config", "lt_kluis_alleen", "lt_users"].some(n => bewaard("localStorage", n))) {
+        link = location.href;
+        history.replaceState(history.state, "", location.pathname);
+    }
     const gekoppeld = () => typeof isSyncClient === "function" && !!isSyncClient();
 
     /* ---- pictures: what to look for, in the colour of the text ---- */
@@ -30,8 +37,8 @@
         ? teken('<rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/><path d="M17 3.5v7M13.5 7h7"/>')
         : teken('<path d="M13 5H4v12h16v-3M9 20.5h6M17.5 3.5v7M14.5 8l3 3 3-3"/>')}</span>`;
     const STAPPEN = {
-        ios: [[DELEN, "Tap Share. Not there? Tap ••• first"], [BIJ, "Choose Add to Home Screen"], [OPEN, `Open ${APP} from your home screen`]],
-        android: [[PUNTEN, "Open the Chrome menu"], [BIJ, "Choose Add to Home screen, then Install"], [OPEN, `Open ${APP} from your home screen`]],
+        ios: [[DELEN, "Tap Share. Not there? Tap ••• first"], [BIJ, "Choose Add to Home Screen, then Add"], [OPEN, `Open ${APP} from your home screen`]],
+        android: [[PUNTEN, "Open the Chrome menu"], [BIJ, "Choose Install and create shortcut, then Install"], [OPEN, `Open ${APP} from your home screen`]],
         pc: [[BALK, "Click this icon in the address bar"], [OPEN, "Choose Install"]]
     };
 
@@ -76,7 +83,7 @@
             try { await navigator.clipboard.writeText(location.origin + location.pathname); showToast("Link copied."); }
             catch (e) { getSelection().selectAllChildren(document.querySelector(".wizard-adres")); showToast("Copy the selected address."); }
         },
-        hier() { bewaard("sessionStorage", HIER, "1"); toon(); },
+        hier() { bewaard("sessionStorage", HIER, "1"); if (link) return location.replace(link); toon(); },
         // The existing code for an own device, in Settings.
         telefoon() {
             doe.klaar();

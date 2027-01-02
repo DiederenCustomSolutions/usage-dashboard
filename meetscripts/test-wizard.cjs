@@ -15,7 +15,7 @@ const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML
 const UA = { chrome: `${WIN}${CHROME} Safari/537.36`, edge: `${WIN}${CHROME} Safari/537.36 Edg/143.0.0.0`, firefox: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0', opera: `${WIN}${CHROME} Safari/537.36 OPR/127.0.0.0`,
     android: `${DROID}${CHROME} Mobile Safari/537.36`, samsung: `${DROID}SamsungBrowser/29.0 Chrome/136.0.0.0 Mobile Safari/537.36`, droidFirefox: 'Mozilla/5.0 (Android 15; Mobile; rv:146.0) Gecko/146.0 Firefox/146.0', droidWebview: `Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/X; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 ${CHROME} Mobile Safari/537.36`, droidFacebook: `${DROID}Version/4.0 ${CHROME} Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/500.0;]`,
     safari: `${IOS}Version/18.5 Mobile/15E148 Safari/604.1`, iosChrome: `${IOS}CriOS/143.0.0.0 Mobile/15E148 Safari/604.1`, iosEdge: `${IOS}Version/18.0 EdgiOS/143.0.0.0 Mobile/15E148 Safari/604.1`, iosWebview: `${IOS}Mobile/15E148`, iosInstagram: `${IOS}Mobile/15E148 Instagram 400.0`, iosGoogle: `${IOS}GSA/400.0 Mobile/15E148 Safari/604.1`, macSafari: `${MAC}Version/18.5 Safari/605.1.15` };
-const IPHONE = 'Tap Share. Not there? Tap ••• first|Choose Add to Home Screen|Open Usage 2 from your home screen', ANDROID = 'Open the Chrome menu|Choose Add to Home screen, then Install|Open Usage 2 from your home screen', PC = 'Click this icon in the address bar|Choose Install';
+const IPHONE = 'Tap Share. Not there? Tap ••• first|Choose Add to Home Screen, then Add|Open Usage 2 from your home screen', ANDROID = 'Open the Chrome menu|Choose Install and create shortcut, then Install|Open Usage 2 from your home screen', PC = 'Click this icon in the address bar|Choose Install';
 
 (async () => {
     const profiel = fs.mkdtempSync(path.join(os.tmpdir(), 'wizard-edge-'));
@@ -109,6 +109,18 @@ const IPHONE = 'Tap Share. Not there? Tap ••• first|Choose Add to Home Scr
             // The installed app: a storage of its own, so empty.
             const t = await toestel(w.v2, UA.safari, { telefoon: true, app: 'ios' }); await t.plaatje('4-koppelen-iphone'); await t.koppel(w.allesIn); assert.equal(await t.ziet('#wizard-telefoon'), false); await t.js('scrollTo(0, 0)'); await t.plaatje('5-gekoppeld-iphone');
             await t.ga(w.v2); await tot(() => t.ziet('.mp-card'), 'still paired'); assert.equal(await t.ziet('#wizard'), false); await t.sluit();
+        });
+        await proef('pairing link: on an iPhone installing still comes first, elsewhere it pairs at once', async () => {
+            const los = t => t.js("[location.search, isSyncClient(), JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('LT-PROEF1')]"), link = w.koppel(w.v2);
+            for (const [ua, o] of [[UA.safari, { telefoon: true }], [UA.macSafari, { ipad: true }]]) {
+                const t = await toestel(link, ua, o); assert.equal(await t.stappen(), IPHONE); assert.deepEqual(await los(t), ['', null, false], 'kept nowhere');
+                await t.klik('[data-wizard=hier]'); await tot(() => t.ziet('.mp-card'), 'paired after all'); assert.equal(await t.js('location.search'), '');
+                await t.ga(link); await tot(() => t.ziet('.mp-card'), 'paired already'); await t.sluit();
+            }
+            const c = await toestel(link, UA.iosChrome, { telefoon: true }); await c.klik('[data-wizard=kopieer]'); await tot(async () => (await c.js('__klem')).length, 'copied'); assert.deepEqual(await c.js('__klem'), [w.v2 + 'index.html'], 'no key'); await c.sluit();
+            for (const [ua, o] of [[UA.android, { telefoon: true }], [UA.chrome, {}], [UA.safari, { telefoon: true, app: 'ios' }]]) { const t = await toestel(link, ua, o); await tot(() => t.ziet('.mp-card'), 'paired at once'); assert.equal(await t.ziet('#wizard'), false); await t.sluit(); }
+            // A browser with a local profile has no wizard, so the link may not wait there.
+            const p = await toestel(w.v2, UA.safari, { telefoon: true }); await p.js(`localStorage.setItem('lt_users', '{"anna":{"passHash":"x","logs":[{"id":1,"provider":"claude","tokens":5,"timestamp":1}]}}')`); await p.ga(link); await tot(() => p.ziet('.mp-card'), 'paired with a local profile'); await p.sluit();
         });
         await proef('whole way: an Android phone installs, pairs and sees figures', async () => {
             const t = await toestel(w.v2, UA.android, { telefoon: true }); await t.js("__bied('accepted')"); await t.klik('[data-wizard=installeer]'); await tot(async () => /home screen/.test(await t.tekst('#wizard')), 'installed');
