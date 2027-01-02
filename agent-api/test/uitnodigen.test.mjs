@@ -293,6 +293,68 @@ test("verwijderen zonder netwerk: rechten meteen weg, het adres bij de volgende 
     await tot(() => !f.d.lees(adres) && !resten(f).length, "leeg");
 });
 
+test("verwijderen, gestopt voor de meter uit was: die gaat uit bij de start", lang, async t => {
+    const f = await klaar(t), { anna, bram } = f, uit = f.pad("personen", "bram.uit"), aan = () => config(f).meters.filter(m => m.aan).map(m => m.account);
+    await vraag(bram, "toestel");
+    const s = await toestel(f, (await tot(() => codes(bram)[0], "code")).code), alle = aan();
+    f.d.weiger = (pad, hoe) => hoe === "PUT" && pad === s.basis;         // the removal waits here: the rules are written, the meter is still on
+    anna.vraag({ toegang: { id: nieuwId(), op: Date.now(), doe: "verwijderen", persoon: "bram" } });
+    await tot(() => regels(f).personen.length === 1, "regels");
+    assert.deepEqual(aan(), alle);
+    const bewaard = fs.readFileSync(uit);
+    await f.lopend.stop(); f.d.weiger = null;
+    await tot(() => !fs.existsSync(uit), "the rest of the removal, that a real stop would not do");
+    fs.writeFileSync(uit, bewaard);
+    await f.start();             // with the meter on again
+    await tot(() => !fs.existsSync(uit), "na de start");
+    assert.deepEqual(aan(), alle.filter(a => a !== "codex-bram"));
+});
+
+// A person asks a new key for himself, on a device that made the code.
+async function nieuweSleutel(f, p, naam) {
+    const code = b64(webcrypto.getRandomValues(new Uint8Array(32))), s = await toestel(f, code, naam);
+    p.vraag({ toegang: { id: nieuwId(), op: Date.now(), doe: "sleutel", code, pub: s.pub } }, naam);
+    return s;
+}
+
+test("sleutel van de beheerder vervangen: open codes die de oude sleutel liet lezen werken niet meer", lang, async t => {
+    const f = await klaar(t), { anna } = f, u = await nodigUit(f);
+    assert.equal(await vraag(anna, "sleutel", { persoon: "bram" }), null);
+    const v = await tot(() => codes(anna).find(x => x.persoon === "bram"), "code"), dief = [await toestel(f, u.code, "dief-000001"), await toestel(f, v.code, "dief-000002")];
+    await tot(() => dief.every(d => d.zie()?.stand === "open"), "open");
+    const s = await nieuweSleutel(f, anna, "telefoon-0002");
+    assert.equal((await s.sleutel()).sleutel, f.sleutel("anna"));
+    for (const d of dief) d.vraag();
+    await slaap(300);
+    assert.deepEqual([dief.map(d => d.zie()), regels(f).personen.length, regels(f).uitnodigingen.length], [[null, null], 2, 1]);
+});
+
+test("toestel kwijt zonder klaar-melding: dat toestel krijgt de nieuwe sleutel niet", lang, async t => {
+    const f = await klaar(t), { anna } = f, u = await nodigUit(f), s = await toestel(f, u.code);
+    s.vraag();
+    const { sleutel, persoon } = await s.sleutel();
+    await tot(() => anna.meta().toegang.personen.some(p => p.id === persoon), "erbij");
+    assert.equal(await vraag(anna, "sleutel", { persoon }), null);
+    s.vraag(); await slaap(300);
+    assert.ok(f.sleutel(persoon) !== sleutel);
+    assert.equal(await s.open(), null);
+    assert.ok(!regels(f).uitnodigingen.some(x => x.id === u.id));
+});
+
+test("twee keer een nieuwe sleutel met dezelfde oude: alleen de eerste telt", lang, async t => {
+    const f = await klaar(t), { anna, bram } = f, u = await nodigUit(f), weg = (await toestel(f, u.code)).basis;
+    f.d.weiger = (pad, hoe) => hoe === "PUT" && pad === weg;             // keeps the turn busy, so both wait behind it
+    anna.vraag({ toegang: { id: nieuwId(), op: Date.now(), doe: "intrekken", uitnodiging: u.id } });
+    await tot(() => !regels(f).uitnodigingen.length, "bezig");
+    const s = await nieuweSleutel(f, bram, "telefoon-0003"), dief = await nieuweSleutel(f, bram, "dief-000003");
+    await slaap(200);
+    assert.equal(f.sleutel("bram"), bram.sleutel, "nobody had a turn yet");
+    f.d.weiger = null;
+    const { sleutel } = await s.sleutel();
+    await tot(() => f.persoon("bram").meta()?.toegang, "nieuw adres"); await slaap(300);
+    assert.deepEqual([f.sleutel("bram"), dief.zie()], [sleutel, null]);
+});
+
 test("toestel kwijt: een nieuwe sleutel, de oude geeft niets meer", lang, async t => {
     const f = await klaar(t), { anna, bram } = f, oud = bram.sleutel, adres = `profiles/${bram.kluis.adres}`;
     bram.vraag({ instellingen: { labels: { "pid-b|claude": "mijn" }, updatedAt: Date.now() }, toestel: { label: "Kwijt" } });

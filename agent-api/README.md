@@ -315,7 +315,7 @@ Met `"toegang": true` in `config.json` en een herstart, alleen samen met `nieuw_
 - **Eerste toestel van de beheerder:** `node agent-api/inlog-geheim.mjs --beheerder` geeft de tekst om in de app te plakken.
 - **Uitnodigen** (`uitnodigen.mjs`) kan pas met `"oude_adres_dicht": true` en als het oude adres echt leeg is. De server kijkt zelf, bij het maken en bij het gebruiken. Codes staan in `toegang.json`; een link werkt één keer en 24 uur, een code voor een eigen toestel 10 minuten.
 - **Verwijderen** haalt ook de accounts van die persoon uit de groepen en zet diens meters uit. Historie en inlogmap blijven staan.
-- `personen/server.ecdh` is de serversleutel voor uitnodigingen; niet wissen. Een `.oud`-bestand is een adres dat nog leeg moet en verdwijnt vanzelf.
+- `personen/server.ecdh` is de serversleutel voor uitnodigingen; niet wissen. Een `.oud`-bestand is een adres dat nog leeg moet, een `.uit`-bestand een meter die nog uit moet; beide verdwijnen vanzelf.
 - **Na een herstel uit back-up:** loop eerst de ledenlijst na, zet dan pas `toegang` aan.
 
 ## Herstel van de meet-Chromes

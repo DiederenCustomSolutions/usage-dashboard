@@ -138,7 +138,7 @@ export function createUitnodigingen({ toegang, map, config, secrets, personen, c
             const zelf = persoon === ik;
             if (zelf ? typeof code !== "string" || !CODE_RE.test(code) || typeof van !== "string" || !PUB_RE.test(van) || !deel(van) : !ander(ik, persoon)) weiger("onbekend");
             if (!zelf && !await oudDicht()) weiger("oud-adres");         // gives a link for somebody else, as an invitation does
-            await sluit(toegang.uitnodigingen().filter(u => u.persoon === persoon && u.soort === "toestel").map(u => u.id));      // could be in the wrong hands too
+            await sluit(toegang.uitnodigingen().filter(u => u.persoon === persoon || u.door === persoon).map(u => u.id));      // who had the old key read those codes; a used one would give the new key
             const u = maak({ soort: "toestel", persoon, naam: toegang.naam(persoon), door: ik, ...(zelf ? { code, gebruikt: { toestel, pub: van }, tot: clock() + TOESTEL_MS } : { tot: clock() + PERSOON_MS }) });
             await personen.vervang(persoon);
             open(u);
@@ -146,11 +146,12 @@ export function createUitnodigingen({ toegang, map, config, secrets, personen, c
     };
     async function opdracht(ik, x, toestel) {
         if (typeof x.id !== "string" || !ID_RE.test(x.id) || !Object.hasOwn(DOE, x.doe ?? "") || !(Math.abs(clock() - x.op) <= OPDRACHT_MS) || bezig.has(x.id)) return;
+        const { gever } = personen.geef(ik);
         bezig.add(x.id);
         try {
-            if ((await personen.geef(ik).gever.kanaal.readMeta()).meta.toegangAntwoord?.[x.id]) return;
-            let fout = null;
-            try { await (beurt = beurt.catch(() => {}).then(() => DOE[x.doe](ik, x, toestel))); } catch (error) { fout = error instanceof Weiger ? error.message : "opslag"; }
+            if ((await gever.kanaal.readMeta()).meta.toegangAntwoord?.[x.id]) return;
+            let fout = null;               // the turn can come after the key was replaced: then an order with the old key does not count
+            try { await (beurt = beurt.catch(() => {}).then(() => personen.geef(ik)?.gever === gever ? DOE[x.doe](ik, x, toestel) : weiger("onbekend"))); } catch (error) { fout = error instanceof Weiger ? error.message : "opslag"; }
             await personen.geef(ik)?.gever.kanaal.update(m => {          // after a new key this is another address
                 m.toegangAntwoord = { ...Object.fromEntries(Object.entries(m.toegangAntwoord ?? {}).filter(([, a]) => clock() - a.at < ANTWOORD_MS)), [x.id]: { at: clock(), fout } };
             });

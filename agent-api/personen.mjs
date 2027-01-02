@@ -140,8 +140,10 @@ export function laadPersonen({ config, configPath, secrets, lezer, meters, koppe
         for (const naam of [".sleutel", ".json", ".inlog.json"]) fs.rmSync(path.join(map, id + naam), { force: true });
         await uitnodigingen.ruim(rest);
     }
+    const plekkenVan = id => toegang.vanPersoon(id).flatMap(a => [a.profiel, a.tegel]);
     async function verwijder(id) {
-        const plekken = toegang.vanPersoon(id).flatMap(a => [a.profiel, a.tegel]);
+        const plekken = plekkenVan(id), uit = path.join(map, `${id}.uit`);
+        fs.writeFileSync(uit, JSON.stringify(plekken), { mode: 0o600, flush: true });      // for the start, if it stops half way
         await uitnodigingen.sluit(toegang.uitnodigingen().filter(u => u.persoon === id || u.door === id).map(u => u.id), d => {
             haalWeg(d, a => a.eigenaar === id);
             d.personen = d.personen.filter(p => p.id !== id);
@@ -149,6 +151,7 @@ export function laadPersonen({ config, configPath, secrets, lezer, meters, koppe
         });
         await stop(id);
         await zetUit(m => plekken.includes(tegelSleutel(m.account)));
+        fs.rmSync(uit, { force: true });
         await ruimPersoon(id);
     }
     async function vervang(id) {
@@ -187,7 +190,9 @@ export function laadPersonen({ config, configPath, secrets, lezer, meters, koppe
             // Somebody who went while the service stopped half way, or by hand.
             const er = toegang.personen(), vast = er.flatMap(toegang.vanPersoon).map(a => a.id);
             for (const naam of fs.readdirSync(map)) { const id = BESTAND_RE.exec(naam)?.[1]; if (id && !er.includes(id)) ruimPersoon(id).catch(() => log.error("usage-api: een oude sleutel is blijven staan")); }
-            zetUit(m => EIGEN_RE.test(m.account) && !vast.includes(m.account));
+            const over = fs.readdirSync(map).filter(n => n.endsWith(".uit")).map(n => path.join(map, n)), nodig = er.flatMap(plekkenVan);
+            const weg = over.flatMap(b => { try { return JSON.parse(fs.readFileSync(b, "utf8")); } catch { return []; } }).filter(p => p && !nodig.includes(p));
+            zetUit(m => weg.includes(tegelSleutel(m.account)) || (EIGEN_RE.test(m.account) && !vast.includes(m.account))).then(() => over.forEach(b => fs.rmSync(b, { force: true }))).catch(() => {});
         },
         close() { for (const { gever } of personen.values()) gever.close(); uitnodigingen?.close(); bron.close(); }
     };
