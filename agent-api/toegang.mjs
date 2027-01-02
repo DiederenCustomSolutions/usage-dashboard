@@ -79,10 +79,11 @@ const isId = x => code(x) !== undefined;
 const isNaam = x => typeof x === "string" && x.trim() !== "" && tekst(x) !== undefined;
 const isSleutel = x => typeof x === "string" && /^[\w-]{1,128}$/.test(x) && x !== "__proto__";
 const uniek = rij => new Set(rij).size === rij.length;
+const isCode = x => typeof x === "string" && /^[A-Za-z0-9_-]{43}$/.test(x);
 const isNummer = x => Number.isSafeInteger(x) && x > 0;
 
 function controleer(d) {
-    eis(vorm(d, ["v", "nummer", "beheerder", "personen", "groepen", "accounts"]) && d.v === 1 && isNummer(d.nummer), "vorm");
+    eis(vorm(d, ["v", "nummer", "beheerder", "personen", "groepen", "accounts"], ["uitnodigingen"]) && d.v === 1 && isNummer(d.nummer), "vorm");
     for (const soort of ["personen", "groepen", "accounts"]) eis(Array.isArray(d[soort]), soort);
     eis(d.personen.every(p => vorm(p, ["id", "naam"]) && isId(p.id) && isNaam(p.naam)), "personen");
     eis(d.accounts.every(a => vorm(a, ["id", "naam", "eigenaar", "profiel", "dienst"], ["tegel", "usage"]) && isId(a.id) && isNaam(a.naam) &&
@@ -96,6 +97,13 @@ function controleer(d) {
     // One place belongs to one account; otherwise the figures of one could come out under the other.
     eis(uniek(d.accounts.flatMap(a => [...new Set([a.profiel, a.tegel ?? a.profiel])].map(plek => `${plek}/${a.dienst}`))), "plek dubbel");
     eis(uniek(d.accounts.map(a => a.usage).filter(u => u !== undefined)), "usage dubbel");
+    // Open invitations (uitnodigen.mjs). In this file, so an old copy does not bring back a used code, and a new person and the
+    // used code are one write. persoon: who it is for; made when the code is used. door: who made it.
+    const open = d.uitnodigingen ?? [];
+    eis(Array.isArray(open) && open.every(u => vorm(u, ["id", "soort", "persoon", "naam", "groep", "door", "code", "tot", "gebruikt"]) && isId(u.id) && isId(u.persoon) && isNaam(u.naam) &&
+        personen.has(u.door) && isCode(u.code) && isNummer(u.tot) && (u.gebruikt === null || (vorm(u.gebruikt, ["toestel", "pub"]) && isSleutel(u.gebruikt.toestel) && isSleutel(u.gebruikt.pub))) &&
+        (u.soort === "toestel" ? u.groep === null && personen.has(u.persoon) : u.soort === "persoon" && d.groepen.some(g => g.id === u.groep) && personen.has(u.persoon) === (u.gebruikt !== null))), "uitnodigingen");
+    eis(uniek(open.map(u => u.id)) && uniek(open.map(u => u.code)), "uitnodigingen dubbel");
     return d;
 }
 
@@ -214,6 +222,20 @@ export function laadToegang({ config, map, log = () => {} }) {
         magInloggen: (persoon, account) => ziet(persoon, account) && data.accounts.some(a => a.id === account && a.eigenaar === persoon),
         isBeheerder,
         personen: () => (data?.personen ?? []).map(p => p.id),
+        naam: persoon => data?.personen.find(p => p.id === persoon)?.naam ?? null,
+        groepNaam: groep => data?.groepen.find(g => g.id === groep)?.naam ?? null,
+        uitnodigingen: () => structuredClone(data?.uitnodigingen ?? []),
+        // What belongs to this person, as it is in the file: for changes, not for screens.
+        vanPersoon: persoon => structuredClone((data?.accounts ?? []).filter(a => a.eigenaar === persoon)),
+        // For the screen: who you are, your groups with their tiles, and for the admin everybody.
+        overzicht(persoon) {
+            const ik = data?.personen.find(p => p.id === persoon);
+            if (!ik) return undefined;
+            const van = id => data.groepen.filter(g => g.leden.includes(id));
+            return { ik: { ...ik, beheerder: isBeheerder(persoon) },
+                groepen: van(persoon).map(g => ({ id: g.id, naam: g.naam, tegels: data.accounts.filter(a => g.accounts.includes(a.id)).flatMap(a => plekkenVan(a).map(plek => `${plek}/${a.dienst}`)) })),
+                ...(isBeheerder(persoon) ? { personen: data.personen.map(p => ({ ...p, groepen: van(p.id).map(g => g.id) })) } : {}) };
+        },
         // By place: the Chromes and meter tiles with something this person may see, and who owns what is there.
         plekken: persoon => [...new Set(zichtbaar(persoon).flatMap(plekkenVan))],
         isEigenaarVan: (persoon, plek, dienst) => zichtbaar(persoon).some(a => a.eigenaar === persoon && a.dienst === dienst && plekkenVan(a).includes(plek)),

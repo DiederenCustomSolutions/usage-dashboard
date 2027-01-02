@@ -102,7 +102,8 @@ export function kinderen(pad, data) {
 // lezer: chrome-lezen.mjs. vraagVerversing(now): asks the measuring Chromes to measure.
 // eigen: for the address of one person (personen.mjs); null for the shared one. Then lezer gives only what that person may see,
 //   mag() reads the rules again and says whether anything may go out at all, lid() whether the person is still in them,
-//   meta() the fields of meta that depend on them, and archief(pid) whether that history may be there.
+//   meta() the fields of meta that depend on them, archief(pid) whether that history may be there, and opdracht(x) gets what
+//   this person asks about the access itself (uitnodigen.mjs).
 export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversing, eigen = null, clock = Date.now, fetchImpl = fetch, herkansing = HERKANSING_MS, log = console }) {
     const kluis = createKluis(sleutel), basis = `${dbUrl.replace(/\/$/, "")}/profiles/${kluis.adres}/`;
     let staat = leesStaat(bestand, clock());
@@ -111,11 +112,18 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
     const verstuurd = new Map(), gewist = new Set();
     const archieven = new Map(), ververst = new Map();      // device -> its last refresh: a next message can hold it again
     let tegels = null, app = null, bijGelukt = null, rij = Promise.resolve(), nogEens = false, gemeld = false, allesOp = -Infinity, dicht = false;
+    const onderweg = new Set();
 
     // First on disk, then in memory: what could not be stored did not happen.
     function wijzig(fn) { const nieuw = structuredClone(staat); fn(nieuw); bewaarStaat(bestand, nieuw); staat = nieuw; }
 
-    async function zet(tak, inhoud) {
+    function zet(tak, inhoud) {
+        if (eigen && dicht) return Promise.reject(new Error("dicht"));     // the address may be empty already
+        const werk = schrijf(tak, inhoud).finally(() => onderweg.delete(werk));
+        onderweg.add(werk);
+        return werk;
+    }
+    async function schrijf(tak, inhoud) {
         const signal = AbortSignal.timeout(15000);
         let body = "null";
         if (inhoud !== null) {
@@ -225,6 +233,7 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
             for (const id of [...vragen.keys()].slice(0, -MAX_VRAGEN)) vragen.delete(id);
             app?.verwerk().catch(() => {});
         }
+        if (eigen && isObject(inhoud.toegang)) eigen.opdracht(inhoud.toegang, toestel);
         if (isObject(inhoud.archief)) for (const [pid, at] of Object.entries(inhoud.archief).slice(0, 50)) if (vers(at)) stuurArchief(pid);
         if (ververs) {
             ververst.set(toestel, inhoud.ververs);
@@ -268,6 +277,8 @@ export function createDoorgever({ sleutel, dbUrl, bestand, lezer, vraagVerversin
             leesChromes().catch(() => {});
         },
         close() { dicht = true; stromen.forEach(s => s.close()); },
+        // For good: after this nothing of here arrives at the address any more.
+        async sluitAf() { this.close(); await Promise.allSettled([...onderweg]); },
         rust: () => rij
     };
 }

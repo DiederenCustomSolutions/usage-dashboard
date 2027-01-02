@@ -308,10 +308,15 @@ Met `"nieuw_adres": true` in `config.json` en een herstart. Standaard uit; dan w
 Met `"toegang": true` in `config.json` en een herstart, alleen samen met `nieuw_adres`. Standaard uit; dan verandert er niets. Ieder mens krijgt een eigen sleutel en een eigen versleuteld adres, met daarop alleen de accounts uit de eigen groepen. De vorm is die van het tweede adres hierboven.
 
 - **Regels** staan in `toegang.json` naast `config.json` en worden vlak voor elke verzending opnieuw gelezen (`toegang.mjs`). Ontbreekt het bestand of is het kapot, dan gaat er niets heen en niets weg.
-- **Map `personen/`**: per persoon `<id>.sleutel`, `<id>.json` (stand en nummers; niet wissen) en `<id>.inlog.json`. Sleutels ontstaan bij de start, dus een nieuwe persoon vraagt een herstart.
-- **Verversen** meet alleen de accounts die iemand ziet. **Inloggen** kan alleen de eigenaar, gecontroleerd bij de start en vlak voor het overnemen. Een nieuw account toevoegen kan niet via een persoonlijk adres.
+- **Map `personen/`**: per persoon `<id>.sleutel`, `<id>.json` (stand en nummers; niet wissen) en `<id>.inlog.json`. Sleutels ontstaan bij de start of bij een uitnodiging. Staat iemand niet meer in `toegang.json`, dan worden bij de start diens adres en bestanden gewist.
+- **Verversen** meet alleen de accounts die iemand ziet. **Inloggen** kan alleen de eigenaar, gecontroleerd bij de start en vlak voor het overnemen. Een nieuw Codex- of Antigravity-account krijgt id, naam en eigenaar van de server en gaat naar de eigen groep.
 - De accountnaam gaat naar iedereen in de groep, de versie en "laatst gezien" van de hele Chrome alleen naar de beheerder.
 - De gedeelde inlogsleutel, het token en de MCP blijven alles zien.
+- **Eerste toestel van de beheerder:** `node agent-api/inlog-geheim.mjs --beheerder` geeft de tekst om in de app te plakken.
+- **Uitnodigen** (`uitnodigen.mjs`) kan pas met `"oude_adres_dicht": true` en als het oude adres echt leeg is. De server kijkt zelf, bij het maken en bij het gebruiken. Codes staan in `toegang.json`; een link werkt één keer en 24 uur, een code voor een eigen toestel 10 minuten.
+- **Verwijderen** haalt ook de accounts van die persoon uit de groepen en zet diens meters uit. Historie en inlogmap blijven staan.
+- `personen/server.ecdh` is de serversleutel voor uitnodigingen; niet wissen. Een `.oud`-bestand is een adres dat nog leeg moet en verdwijnt vanzelf.
+- **Na een herstel uit back-up:** loop eerst de ledenlijst na, zet dan pas `toegang` aan.
 
 ## Herstel van de meet-Chromes
 
@@ -376,6 +381,7 @@ node --test agent-api/test/inlog-start.test.mjs # wat aan staat bij de start
 node --test agent-api/test/nieuw-adres.test.mjs # tweede adres; nagemaakte database en Chromes
 node --test agent-api/test/toegang.test.mjs     # wie wat ziet: persoon, account en veld
 node --test agent-api/test/personen.test.mjs    # adres per persoon, met de lektest
+node --test agent-api/test/uitnodigen.test.mjs  # uitnodigen, toestellen, eigen account, verwijderen, nieuwe sleutel
 node --test agent-api/test/tegels.test.mjs      # bron per account, tegel en verversknop; nagemaakte meters
 node meetscripts/test-metertegels.cjs [fotomap] # tegels van meters in Edge, met een nagemaakte database
 node meetscripts/test-veilig.cjs                # tekst van buiten, koppeling en inlogsleutel vervangen

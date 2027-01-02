@@ -228,7 +228,6 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     }
     const knop = meters.aan().length > 0;
     await app?.begin();
-    await personen?.begin();         // before any stream: it stops logins that are left from before
     tegels.begin();
     // What is off leaves nothing in meta, so the app does not show it either.
     const uit = [...(app ? [] : ["inlogStand", "inlogVraag", "inlogAntwoord"]), ...(chrome ? [] : ["chromeInlog"]), ...(knop ? [] : KNOPVELDEN), ...(knop || koppelingen.some(k => k.bron === "meter") ? [] : [LIJSTVELD]), ...(nieuw ? [] : ["nieuwAdres"])];
@@ -244,5 +243,5 @@ export async function startInlog({ config, configPath, secrets, meters, koppelin
     // With nieuw_adres the API does not read the old status any more, so the stream on it tells which names are there.
     nieuw.start({ oudeStatus: `${secrets.dbUrl.replace(/\/$/, "")}/profiles/${secrets.binId}/status.json`, bijNamen: gezien });
     personen?.start();
-    return { close() { stroom?.close(); nieuw.close(); personen?.close(); } };
+    return { close() { stroom?.close(); nieuw.close(); personen?.close(); tegels.close(); tegelsNieuw.close(); } };
 }

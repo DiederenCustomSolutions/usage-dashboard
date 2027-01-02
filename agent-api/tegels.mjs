@@ -49,7 +49,7 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
     let schoon = !(meters.aan().length || leidend.length || geschreven.size);
     let lijst = "{}";             // the list as last written
     const lijstVan = meta => JSON.stringify(meta?.[LIJSTVELD] ?? {});
-    let bezig = false, nogEens = false, beantwoord = null, laatsteRonde = -Infinity;
+    let bezig = false, nogEens = false, beantwoord = null, laatsteRonde = -Infinity, dicht = false;
 
     function lees() { try { return new Set(JSON.parse(fs.readFileSync(bestand, "utf8"))); } catch { return new Set(); } }
     function bewaar() { fs.writeFileSync(bestand, JSON.stringify([...geschreven]), { mode: 0o600 }); }
@@ -89,6 +89,7 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
         return rij = rij.then(async () => {
             schoon = false;
             for (const pauze of herkansing) {
+                if (dicht) break;
                 if (await schrijf().then(() => true, () => false)) { schoon = true; break; }
                 if (pauze) await slaap(pauze);
             }
@@ -132,7 +133,7 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
             do {
                 nogEens = false;
                 for (const pauze of herkansing) {
-                    if (await ronde().then(() => true, () => false)) break;
+                    if (dicht || await ronde().then(() => true, () => false)) break;
                     if (pauze) await slaap(pauze);
                 }
             } while (nogEens);
@@ -142,5 +143,5 @@ export function createTegels({ meters, koppelingen, vraag, kanaal, bestand, vraa
     meters.bijRonde(() => { publiceer(); });
     // At the start: the setting of an account may have changed.
     const begin = () => { if (!schoon) publiceer(); };
-    return { begin, verwerk, publiceer, gezien };
+    return { begin, verwerk, publiceer, gezien, close() { dicht = true; } };
 }
