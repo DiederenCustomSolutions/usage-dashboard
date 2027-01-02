@@ -248,7 +248,7 @@ export function createInlogApp({ meters, sleutel, instelling, leesMeters, accoun
                 if (!begin.profielmap) { if (nu.some(m => m?.account === account)) mislukt("bestaat"); }
                 else if (nu.filter(m => m?.account === account).length !== 1 || meter?.profielmap !== begin.profielmap || meter.soort !== begin.soort || (meter.account_hash ?? account_hash) !== account_hash) mislukt("gewijzigd");
                 if (mag && !mag(nieuw)) mislukt("onbekend");          // the owner of this moment, not of when it started
-                if (geldig.some(m => m.account !== account && m.soort === begin.soort && m.account_hash === account_hash)) mislukt(mag ? "onbekend" : "dubbel");
+                if (geldig.some(m => m.account !== account && m.soort === begin.soort && m.account_hash === account_hash)) { if (mag) mislukt("onbekend"); mislukt("dubbel"); }
                 if (geldigeMeters([nieuw]).length !== 1) mislukt("opslag");
                 poging.schrijft = true;
             };
