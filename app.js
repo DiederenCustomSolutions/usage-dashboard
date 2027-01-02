@@ -2,7 +2,7 @@
    USAGE DASHBOARD - CLIENT CONTROLLER & DATABASE LAYER
    ========================================================================== */
 
-const APP_VERSION = "0.50.0";
+const APP_VERSION = "0.51.0";
 
 // Firebase Realtime Database REST-endpoint (geen SDK nodig — werkt in MV3 en PWA).
 const FIREBASE_DB_URL = "https://usage-dashboard-98f1d-default-rtdb.europe-west1.firebasedatabase.app";
@@ -175,9 +175,6 @@ function renderSyncDevices() {
                 const p = profiles[pid] || {};
                 rows.push(row(`<i class="fa-solid fa-desktop"></i> ${escapeHtmlSafe(p.label || pid)}`, p.appVersion, p.lastSeen ? formatTimeAgo(p.lastSeen) : "—", latest));
             });
-            if (doc && document.getElementById("tab-settings").classList.contains("active")) {
-                renderHealth(profiles, clients);
-            }
             Object.keys(clients).forEach((cid) => {
                 if (cid === pwaDeviceId()) return;   // dat is dit toestel zelf
                 const c = clients[cid] || {};
@@ -325,7 +322,6 @@ const SIZE_PRESETS = {
 };
 
 // Chart Instance
-let usageChartInstance = null;
 
 /* Light / dark theme: per device in localStorage; nothing stored = follow the system. */
 const THEME_KEY = "ud_theme";
@@ -351,7 +347,7 @@ function applyTheme() {
     if (meta) meta.setAttribute("content", isLightTheme() ? "#f3f5fa" : "#0a0e17");
 }
 function initThemeToggle() {
-    const rerender = () => { applyTheme(); if (usageChartInstance) renderAnalyticsChart(); };
+    const rerender = () => { applyTheme(); if (analyze.grafiek) tekenTrend(); };
     const btn = document.getElementById("btn-theme-toggle");
     if (btn) btn.addEventListener("click", () => {
         try { localStorage.setItem(THEME_KEY, isLightTheme() ? "dark" : "light"); } catch (_) {}
@@ -366,6 +362,7 @@ applyTheme();
    INITIALIZATION & AUTHENTICATION
    ========================================================================== */
 document.addEventListener("DOMContentLoaded", () => {
+    document.body.classList.toggle("webapp", !DB.isExtension);
     initThemeToggle();
     setupEventListeners();
     initUsageByModel();
@@ -1089,9 +1086,10 @@ function initApp() {
         return;
     }
 
-    // PWA-modus: login-scherm tonen (meerdere gebruikers op zelfde apparaat mogelijk)
-    DB.get(["lt_current_user", "lt_remembered_login"], (res) => {
-        if (res.lt_current_user) {
+    // Web app without a pairing: the start screen pairs. Only a local profile that holds something opens by itself; an empty
+    // one stays stored, but shows nothing but a dashboard without figures.
+    DB.get(["lt_current_user", "lt_remembered_login", "lt_users", "lt_sync_config"], (res) => {
+        if (res.lt_current_user && (res.lt_sync_config?.enabled || hasOwnData(res.lt_users?.[res.lt_current_user]))) {
             state.currentUser = res.lt_current_user;
             showView("dashboard");
             loadUserData();
@@ -1099,7 +1097,7 @@ function initApp() {
             const { username, passHash } = res.lt_remembered_login;
             DB.get(["lt_users"], (r2) => {
                 const users = r2.lt_users || {};
-                if (users[username] && users[username].passHash === passHash) {
+                if (hasOwnData(users[username]) && users[username].passHash === passHash) {
                     state.currentUser = username;
                     DB.set({ lt_current_user: username }, () => {
                         showView("dashboard");
@@ -1276,7 +1274,12 @@ function simpleHash(str) {
     return "h" + Math.abs(hash);
 }
 
+const hasOwnData = user => !!user && !!(user.logs?.length || user.threads?.length || Object.values(user.syncStatus || {}).some(Boolean));
+
 function showView(view) {
+    // Logging in to a local profile is only offered where there is one with data.
+    if (view === "login" && !DB.isExtension) DB.get(["lt_users", "lt_sync_config"], res =>
+        document.body.classList.toggle("koppelscherm", !res.lt_sync_config?.enabled && !Object.values(res.lt_users || {}).some(hasOwnData)));
     const loginBox = document.getElementById("login-container");
     const dashBox = document.getElementById("dashboard-container");
     document.body.classList.toggle("auth-view", view === "login");
@@ -1472,7 +1475,7 @@ function renderBlockFabMenu() {
             if (!isBlockVisible(p)) return; // globaal uit → aparte toggle in Settings
             const present = hasProviderData(p, profile.syncStatus || {}, []) || isBlockAdded(id, p);
             if (!present) return;
-            if (isBlockHidden(id, p)) hiddenItems.push({ pid: id, provider: p, label: profile.label || id });
+            if (isBlockHidden(id, p) && inGroep(id, p)) hiddenItems.push({ pid: id, provider: p, label: profile.label || id });
         });
     });
     // Dedupliceer voor single-profiel weergave (pid kan eigen id zijn)
@@ -1589,9 +1592,9 @@ function updateProfileContextBar() {
 
     if (!pid || ids.length <= 1) {
         dot.style.background = "var(--color-gemini)";
-        label.textContent = ids.length > 1
+        label.textContent = actieveGroep()?.naam || (ids.length > 1
             ? "All profiles"
-            : (allProfileMap[ids[0]]?.label || "Dashboard");
+            : (allProfileMap[ids[0]]?.label || "Dashboard"));
     } else {
         const profile = allProfileMap[pid] || {};
         const onlineSt = profileOnlineStatus(profile.lastSeen);
@@ -1643,21 +1646,22 @@ function renderPsmProfileList() {
     }
     const ids = Object.keys(allProfileMap);
     let html = "";
+    const groepKeuze = groepMenuHTML();
 
-    if (ids.length > 1) {
-        const allActive = !state.selectedProfileId ? "active" : "";
+    if (ids.length > 1 || groepKeuze) {
+        const allActive = !state.selectedProfileId && !actieveGroep() ? "active" : "";
         const onlineCount = Object.values(allProfileMap).filter(p => (Date.now() - (p.lastSeen || 0)) < 10 * 60 * 1000).length;
         html += `<button class="psm-profile-item ${allActive}" data-psm-pid="all">
             <span class="psm-dot" style="background:var(--color-gemini);"></span>
-            <span class="psm-name">All profiles</span>
+            <span class="psm-name">${groepKeuze ? "All" : "All profiles"}</span>
             <span style="font-size:0.68rem;color:var(--text-muted);">${onlineCount} online</span>
-        </button>`;
+        </button>` + groepKeuze;
     }
     ids.forEach(id => {
         const p = allProfileMap[id];
         const onlineSt = profileOnlineStatus(p.lastSeen);
         const isMe = id === state.myProfileId;
-        const active = state.selectedProfileId === id || (ids.length === 1 && !state.selectedProfileId) ? "active" : "";
+        const active = state.selectedProfileId === id || (ids.length === 1 && !state.selectedProfileId && !groepKeuze) ? "active" : "";
         html += `<button class="psm-profile-item ${active}" data-psm-pid="${escapeHtmlSafe(id)}">
             <span class="psm-dot" style="background:${onlineSt.color};"></span>
             <span class="psm-name">${escapeHtmlSafe(p.label || id)}</span>
@@ -1666,16 +1670,11 @@ function renderPsmProfileList() {
     });
 
     list.innerHTML = html;
-    list.querySelectorAll(".psm-profile-item[data-psm-pid]").forEach(btn => {
+    list.querySelectorAll(".psm-profile-item").forEach(btn => {
         btn.addEventListener("click", () => {
             const pid = btn.getAttribute("data-psm-pid");
-            state.selectedProfileId = (pid === "all") ? null : pid;
             document.getElementById("profile-switcher-menu").style.display = "none";
-            renderProfileBar();
-            renderDashboardProgress();
-            applyBlockVisibility();
-            renderMultiProfileCards();
-            updateScraperStatusLabels();
+            kiesWeergave(pid === "all" ? null : pid, btn.getAttribute("data-psm-groep") || "");
         });
     });
 }
@@ -2014,8 +2013,7 @@ function saveUserData(callback) {
 function updateUI() {
     renderDashboardProgress();
     renderLogsList();
-    renderAnalyticsChart();
-    updateScraperStatusLabels();
+    renderMobileSyncSettings();
     renderProfileBar();
     renderGettingStartedBanner();
     applyBlockVisibility();
@@ -2614,101 +2612,11 @@ function renderDashboardProgress() {
     }
 }
 
-// 2. Dynamic Settings & Info Page labels
-function updateScraperStatusLabels() {
-    const claudeStatus = document.getElementById("settings-status-claude");
-    const gptStatus = document.getElementById("settings-status-chatgpt");
-    
-    const now = Date.now();
-    
-    // Helper function to get badge class based on time
-    function getStatusClass(lastSynced) {
-        if (!lastSynced) return "badge";
-        const diffMs = now - lastSynced;
-        const diffMins = diffMs / 60000;
-        
-        if (diffMins < 15) return "badge badge-success"; // Green if < 15 mins
-        if (diffMins < 60) return "badge badge-warning"; // Orange if < 60 mins
-        return "badge badge-danger"; // Red if older
-    }
-
-    if (claudeStatus) {
-        if (state.syncStatus.claude) {
-            claudeStatus.className = getStatusClass(state.syncStatus.claude.lastSynced);
-            claudeStatus.innerText = "Connected (" + formatTimeAgo(state.syncStatus.claude.lastSynced) + ")";
-        } else {
-            claudeStatus.className = "badge";
-            claudeStatus.innerText = "Inactive";
-        }
-    }
-    
-    if (gptStatus) {
-        if (state.syncStatus.chatgpt) {
-            gptStatus.className = getStatusClass(state.syncStatus.chatgpt.lastSynced);
-            gptStatus.innerText = "Connected (" + formatTimeAgo(state.syncStatus.chatgpt.lastSynced) + ")";
-        } else {
-            gptStatus.className = "badge";
-            gptStatus.innerText = "Inactive";
-        }
-    }
-
-    const geminiStatus = document.getElementById("settings-status-gemini");
-    if (geminiStatus) {
-        const geminiSync = state.syncStatus.gemini;
-        if (geminiSync && geminiSync.lastSynced) {
-            geminiStatus.className = geminiSync.limitReached ? "badge badge-danger" : getStatusClass(geminiSync.lastSynced);
-            geminiStatus.innerText = (geminiSync.limitReached ? "Limit reached (" : "Connected (") + formatTimeAgo(geminiSync.lastSynced) + ")";
-        } else {
-            geminiStatus.className = "badge";
-            geminiStatus.innerText = "Inactive";
-        }
-    }
-
-    const agStatus = document.getElementById("settings-status-antigravity");
-    if (agStatus) {
-        const agSync = state.syncStatus.antigravity;
-        if (agSync && agSync.lastSynced) {
-            agStatus.className = getStatusClass(agSync.lastSynced);
-            agStatus.innerText = "Connected (" + formatTimeAgo(agSync.lastSynced) + ")";
-        } else {
-            agStatus.className = "badge";
-            agStatus.innerText = "Inactive";
-        }
-    }
-
-    const zaiStatus = document.getElementById("settings-status-zai");
-    if (zaiStatus) {
-        const zaiSync = state.syncStatus.zai;
-        if (zaiSync && zaiSync.lastSynced) {
-            zaiStatus.className = getStatusClass(zaiSync.lastSynced);
-            zaiStatus.innerText = "Connected (" + formatTimeAgo(zaiSync.lastSynced) + ")";
-        } else {
-            zaiStatus.className = "badge";
-            zaiStatus.innerText = "Inactive";
-        }
-    }
-
-    // Render Sync Logs
-    const logBox = document.getElementById("sync-debug-logs");
-    if (logBox && typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(["lt_sync_logs"], (res) => {
-            const logs = res.lt_sync_logs || [];
-            const newText = logs.length > 0 ? logs.join("\n") : "No sync entries yet.";
-            if (logBox.textContent !== newText) {
-                logBox.textContent = newText;
-            }
-        });
-    }
-    
-    // Render Mobile Sync Settings panel status
-    renderMobileSyncSettings();
-}
-
 // Start continuous clock updates for counters and synced tags
 setInterval(() => {
     if (state.currentUser && document.getElementById("dashboard-container").style.display === "block") {
         renderDashboardProgress();
-        updateScraperStatusLabels();
+        renderMobileSyncSettings();
     }
 }, 1000);
 
@@ -2756,18 +2664,10 @@ function providerDisplayName(model) {
     return PROVIDER_META[model]?.name || model;
 }
 
-function providerUsageText(log) {
-    return log.model === "claude" ? `${formatNumber(log.tokens)} tokens` : "1 message";
-}
-
-const LOG_TABLE_MAX_ROWS = 200;
-
 function renderLogsList() {
     const now = Date.now();
     const feedList = document.getElementById("log-feed-list");
     const feedEmpty = document.getElementById("log-feed-empty");
-    const tableBody = document.getElementById("table-logs-body");
-    const tableEmpty = document.getElementById("table-empty-state");
     
     // Sort logs descending (newest first)
     const sortedLogs = [...state.userLogs].sort((a, b) => b.timestamp - a.timestamp);
@@ -2802,45 +2702,7 @@ function renderLogsList() {
         });
     }
 
-    // Render Full History Log Table
-    tableBody.innerHTML = "";
-    const filterQuery = document.getElementById("log-search").value.toLowerCase();
-    const filteredLogs = sortedLogs.filter(l => {
-        return l.model.toLowerCase().includes(filterQuery) || 
-               l.size.toLowerCase().includes(filterQuery) || 
-               (l.note && l.note.toLowerCase().includes(filterQuery));
-    });
-
-    if (filteredLogs.length === 0) {
-        tableEmpty.style.display = "block";
-    } else {
-        tableEmpty.style.display = "none";
-        // Thousands of rows froze the browser; show the newest ones, search still covers everything.
-        const shownLogs = filteredLogs.slice(0, LOG_TABLE_MAX_ROWS);
-        let rows = shownLogs.map(l => {
-            const noteText = l.note || (l.model === "claude" ? "Automatic token logging" : "Automatic prompt logging");
-            return `<tr>
-                <td><input type="checkbox" class="log-checkbox" data-id="${escapeHtmlSafe(l.id)}"></td>
-                <td class="font-mono">${new Date(l.timestamp).toLocaleString("en-GB")}</td>
-                <td><span class="badge badge-${escapeHtmlSafe(l.model)}">${escapeHtmlSafe(providerDisplayName(l.model))}</span></td>
-                <td>${escapeHtmlSafe(noteText)}</td>
-                <td class="font-mono">${escapeHtmlSafe(providerUsageText(l))}</td>
-                <td>
-                    <button class="btn-text text-red btn-delete-single-log" data-id="${escapeHtmlSafe(l.id)}">
-                        <i class="fa-solid fa-trash-can"></i>
-                    </button>
-                </td>
-            </tr>`;
-        }).join("");
-        if (filteredLogs.length > shownLogs.length) {
-            rows += `<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">
-                Newest ${shownLogs.length} of ${filteredLogs.length}. Search older entries.
-            </td></tr>`;
-        }
-        tableBody.innerHTML = rows;
-    }
 }
-
 
 
 // A paired viewer's state.syncStatus combines PCs. Use their individual snapshots.
@@ -2865,7 +2727,7 @@ function measuringSources(cloud = state.cloudProfiles) {
             appVersion: viewer ? remote?.appVersion : runningVersion()
         };
     }
-    return Object.entries(sources).map(([id, source]) => ({ ...source, label: source?.label || id }));
+    return Object.entries(sources).map(([id, source]) => ({ ...source, id, label: source?.label || id }));
 }
 
 function compactDuration(ms) {
@@ -2874,259 +2736,6 @@ function compactDuration(ms) {
     if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
     if (hours) return `${hours}h ${minutes % 60}m`;
     return minutes ? `${minutes}m` : "<1m";
-}
-
-function renderAccounts() {
-    const now = Date.now();
-    const rows = [];
-    measuringSources().forEach(profile => {
-        PROVIDER_ORDER.forEach(provider => {
-            if (!hasProviderData(provider, profile.syncStatus)) return;
-            const sync = profile.syncStatus[provider];
-            const monthly = provider === "chatgpt" ? profile.syncStatus.codex : null;
-            const limits = computeProviderPace(provider, sync, now, monthly)
-                .filter(s => s.capPct != null && s.capPct !== "" && Number.isFinite(Number(s.capPct)));
-            const used = period => {
-                const section = limits.find(s => s.period === period);
-                return section ? `${clampPct(100 - section.capPct)}%` : "—";
-            };
-            const resets = limits.map(s => s.remainingMs).filter(Number.isFinite);
-            const next = Math.min(...resets.filter(ms => ms > 0));
-            const capacity = limits.map(s => Number(s.capPct));
-            // Older message-count snapshots only supplied the tile's overall percentage.
-            if (!capacity.length && Number.isFinite(sync?.pctRemaining)) capacity.push(sync.pctRemaining);
-            const flags = [];
-            if (limits.some(s => Number(s.capPct) < s.timePct)) flags.push("Ahead of pace");
-            const syncTimes = [sync, monthly].map(s => s?.lastSynced).filter(t => t > 0);
-            const age = now - Math.min(...syncTimes);
-            if (age > 30 * 60000) flags.push(`Stale ${compactDuration(age)}`);
-            const errorProvider = profile.lastError?.provider;
-            if (loginErrorNeedsLogin(profile.lastError) &&
-                (errorProvider === provider || (errorProvider === "codex" && provider === "chatgpt"))) {
-                flags.push("Logged out?");
-            }
-            const mark = meterMark(profile, provider);
-            if (mark && mark.failed) flags.push(mark.login ? "Login expired" : "Measuring failed");
-            rows.push({
-                failed: !!mark && mark.failed,
-                name: `${profile.label} · ${PROVIDER_META[provider].name}`,
-                headroom: capacity.length ? Math.max(0, Math.min(100, ...capacity)) : null,
-                session: used("session"), week: used("week"), month: used("month"),
-                next: Number.isFinite(next) ? `in ${compactDuration(next)}` : resets.length ? "Due now" : "—",
-                flags
-            });
-        });
-    });
-    rows.sort((a, b) => (b.headroom ?? -1) - (a.headroom ?? -1) || a.name.localeCompare(b.name));
-    const bestRow = rows.find(r => r.headroom !== null && !r.failed);
-    document.getElementById("accounts-body").innerHTML = rows.map(r => {
-        const bar = r.headroom === null ? "—" :
-            `<progress max="100" value="${r.headroom}" aria-label="Remaining capacity"></progress> ${Math.round(r.headroom)}%`;
-        const best = r === bestRow ? '<span class="account-flag best">Best</span> ' : "";
-        const flags = r.flags.map(flag => `<span class="account-flag">${escapeHtmlSafe(flag)}</span>`).join(" ");
-        return `<tr><th scope="row">${escapeHtmlSafe(r.name)}${r.month === "—" ? "" : `<small>Month used ${r.month}</small>`}</th>
-            <td>${r.session}</td><td>${bar}</td><td>${r.week}</td><td>${escapeHtmlSafe(r.next)}</td><td>${best}${flags}</td></tr>`;
-    }).join("") || '<tr><td colspan="6" class="table-empty">No account measurements yet.</td></tr>';
-}
-
-function renderHealth(profiles = state.cloudProfiles, clients = state.cloudClients) {
-    const sources = measuringSources(profiles);
-    const newest = newestKnownVersion([...sources, ...Object.values(clients)]);
-    const now = Date.now();
-    const row = (source, label) => {
-        const age = source.lastSeen ? now - source.lastSeen : Infinity;
-        const status = age < 10 * 60000 ? "recent" : age < 60 * 60000 ? "away" : "offline";
-        const when = Number.isFinite(age) ? `${escapeHtmlSafe(compactDuration(age))} ago` : "Never seen";
-        const version = deviceVersionBehind(source.appVersion, newest) ? `<span class="account-flag">Old version · v${escapeHtmlSafe(source.appVersion)}</span>` : "";
-        const login = loginErrorNeedsLogin(source.lastError) ? '<span class="account-flag">Logged out?</span>' : "";
-        return `<li><strong>${escapeHtmlSafe(label)}</strong><span class="health-age ${status}">${when}</span>${login}${version}</li>`;
-    };
-    const rows = sources.map(s => row(s, s.label));
-    Object.entries(clients).forEach(([id, client]) => {
-        if (deviceVersionBehind(client?.appVersion, newest)) rows.push(row(client, client.label || id));
-    });
-    document.getElementById("health-sources").innerHTML = rows.join("") || "<li>No measuring sources yet.</li>";
-}
-
-/* ==========================================================================
-   ANALYTICS CHART
-   ========================================================================== */
-function renderAnalyticsChart() {
-    if (!document.getElementById("local-log").open ||
-        !document.getElementById("tab-analytics").classList.contains("active")) return;
-    const ctx = document.getElementById("usage-chart");
-    if (!ctx) return;
-    
-    // Calculate total messages per day for the last 7 days
-    const days = [];
-    const chatgptData = [];
-    const claudeData = [];
-    const geminiData = [];
-    const zaiData = [];
-    
-    const now = new Date();
-    for (let i = 6; i >= 0; i--) {
-        const d = new Date();
-        d.setDate(now.getDate() - i);
-        days.push(d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" }));
-        
-        // Get start and end of that day
-        const start = new Date(d.setHours(0, 0, 0, 0)).getTime();
-        const end = new Date(d.setHours(23, 5, 59, 999)).getTime();
-        
-        const dayLogs = state.userLogs.filter(l => l.timestamp >= start && l.timestamp <= end);
-        
-        chatgptData.push(dayLogs.filter(l => l.model === "chatgpt").length);
-        claudeData.push(dayLogs.filter(l => l.model === "claude").length);
-        geminiData.push(dayLogs.filter(l => l.model === "gemini").length);
-        zaiData.push(dayLogs.filter(l => l.model === "zai").length);
-    }
-    
-    if (usageChartInstance) {
-        usageChartInstance.destroy();
-    }
-
-    if (typeof Chart === "undefined") {
-        console.warn("[USAGE DASHBOARD] Chart.js is niet geladen. Analytics-grafiek wordt overgeslagen.");
-        updateAnalyticsStats(days, claudeData, chatgptData, geminiData, zaiData);
-        return;
-    }
-    
-    usageChartInstance = new Chart(ctx, {
-        type: "bar",
-        data: {
-            labels: days,
-            datasets: [
-                {
-                    label: "Claude Pro Prompts",
-                    data: claudeData,
-                    backgroundColor: "rgba(242, 140, 40, 0.4)",
-                    borderColor: "rgba(242, 140, 40, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                },
-                {
-                    label: "ChatGPT Business Prompts",
-                    data: chatgptData,
-                    backgroundColor: "rgba(16, 185, 129, 0.4)",
-                    borderColor: "rgba(16, 185, 129, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                },
-                {
-                    label: "Gemini Prompts",
-                    data: geminiData,
-                    backgroundColor: "rgba(99, 102, 241, 0.4)",
-                    borderColor: "rgba(99, 102, 241, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                },
-                {
-                    label: "Z.Ai Prompts",
-                    data: zaiData,
-                    backgroundColor: "rgba(34, 211, 238, 0.35)",
-                    borderColor: "rgba(34, 211, 238, 0.8)",
-                    borderWidth: 1,
-                    borderRadius: 4
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    labels: { color: themeVar("--text-muted", "#9ca3af"), font: { family: "Inter" } }
-                }
-            },
-            scales: {
-                x: {
-                    grid: { color: "rgba(" + themeVar("--fg-rgb", "255,255,255") + "," + (isLightTheme() ? "0.08" : "0.03") + ")" },
-                    ticks: { color: themeVar("--text-muted", "#9ca3af") }
-                },
-                y: {
-                    grid: { color: "rgba(" + themeVar("--fg-rgb", "255,255,255") + "," + (isLightTheme() ? "0.08" : "0.03") + ")" },
-                    ticks: { color: themeVar("--text-muted", "#9ca3af"), precision: 0 }
-                }
-            }
-        }
-    });
-    
-    updateAnalyticsStats(days, claudeData, chatgptData, geminiData, zaiData);
-}
-
-function updateAnalyticsStats(days, claudeCounts, chatgptData, geminiData, zaiData = []) {
-    const now = Date.now();
-    const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
-    const last7DaysLogs = state.userLogs.filter(l => l.timestamp >= sevenDaysAgo);
-    
-    let totalClaudeTokens = 0;
-    let totalChatGPTPrompts = 0;
-    let totalGeminiPrompts = 0;
-    let totalZaiPrompts = 0;
-    
-    last7DaysLogs.forEach(l => {
-        if (l.model === "claude") {
-            totalClaudeTokens += (l.tokens || 0);
-        } else if (l.model === "chatgpt") {
-            totalChatGPTPrompts++;
-        } else if (l.model === "gemini") {
-            totalGeminiPrompts++;
-        } else if (l.model === "zai") {
-            totalZaiPrompts++;
-        }
-    });
-
-    const avgClaude = Math.round(totalClaudeTokens / 7);
-    const avgChatGPT = (totalChatGPTPrompts / 7).toFixed(1);
-    const avgGemini = (totalGeminiPrompts / 7).toFixed(1);
-    const avgZai = (totalZaiPrompts / 7).toFixed(1);
-
-    const cTotal = document.getElementById("stats-total-claude");
-    const cAvg = document.getElementById("stats-avg-claude");
-    if (cTotal && cAvg) {
-        cTotal.innerText = formatNumber(totalClaudeTokens) + " t";
-        cAvg.innerText = `Avg. ${formatNumber(avgClaude)} t / day`;
-    }
-
-    const gptTotal = document.getElementById("stats-total-chatgpt");
-    const gptAvg = document.getElementById("stats-avg-chatgpt");
-    if (gptTotal && gptAvg) {
-        gptTotal.innerText = totalChatGPTPrompts + " p";
-        gptAvg.innerText = `Avg. ${avgChatGPT} / day`;
-    }
-
-    const gemTotal = document.getElementById("stats-total-gemini");
-    const gemAvg = document.getElementById("stats-avg-gemini");
-    if (gemTotal && gemAvg) {
-        gemTotal.innerText = totalGeminiPrompts + " p";
-        gemAvg.innerText = `Avg. ${avgGemini} / day`;
-    }
-
-    const zaiTotal = document.getElementById("stats-total-zai");
-    const zaiAvg = document.getElementById("stats-avg-zai");
-    if (zaiTotal && zaiAvg) {
-        zaiTotal.innerText = totalZaiPrompts + " p";
-        zaiAvg.innerText = `Avg. ${avgZai} / day`;
-    }
-
-    // Peak day calculation
-    let maxLogs = 0;
-    let peakDayLabel = "No data";
-    for (let i = 0; i < 7; i++) {
-        const count = claudeCounts[i] + chatgptData[i] + geminiData[i] + (zaiData[i] || 0);
-        if (count > maxLogs) {
-            maxLogs = count;
-            peakDayLabel = days[i];
-        }
-    }
-
-    const peakDay = document.getElementById("stats-peak-day");
-    const peakVal = document.getElementById("stats-peak-value");
-    if (peakDay && peakVal) {
-        peakDay.innerText = peakDayLabel;
-        peakVal.innerText = maxLogs > 0 ? `${maxLogs} activities` : "0 activities";
-    }
 }
 
 /* ==========================================================================
@@ -3188,18 +2797,20 @@ function setupEventListeners() {
 
             // Build info + apparatenlijst verversen wanneer Settings open gaat
             if (paneId === "tab-settings") {
-                renderHealth();
+                renderSettings();
+                renderAgents();
                 renderBuildInfoStrip();
                 renderSyncDevices();
             }
             if (paneId === "tab-analytics") {
                 renderAccounts();
-                renderAnalyticsChart();
+                renderAnalyse();
             }
         });
     });
 
-    document.getElementById("local-log").addEventListener("toggle", renderAnalyticsChart);
+    initAnalyze();
+    initSettings();
     document.getElementById("btn-mobile-refresh").addEventListener("click", () => refreshAll(true));
 
     // B. Authentication Forms
@@ -3312,6 +2923,7 @@ function setupEventListeners() {
     if (btnSubmitPairing) {
         btnSubmitPairing.addEventListener("click", () => {
             const urlVal = document.getElementById("pairing-input-url").value.trim();
+            if (!DB.isExtension) return welkomLink(urlVal, "That is not a pairing link.");
             if (kluisAlleen() || inlogUitLink(urlVal)) return handleQRResult(urlVal);
             if (!urlVal) {
                 alert("Please enter a valid pairing URL.");
@@ -3364,12 +2976,9 @@ function setupEventListeners() {
 
 
 
-    // G. Search Logs Table
-    document.getElementById("log-search").addEventListener("input", renderLogsList);
-
     // H. Clear Recent list
     document.getElementById("btn-clear-recent").addEventListener("click", () => {
-        if (confirm("Are you sure you want to clear all logs in the dashboard? (History is kept in the Analyze tab)")) {
+        if (confirm("Are you sure you want to clear all logs in the dashboard?")) {
             state.userLogs = [];
             // Clear synced scraper statuses as well to align
             state.syncStatus = { claude: null, chatgpt: null };
@@ -3377,66 +2986,6 @@ function setupEventListeners() {
                 updateUI();
             });
         }
-    });
-
-    // I. Delete Logs triggers
-    document.getElementById("table-logs-body").addEventListener("click", (e) => {
-        const btn = e.target.closest(".btn-delete-single-log");
-        if (btn) {
-            const id = btn.getAttribute("data-id");
-            deleteLog(id);
-        }
-    });
-
-    // Multi-delete selections
-    const checkAll = document.getElementById("check-all-logs");
-    checkAll.addEventListener("change", () => {
-        const checkboxes = document.querySelectorAll(".log-checkbox");
-        checkboxes.forEach(cb => cb.checked = checkAll.checked);
-        toggleDeleteSelectedBtn();
-    });
-
-    document.getElementById("table-logs-body").addEventListener("change", (e) => {
-        if (e.target.classList.contains("log-checkbox")) {
-            toggleDeleteSelectedBtn();
-        }
-    });
-
-    document.getElementById("btn-delete-selected").addEventListener("click", () => {
-        const selectedIds = Array.from(document.querySelectorAll(".log-checkbox:checked")).map(cb => cb.getAttribute("data-id"));
-        if (selectedIds.length > 0) {
-            if (confirm(`Are you sure you want to delete these ${selectedIds.length} logs?`)) {
-                state.userLogs = state.userLogs.filter(l => !selectedIds.includes(l.id));
-                saveUserData(() => {
-                    updateUI();
-                    document.getElementById("btn-delete-selected").style.display = "none";
-                    checkAll.checked = false;
-                });
-            }
-        }
-    });
-
-
-
-    // K. Settings Form submits
-    document.getElementById("settings-limits-form").addEventListener("submit", (e) => {
-        e.preventDefault();
-        
-        state.userSettings.claude.limitTokens = parseInt(document.getElementById("limit-claude-tokens").value);
-        state.userSettings.claude.windowHours = parseInt(document.getElementById("limit-claude-hours").value);
-        
-        state.userSettings.chatgpt.limitMessages = parseInt(document.getElementById("limit-chatgpt-msg").value);
-        state.userSettings.chatgpt.windowHours = parseInt(document.getElementById("limit-chatgpt-hours").value);
-        
-        state.userSettings.gemini.limitMessages = parseInt(document.getElementById("limit-gemini-msg").value);
-        state.userSettings.gemini.windowHours = parseInt(document.getElementById("limit-gemini-hours").value);
-        state.userSettings.zai.limitMessages = parseInt(document.getElementById("limit-zai-msg").value);
-        state.userSettings.zai.windowHours = parseInt(document.getElementById("limit-zai-hours").value);
-        
-        saveUserData(() => {
-            alert("Limits saved successfully!");
-            updateUI();
-        });
     });
 
     // K2. Visible-block toggles + per-card verberg-knoppen + blok-toevoegen FAB + sidebar
@@ -3504,15 +3053,6 @@ function setupEventListeners() {
             saveUserData(() => {
                 updateUI();
                 alert("All data has been cleared.");
-            });
-        }
-    });
-
-    document.getElementById("btn-clear-sync-logs").addEventListener("click", () => {
-        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-            chrome.storage.local.set({ lt_sync_logs: [] }, () => {
-                const logBox = document.getElementById("sync-debug-logs");
-                if (logBox) logBox.textContent = "Sync log cleared.";
             });
         }
     });
@@ -3656,25 +3196,6 @@ function setupEventListeners() {
     });
 }
 
-function deleteLog(id) {
-    if (confirm("Are you sure you want to delete this log?")) {
-        state.userLogs = state.userLogs.filter(l => l.id !== id);
-        saveUserData(() => {
-            updateUI();
-            toggleDeleteSelectedBtn();
-        });
-    }
-}
-
-function toggleDeleteSelectedBtn() {
-    const checked = document.querySelectorAll(".log-checkbox:checked").length;
-    const btn = document.getElementById("btn-delete-selected");
-    btn.style.display = checked > 0 ? "inline-flex" : "none";
-}
-
-/* ==========================================================================
-   FORMATTERS & HELPER FUNCTIONS
-   ========================================================================== */
 function formatNumber(num) {
     if (num >= 1000) {
         return (num / 1000).toFixed(1) + "K";
@@ -5010,7 +4531,7 @@ function renderProfileChips(elementId, model) {
    ========================================================================== */
 function renderGettingStartedBanner() {
     const banner = document.getElementById("getting-started-banner");
-    if (!banner) return;
+    if (!banner || !DB.isExtension) return;      // about the extension; on the web app lib/welkom.js shows the way
 
     const claudeSynced  = !!(state.syncStatus && state.syncStatus.claude);
     const chatgptSynced = !!(state.syncStatus && state.syncStatus.chatgpt);
@@ -5094,7 +4615,7 @@ function renderProfileBar() {
         state.myProfileLabel = myLabel;
         // Both desktop and PWA data updates reach this point with the local identity resolved.
         if (document.getElementById("tab-analytics").classList.contains("active")) renderAccounts();
-        if (document.getElementById("tab-settings").classList.contains("active")) renderHealth();
+        if (document.getElementById("tab-settings").classList.contains("active")) renderSettings();
 
         if (!hasSyncConfig && profileIds.length === 0) {
             bar.style.display = "none";
@@ -5122,7 +4643,7 @@ function renderProfileBar() {
 
         // "All" tab — alleen tonen bij 2+ profielen
         if (allIds.length > 1) {
-            const allActive = !state.selectedProfileId ? "active" : "";
+            const allActive = !state.selectedProfileId && !actieveGroep() ? "active" : "";
             html += `<button class="profile-tab ${allActive}" data-pid="all">
                 <span class="ptab-dot" style="background:var(--color-gemini);"></span>All profiles
             </button>`;
@@ -5168,12 +4689,7 @@ function renderProfileBar() {
                 // Klik op ✕ wordt apart afgehandeld
                 if (e.target.closest(".ptab-delete")) return;
                 const pid = btn.getAttribute("data-pid");
-                state.selectedProfileId = (pid === "all") ? null : pid;
-                renderProfileBar();
-                renderDashboardProgress();
-                applyBlockVisibility();
-                renderMultiProfileCards();
-                updateScraperStatusLabels();
+                kiesWeergave(pid === "all" ? null : pid);
             });
         });
 
@@ -6167,7 +5683,7 @@ function usageRowsFromProfiles() {
         const log = accountMismatch ? undefined : configuredLog;
         const hasLimitUse = (chatgpt.pctRemainingWeekly ?? 100) < 100 || (chatgpt.pctRemaining5h ?? 100) < 100;
         const gaps = usageModelGaps(chatgpt, log);
-        if (accountMismatch || hasLimitUse || gaps.length || [gpt, log].some(s => Array.isArray(s?.days) && (s.days.length || s.checkedAt))) {
+        if (inGroep(profile.id, "chatgpt") && (accountMismatch || hasLimitUse || gaps.length || [gpt, log].some(s => Array.isArray(s?.days) && (s.days.length || s.checkedAt)))) {
             const checkedAt = Math.max(gpt?.checkedAt || 0, log?.checkedAt || 0, chatgpt.lastSynced || 0);
             const week = usageReportWeek(gpt, log, checkedAt);
             for (const day of week) {
@@ -6199,7 +5715,7 @@ function usageRowsFromProfiles() {
             measuredAt = Math.max(measuredAt, checkedAt);
         }
         const claude = sync.claude && sync.claude.usageBreakdown;
-        if (claude && Array.isArray(claude.rows)) {
+        if (claude && Array.isArray(claude.rows) && inGroep(profile.id, "claude")) {
             const surfaces = claude.rows.filter(r => r && Number.isFinite(r.pct))
                 .map(r => ({ label: r.name, colour: usageSurfaceColours.get(r.name) || "other", value: r.pct }));
             const limits = (sync.claude.scopedWeekly || []).filter(l => l && Number.isFinite(l.pctUsed));
@@ -6668,7 +6184,7 @@ function renderMultiProfileCards() {
     clearTileArrangement(multiGrid);
 
     const profiles = getAllProfilesForGrid();
-    const combined = (state.selectedProfileId === null) && profiles.length >= 2;
+    const combined = (state.selectedProfileId === null) && (profiles.length >= 2 || !!actieveGroep());
 
     if (!combined) {
         // Keep the rich static cards and use the same arrange controls for them.
@@ -6704,6 +6220,7 @@ function renderMultiProfileCards() {
             const present = hasProviderData(provider, profile.syncStatus, []) || isBlockAdded(profile.id, provider);
             if (!present) return;                               // geen data en niet toegevoegd → geen card
             if (!isBlockVisible(provider)) return;              // globaal verborgen
+            if (!inGroep(profile.id, provider)) return;
             if (isBlockHidden(profile.id, provider)) {          // verborgen → restore-chip
                 hiddenRestore.push({ pid: profile.id, provider, label: profile.label });
                 return;
@@ -6712,6 +6229,7 @@ function renderMultiProfileCards() {
         });
     });
 
+    if (!cardList.length && actieveGroep()) cardList.push({ key: "", html: '<div class="glass-panel" style="grid-column:1/-1; text-align:center; padding:30px; color:var(--text-muted);">No accounts in this group yet.</div>' });
     if (usageTile) cardList.push({ key: "usage-by-model", html: '<div data-usage-model-slot></div>' });
     let cards = sortTilesBySavedOrder(cardList).map(c => c.html).join("");
     if (!cards) {
@@ -7784,17 +7302,10 @@ function applyMobileSyncUI() {
         refreshAllBtn.title = "Refresh cloud data";
     }
 
-    const settingsLimitsForm = document.getElementById("settings-limits-form");
-    if (settingsLimitsForm) {
-        settingsLimitsForm.querySelectorAll("input, button").forEach(el => el.disabled = true);
-    }
-    
-    const clearAllBtn = document.getElementById("btn-clear-all");
-    if (clearAllBtn) clearAllBtn.disabled = true;
-    
-    const importBtn = document.getElementById("btn-trigger-import");
-    if (importBtn) importBtn.disabled = true;
-    
+    // Only for a dashboard with its own data.
+    document.getElementById("local-data-actions").hidden = true;
+    document.getElementById("btn-unpair").hidden = false;
+
     const clearRecentBtn = document.getElementById("btn-clear-recent");
     if (clearRecentBtn) clearRecentBtn.style.display = "none";
     
@@ -7815,13 +7326,13 @@ function applyMobileSyncUI() {
                 localStorage.removeItem("lt_users");
                 CookieStorage.remove("lt_sync_client_config");
                 inlogVergeet();
+                welkomKlaar();
                 kluisVergeet();
                 window.location.reload();
             }
         });
     }
     
-    document.getElementById("settings-scraper").hidden = true;
     const clientPanel = document.getElementById("settings-client-sync");
     clientPanel.hidden = false;
     const nameInput = document.getElementById("client-device-name");
@@ -7849,29 +7360,7 @@ function applyMobileSyncUI() {
             showToast(`<i class="fa-solid fa-check"></i> Saved`);
         });
     }
-    // Phone pairing from a paired PWA: same link as the extension's QR, built only when opened.
-    const pairPhone = document.getElementById("client-pair-phone");
-    if (pairPhone && !pairPhone.dataset.bound) {
-        pairPhone.dataset.bound = "1";
-        pairPhone.addEventListener("toggle", () => {
-            const qrEl = document.getElementById("client-pair-qr");
-            const cfg = isSyncClient();
-            if (!pairPhone.open || !qrEl || !cfg?.pairingKey || !cfg?.binId) {
-                if (qrEl) qrEl.innerHTML = "";
-                document.getElementById("client-login-code").hidden = true;
-                document.getElementById("client-login-qr").innerHTML = "";
-                return;
-            }
-            const params = new URLSearchParams({ key: cfg.pairingKey, bin: cfg.binId });
-            if (cfg.provider && cfg.provider !== "npoint") params.set("provider", cfg.provider);
-            const loginKey = inlogSleutel();
-            // The camera opens the first code as a page, so the login key is in its own code, for the scanner in the app.
-            qrEl.innerHTML = pairingQrSvg(`${DEFAULT_PWA_HOST.replace(/\/+$/, "")}/index.html${cfg.kluis ? "" : `?${params}`}`);
-            document.getElementById("client-login-code").hidden = !loginKey;
-            if (cfg.kluis) document.querySelector("#client-login-code p").textContent = "Then scan this in the app";     // that is enough there
-            document.getElementById("client-login-qr").innerHTML = loginKey ? pairingQrSvg(`usage-login:${cfg.kluis ? "" : `?${params}`}#lk=${loginKey}`) : "";
-        });
-    }
+    welkomInstellingen();
     const devicesBox = document.getElementById("sync-devices-box");
     if (devicesBox && devicesBox.parentElement !== clientPanel) {
         clientPanel.appendChild(devicesBox);
@@ -7914,15 +7403,34 @@ function initQRScanner() {
         if (document.visibilityState === "hidden" && document.getElementById("qr-file-fallback").style.display !== "block") closeQRScanner();
     });
     if (fileInput) fileInput.addEventListener("change", handleQRFileInput);
+    document.getElementById("qr-image-input").addEventListener("change", handleQRFileInput);
+    // A picture of the code, pasted on the start screen or in the scanner.
+    if (!DB.isExtension) document.addEventListener("paste", e => {
+        const picture = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/"));
+        if (!picture || !(qrScannerOpen() || document.body.classList.contains("auth-view"))) return;
+        e.preventDefault();
+        readQRPicture(picture);
+    });
 
     // Draai chevron-icoon van <details> open/dicht
     const details = document.querySelector("#mobile-pairing-section details");
     const icon = document.getElementById("pairing-details-icon");
+    if (details && !DB.isExtension) {
+        details.open = true;
+        document.getElementById("pairing-input-url").placeholder = "Paste the pairing link here";
+        document.getElementById("btn-open-invite").addEventListener("click", () => welkomLink(document.getElementById("invite-input-url").value.trim(), "That is not an invite link."));
+    }
     if (details && icon) {
         details.addEventListener("toggle", () => {
             icon.style.transform = details.open ? "rotate(90deg)" : "rotate(0deg)";
         });
     }
+}
+
+// "Add a phone" in older versions shows two codes close together. The one with everything counts; a code with only the login
+// key does nothing yet on a device without a pairing.
+function qrPick(texts) {
+    return texts.find(t => inlogUitLink(t) && (isSyncClient() || /[?&]key=/.test(t))) || texts.find(t => !inlogUitLink(t)) || texts[0];
 }
 
 // Reads the QR code in a picture or a camera image: async source => text, or undefined without a code. The browser's own
@@ -7934,8 +7442,7 @@ function qrReader() {
         if (own && own.includes("qr_code")) {
             const detector = new BarcodeDetector({ formats: ["qr_code"] });
             return async source => {
-                const texts = (await detector.detect(source)).map(c => c.rawValue);
-                return texts.find(t => inlogUitLink(t)) || texts[0];      // "Add a phone" shows two codes close together
+                return qrPick((await detector.detect(source)).map(c => c.rawValue));
             };
         }
         await new Promise((ok, fail) => {
@@ -7958,8 +7465,17 @@ function qrReader() {
                 canvas.width = Math.round(w * scale);
                 canvas.height = Math.round(h * scale);
                 ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-                const code = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
-                if (code && code.data) return code.data;
+                const look = () => jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
+                const code = look();
+                if (!code || !code.data) continue;
+                if (video) return code.data;
+                // jsQR gives one code: cover it and look for the other one.
+                const { topLeftCorner: a, topRightCorner: b, bottomRightCorner: c, bottomLeftCorner: d } = code.location;
+                ctx.fillStyle = "#fff";
+                ctx.beginPath();
+                for (const p of [a, b, c, d]) ctx.lineTo(p.x, p.y);
+                ctx.fill();
+                return qrPick([code.data, look()?.data].filter(Boolean));
             }
         };
     })().catch(e => { _qrReader = null; throw e; }));
@@ -7983,7 +7499,8 @@ function openQRScanner() {
     modal.style.display = "flex";
     document.getElementById("qr-file-fallback").style.display = "none";
 
-    setQRScannerMsg("Point your camera at the QR code shown on your PC.");
+    setQRScannerMsg(DB.isExtension ? "Point your camera at the QR code shown on your PC." : "Point your camera at the code.");
+    modal.classList.remove("geen-camera");
 
     // Probeer camera te openen
     (navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } } }) : Promise.reject(new Error("camera")))
@@ -8000,9 +7517,10 @@ function openQRScanner() {
             // Camera geweigerd of niet beschikbaar — toon file-fallback
             closeQRScanner();
             modal.style.display = "flex";
+            modal.classList.add("geen-camera");
             document.getElementById("qr-video").style.display = "none";
             document.getElementById("qr-file-fallback").style.display = "block";
-            document.getElementById("qr-scanner-msg").textContent = "Camera access denied. Take a photo instead:";
+            document.getElementById("qr-scanner-msg").textContent = DB.isExtension ? "Camera access denied. Take a photo instead:" : "No camera. Choose an image instead.";
         });
 }
 
@@ -8026,20 +7544,31 @@ function startLiveQRScan(video, stream) {
 
 function handleQRFileInput(e) {
     const file = e.target.files[0];
-    if (!file) return;
-    const img = new Image(), url = URL.createObjectURL(file);
-    img.onload = () => {
-        qrReader().then(read => read(img)).then(text => {
-            if (!text) setQRScannerMsg("⚠️ No QR code found in the photo. Try again with better lighting.", true);
-            else if (!qrIsOwnPairing(text)) handleQRResult(text);
-        }).catch(() => setQRScannerMsg("⚠️ Could not read the photo. Try again.", true)).finally(() => URL.revokeObjectURL(url));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); setQRScannerMsg("⚠️ Could not read the photo. Try again.", true); };
-    img.src = url;
+    if (file) readQRPicture(file);
     e.target.value = "";    // the same photo can be chosen again
 }
 
-function handleQRResult(rawUrl) {
+const qrScannerOpen = () => document.getElementById("qr-scanner-modal").style.display === "flex";
+// In the scanner when that is open, else as a toast.
+function qrTell(text, short = text) {
+    if (qrScannerOpen()) setQRScannerMsg(text, true);
+    else showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> ${short}`);
+}
+
+function readQRPicture(file) {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+        qrReader().then(read => read(img)).then(text => {
+            if (!text) qrTell("⚠️ No QR code found in the photo. Try again with better lighting.", "No QR code found. Try another image.");
+            else if (!qrIsOwnPairing(text)) handleQRResult(text);
+        }).catch(() => qrTell("⚠️ Could not read the photo. Try again.", "Could not read the image. Try again.")).finally(() => URL.revokeObjectURL(url));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); qrTell("⚠️ Could not read the photo. Try again.", "Could not read the image. Try again."); };
+    img.src = url;
+}
+
+// gevraagd: an invite, whose own window already asked about the login key. True when the pairing is there.
+function handleQRResult(rawUrl, gevraagd = false) {
     closeQRScanner();
     if (kluisAlleen()) {
         const sleutel = inlogUitLink(rawUrl);
@@ -8066,7 +7595,7 @@ function handleQRResult(rawUrl) {
         // Only the login key is new: no reload.
         const paired = isSyncClient();
         if (inlogUitLink(rawUrl) && (paired ? !key || samePairing(paired, { pairingKey: key, binId: bin, provider }) : !key)) {
-            if (paired) { inlogNeemSleutel(rawUrl); loadCloudUserData(); }
+            if (paired) { inlogNeemSleutel(rawUrl, false, false, false, gevraagd); loadCloudUserData(); return true; }
             else kluisNieuweSleutel(inlogUitLink(rawUrl), "Pair this device first.");
             return;
         }
@@ -8079,12 +7608,13 @@ function handleQRResult(rawUrl) {
         const config = { pairingKey: key, binId: bin, provider, enabled: true };
         const current = isSyncClient();
         if (!mayReplacePairing(current, config)) return;
-        inlogNeemSleutel(rawUrl, otherPairing(current, config), true);
+        inlogNeemSleutel(rawUrl, otherPairing(current, config), true, true, gevraagd);
         localStorage.setItem("lt_sync_client_config", JSON.stringify(config));
         CookieStorage.set("lt_sync_client_config", config);
 
         showToast(`<i class="fa-solid fa-circle-check" style="color:var(--accent-green)"></i> Pairing…`);
         setTimeout(() => window.location.reload(), 1000);
+        return true;
     } catch (err) {
         showToast(`<i class="fa-solid fa-circle-exclamation" style="color:var(--accent-red)"></i> Could not process QR code.`);
     }

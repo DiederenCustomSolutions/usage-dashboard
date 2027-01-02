@@ -4,6 +4,18 @@ Alle wijzigingen per versie. Meest recente versie bovenaan.
 
 ---
 
+## [0.51.0] — nog niet live
+- Analyze heeft bovenaan één tabel met stand, tempo en leeftijd per account; oude of onzekere cijfers staan grijs met `~`. Beëindigde accounts zitten in een uitklap. Waar de historie bereikbaar is, staan eronder de trend over 7 of 30 dagen en het verbruik per model.
+- Settings heeft vier blokken: Accounts & meters, Phone & sharing, Display en Data & agents. In Display kies je thema, naam, zichtbaarheid en volgorde van de tegels.
+- Weg: de webchat-tellers en het webchat-log in Analyze, de limieten, de scraperstatus en het sync-log in Settings. Het Dashboard is niet veranderd.
+- Webapp zonder koppeling: het eerste scherm koppelt alleen nog, met de camera, een afbeelding (kiezen of plakken) of de link. Een leeg lokaal profiel komt daar ook; een lokaal profiel met gegevens blijft bereikbaar. De Setup guide staat alleen nog in de extensie.
+- "Pair a phone" toont één code in plaats van twee, alleen voor eigen apparaten. Staan op een afbeelding de twee codes van een oudere versie, dan kiest de app zelf de goede.
+- Het pad voor een nieuwe gebruiker (uitnodiging openen, koppelen, eigen account toevoegen) is klaar, maar uitnodigingen staan uit tot de server ze per persoon kan uitgeven.
+- Een nieuwe gebruiker met een naam die al een tegel heeft: de app zegt dat er een tweede tegel bij komt en laat je de naam wijzigen. Bestaat het account al op de server, dan zegt de app dat meteen.
+- In de proef: bij twee of meer groepen staan ze in de profielwisselaar, boven de profielen. De keuze geldt voor tegels, tabel, Best, trend en modellen, en blijft op het toestel. Alleen weergave; de toegang is nog niet beperkt.
+- In de proef: een installatiewizard vóór het koppelen, met een eigen app-icoon en de naam "Usage 2". Na het koppelen op een pc volgt het aanbod om je telefoon toe te voegen.
+- `v2/`: een kleine proefdienst voor het tailnet, alleen lezen (zie `v2/README.md`). Staat niet op de website.
+
 ## [0.50.0] — 2027-01-01
 - De app werkt met het nieuwe, sterk versleutelde adres. Een toestel met de inlogsleutel stapt vanzelf over zodra de server het aanbiedt; zonder sleutel plak of scan je eerst de inloglink. Daarna leest het toestel het oude adres nooit meer. Oudere of gewijzigde berichten tellen niet: het laatste goede cijfer blijft staan, met zijn meettijd. Zolang de server het niet aanbiedt, verandert er niets.
 - Het eerste scherm dat overstapt, vraagt of zijn instellingen voor alle toestellen gelden.

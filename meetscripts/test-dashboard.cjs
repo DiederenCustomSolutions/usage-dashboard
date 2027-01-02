@@ -148,6 +148,8 @@ async function main() {
             if (!localStorage.getItem('verification-seeded')) {
                 localStorage.setItem('verification-seeded','1');
                 localStorage.setItem('lt_current_user',JSON.stringify('Local verification'));
+                // With data: an empty local profile opens the start screen, and then the tiles have no size.
+                localStorage.setItem('lt_users',JSON.stringify({'Local verification':{passHash:'x',logs:[{id:1,provider:'claude',model:'claude',size:'small',tokens:5,timestamp:Date.now()}],threads:[],settings:{},syncStatus:{}}}));
             }
         `});
         async function navigate() {
@@ -182,6 +184,7 @@ async function main() {
                 !tile.querySelector('.um-row') && labels.length === expected.length &&
                 labels.every((label, index) => label === expected[index]);
         })()`);
+        await check('Dashboard is on the screen',"document.getElementById('usage-by-model').getBoundingClientRect().width > 0");
         const initialRequests = usageRequests;
         // Model and surface usage come from measured profiles, separate from the cache file.
         await cdp.evaluate(`

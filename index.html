@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-title" content="Usage Dashboard">
     <meta name="theme-color" content="#0a0e17">
     <meta name="color-scheme" content="dark light">
-    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.50.0">
+    <link rel="apple-touch-icon" href="assets/icon-180.png?v=0.51.0">
     <link rel="icon" type="image/svg+xml" href="assets/icon-small.svg">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,7 +23,7 @@
     <!-- Chart.js for Analytics (bundled locally — CDN blocked by MV3 CSP) -->
     <script src="lib/chart.min.js"></script>
     <script src="lib/qrcode.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=0.50.0">
+    <link rel="stylesheet" href="style.css?v=0.51.0">
 </head>
 <body>
     <!-- Animated Ambient Background Blobs -->
@@ -44,10 +44,10 @@
                     <span>Usage Dashboard</span>
                 </div>
                 <h2>Welcome</h2>
-                <p>Sign in or create a new profile to track your LLM usage.</p>
+                <p class="lokaal-only">Sign in or create a new profile to track your LLM usage.</p>
             </div>
 
-            <form id="auth-form" class="auth-form">
+            <form id="auth-form" class="auth-form lokaal-only">
                 <div class="form-group">
                     <label for="username"><i class="fa-solid fa-user"></i> Username</label>
                     <input type="text" id="username" placeholder="Enter your username" required autocomplete="username">
@@ -72,16 +72,22 @@
 
             <!-- Mobile Pairing Panel (back-up fallback) -->
             <div id="mobile-pairing-section" class="mobile-pairing-section mt-4" style="border-top: 1px solid rgba(var(--fg-rgb), 0.06); padding-top: 20px; margin-top: 20px; text-align: center;">
-                <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">Pair this device as a mobile client:</p>
+                <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;" class="ext-only">Pair this device as a mobile client:</p>
+                <h3 class="web-only start-kop">Add your own device</h3>
+                <p class="web-only pairing-hint" style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">On a paired device: Settings, Pair a phone</p>
 
                 <!-- QR Scanner knop (primaire actie) -->
                 <button type="button" id="btn-open-qr-scanner" class="btn-primary w-100" style="padding: 12px 16px; font-size: 0.9rem; display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 14px;">
                     <i class="fa-solid fa-qrcode"></i> Scan QR Code
                 </button>
+                <label for="qr-image-input" class="btn-secondary w-100 web-only" style="padding: 10px 16px; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 14px; cursor: pointer;">
+                    <i class="fa-solid fa-image"></i> <span>Choose image<span class="pc-only"> or press Ctrl+V</span></span>
+                </label>
+                <input type="file" id="qr-image-input" accept="image/*" style="display:none;">
 
                 <!-- Handmatig URL invoeren (fallback) -->
                 <details style="text-align: left;">
-                    <summary style="font-size: 0.78rem; color: var(--text-muted); cursor: pointer; margin-bottom: 10px; list-style: none; display: flex; align-items: center; gap: 6px;">
+                    <summary class="ext-only" style="font-size: 0.78rem; color: var(--text-muted); cursor: pointer; margin-bottom: 10px; list-style: none; display: flex; align-items: center; gap: 6px;">
                         <i class="fa-solid fa-chevron-right" style="font-size: 0.65rem; transition: transform 0.2s;" id="pairing-details-icon"></i>
                         Or enter pairing URL manually
                     </summary>
@@ -92,6 +98,15 @@
                         <i class="fa-solid fa-link"></i> Pair & Activate
                     </button>
                 </details>
+
+                <!-- New user: lib/welkom.js -->
+                <div id="start-invite" class="web-only">
+                    <h3 class="start-kop">New here?</h3>
+                    <p class="section-desc bij-open">Ask the dashboard owner for an invite</p>
+                    <p class="section-desc bij-dicht">Invites come later. Ask the dashboard owner</p>
+                    <input type="text" id="invite-input-url" class="bij-open" aria-label="Invite link" placeholder="Paste the invite link here" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <button type="button" id="btn-open-invite" class="btn-secondary w-100 bij-open"><i class="fa-solid fa-envelope-open"></i> Open invite</button>
+                </div>
             </div>
         </div>
 
@@ -100,9 +115,10 @@
             <div style="width:100%; max-width:420px; text-align:center;">
                 <h2 style="margin:0 0 6px; font-size:1.1rem; color: var(--text-strong, #fff);">Scan QR Code</h2>
                 <p id="qr-scanner-msg" style="font-size:0.8rem; color:rgba(var(--fg-rgb), 0.55); margin:0 0 16px;">Point your camera at the QR code shown on your PC.</p>
+                <p class="web-only pairing-hint" style="font-size:0.8rem; color:rgba(var(--fg-rgb), 0.55); margin:-10px 0 16px;">On a paired device: Settings, Pair a phone</p>
 
                 <!-- Live camera preview -->
-                <div style="position:relative; width:100%; max-width:320px; margin:0 auto 16px;">
+                <div class="camera-beeld" style="position:relative; width:100%; max-width:320px; margin:0 auto 16px;">
                     <video id="qr-video" autoplay playsinline muted style="width:100%; border-radius:12px; display:block; background:#111;"></video>
                     <!-- Targeting overlay -->
                     <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none;">
@@ -112,13 +128,16 @@
 
                 <!-- iOS fallback: foto uploaden -->
                 <div id="qr-file-fallback" style="display:none; margin-bottom:16px;">
-                    <p style="font-size:0.78rem; color:rgba(var(--fg-rgb), 0.5); margin-bottom:10px;">Live camera not available on this browser.<br>Take a photo of the QR code instead:</p>
-                    <label style="display:inline-flex; align-items:center; gap:8px; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); color: var(--text-strong, #fff); padding:10px 20px; border-radius:8px; cursor:pointer; font-size:0.85rem;">
+                    <p class="ext-only" style="font-size:0.78rem; color:rgba(var(--fg-rgb), 0.5); margin-bottom:10px;">Live camera not available on this browser.<br>Take a photo of the QR code instead:</p>
+                    <label class="foto-maken" style="display:inline-flex; align-items:center; gap:8px; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); color: var(--text-strong, #fff); padding:10px 20px; border-radius:8px; cursor:pointer; font-size:0.85rem;">
                         <i class="fa-solid fa-camera"></i> Take Photo
                         <input type="file" id="qr-file-input" accept="image/*" capture="environment" style="display:none;">
                     </label>
                 </div>
 
+                <label for="qr-image-input" class="web-only" style="display:inline-flex; align-items:center; gap:8px; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); color: var(--text-strong, #fff); padding:10px 20px; border-radius:8px; cursor:pointer; font-size:0.85rem; margin-right:8px;">
+                    <i class="fa-solid fa-image"></i> Choose image
+                </label>
                 <button type="button" id="btn-close-qr-scanner" style="background:rgba(var(--fg-rgb), 0.08); border:1px solid rgba(var(--fg-rgb), 0.12); color:rgba(var(--fg-rgb), 0.7); padding:10px 28px; border-radius:8px; font-size:0.85rem; cursor:pointer;">
                     <i class="fa-solid fa-xmark"></i> Cancel
                 </button>
@@ -829,141 +848,98 @@
                             <table class="data-table accounts-table" aria-labelledby="accounts-heading">
                                 <thead><tr>
                                     <th scope="col">Account</th>
-                                    <th scope="col">Session used</th>
-                                    <th scope="col" aria-sort="descending" title="Lowest remaining capacity across measured limits">Headroom</th>
+                                    <th scope="col">5h used</th>
                                     <th scope="col">Week used</th>
-                                    <th scope="col">Next reset</th>
-                                    <th scope="col">Flags</th>
+                                    <th scope="col">Reset</th>
+                                    <th scope="col">Pace</th>
+                                    <th scope="col">Age</th>
                                 </tr></thead>
                                 <tbody id="accounts-body"></tbody>
                             </table>
                         </div>
+                        <details id="accounts-ended" class="ended-accounts" hidden>
+                            <summary>Ended</summary>
+                            <ul></ul>
+                        </details>
                     </div>
-                    <details id="local-log" class="section-disclosure mt-4">
-                        <summary>Local log</summary>
-                        <!-- Quick Statistics Grid -->
-                        <div class="analytics-summary-grid mb-4">
-                            <div class="glass-panel summary-card border-claude">
-                                <span class="summary-label">Total Claude (7d)</span>
-                                <span class="summary-value" id="stats-total-claude">0 t</span>
-                                <span class="summary-subtext" id="stats-avg-claude">Avg. 0 t / day</span>
-                            </div>
-                            <div class="glass-panel summary-card border-chatgpt">
-                                <span class="summary-label">Total ChatGPT (7d)</span>
-                                <span class="summary-value" id="stats-total-chatgpt">0 m</span>
-                                <span class="summary-subtext" id="stats-avg-chatgpt">Avg. 0 / day</span>
-                            </div>
-                            <div class="glass-panel summary-card border-gemini">
-                                <span class="summary-label">Total Gemini (7d)</span>
-                                <span class="summary-value" id="stats-total-gemini">0 m</span>
-                                <span class="summary-subtext" id="stats-avg-gemini">Avg. 0 / day</span>
-                            </div>
-                            <div class="glass-panel summary-card border-zai">
-                                <span class="summary-label">Total Z.Ai (7d)</span>
-                                <span class="summary-value" id="stats-total-zai">0 m</span>
-                                <span class="summary-subtext" id="stats-avg-zai">Avg. 0 / day</span>
-                            </div>
-                            <div class="glass-panel summary-card border-accent">
-                                <span class="summary-label">Busiest Day (7d)</span>
-                                <span class="summary-value" id="stats-peak-day">-</span>
-                                <span class="summary-subtext" id="stats-peak-value">0 activities</span>
-                            </div>
+                    <div id="analyze-filter" class="analyze-filter mt-4" hidden>
+                        <div class="keuze" role="group" aria-label="Period">
+                            <button type="button" data-dagen="7">7 days</button><button type="button" data-dagen="30">30 days</button>
                         </div>
-
-                        <div class="glass-panel">
-                            <h3><i class="fa-solid fa-chart-line"></i> Usage Statistics</h3>
-                            <p class="section-desc">Messages recorded over the past week.</p>
-
-                            <div class="chart-container mt-4">
-                                <canvas id="usage-chart"></canvas>
-                            </div>
+                        <div class="keuze" role="group" aria-label="Limit">
+                            <button type="button" data-venster="week">Week</button><button type="button" data-venster="5u">5 hours</button>
                         </div>
-
-                        <div class="glass-panel mt-4">
-                            <h3><i class="fa-solid fa-history"></i> Full Log History</h3>
-                            <div class="table-actions">
-                                <div class="search-box">
-                                    <i class="fa-solid fa-magnifying-glass"></i>
-                                    <input type="text" id="log-search" placeholder="Search logs...">
-                                </div>
-                                <button id="btn-delete-selected" class="btn-danger btn-small" style="display: none;">
-                                    <i class="fa-solid fa-trash-can"></i> Delete Selection
-                                </button>
-                            </div>
-
-                            <div class="table-responsive mt-3">
-                                <table class="data-table">
-                                    <thead>
-                                        <tr>
-                                            <th width="40"><input type="checkbox" id="check-all-logs"></th>
-                                            <th>Time</th>
-                                            <th>Model / Subscription</th>
-                                            <th>Description</th>
-                                            <th>Estimated Usage</th>
-                                            <th width="80">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="table-logs-body">
-                                        <!-- Dynamic rows -->
-                                    </tbody>
-                                </table>
-                                <div id="table-empty-state" class="table-empty" style="display: none;">
-                                    No log data found.
-                                </div>
-                            </div>
-                        </div>
-                    </details>
+                        <select id="analyze-account" aria-label="Account"><option value="">All accounts</option></select>
+                    </div>
+                    <div id="analyze-trend" class="glass-panel mt-3" hidden>
+                        <h3>Trend <small>Highest used</small></h3>
+                        <div class="trend-vak mt-3" hidden><canvas id="trend-chart" role="img" aria-label="Limit used over time"></canvas></div>
+                        <p id="trend-empty" class="section-desc" role="status"></p>
+                    </div>
+                    <div id="analyze-models" class="glass-panel mt-4" hidden>
+                        <h3>Usage by model <small></small></h3>
+                        <ul class="model-lijst mt-3"></ul>
+                    </div>
                 </section>
 
-                <!-- 4. SETTINGS TAB -->
                 <section id="tab-settings" class="tab-pane">
                     <nav class="settings-nav" aria-label="Settings sections">
-                        <a href="#settings-health">Health</a>
-                        <a href="#settings-tiles">Tiles</a>
-                        <a href="#settings-sync">Sync</a>
+                        <a href="#settings-accounts">Accounts</a>
+                        <a href="#settings-sync">Phone</a>
+                        <a href="#settings-display">Display</a>
                         <a href="#settings-data">Data</a>
                     </nav>
                     <div class="settings-layout">
-                        <div id="settings-health" class="glass-panel">
-                            <h3>Health</h3>
-                            <ul id="health-sources" aria-label="Measuring sources"></ul>
-                        </div>
-
-                        <!-- VISIBLE BLOCKS -->
-                        <div id="settings-tiles" class="glass-panel">
-                            <h3><i class="fa-solid fa-table-cells-large"></i> Visible Blocks</h3>
-                            <p class="section-desc">Choose which tiles appear on your dashboard.</p>
-                            <div id="visible-blocks-list" class="visible-blocks-list mt-3">
-                                <label class="block-toggle"><input type="checkbox" id="vb-claude" data-block="claude" checked> <span class="block-toggle-dot" style="background:var(--color-claude);"></span> Claude Pro</label>
-                                <label class="block-toggle"><input type="checkbox" id="vb-chatgpt" data-block="chatgpt" checked> <span class="block-toggle-dot" style="background:var(--color-chatgpt);"></span> ChatGPT (incl. monthly)</label>
-                                <label class="block-toggle"><input type="checkbox" id="vb-antigravity" data-block="antigravity" checked> <span class="block-toggle-dot" style="background:var(--color-antigravity);"></span> Antigravity</label>
-                                <label class="block-toggle"><input type="checkbox" id="vb-gemini" data-block="gemini" checked> <span class="block-toggle-dot" style="background:var(--color-gemini);"></span> Gemini</label>
-                                <label class="block-toggle"><input type="checkbox" id="vb-zai" data-block="zai" checked> <span class="block-toggle-dot" style="background:var(--color-zai);"></span> Z.Ai</label>
+                        <div id="settings-accounts" class="glass-panel">
+                            <div class="settings-kop">
+                                <h3><i class="fa-solid fa-gauge-high"></i> Accounts &amp; meters</h3>
+                                <button type="button" id="btn-mobile-refresh" class="btn-secondary"><i class="fa-solid fa-arrows-rotate"></i> Refresh</button>
                             </div>
+                            <ul id="meters-list" class="settings-lijst" aria-label="Accounts"></ul>
+                            <!-- The Chrome route, moved here from the profile menu while login through the app is on (lib/inloggen.js) -->
+                            <details id="settings-chrome" class="inlog-chrome" hidden>
+                                <summary>Chrome profiles</summary>
+                                <p class="section-desc">For Claude, Gemini and Z.Ai</p>
+                            </details>
                         </div>
 
-                        <div id="settings-sync">
-                            <!-- MOBILE SYNC PANEL -->
-                            <div class="glass-panel" id="settings-mobile-sync-panel">
-                                <h3><i class="fa-solid fa-mobile-screen-button"></i> Mobile Sync (PWA)</h3>
-                                <p class="section-desc">Pair your phone with this dashboard.</p>
+                        <div id="settings-sync" class="glass-panel">
+                            <h3><i class="fa-solid fa-mobile-screen-button"></i> Phone &amp; sharing</h3>
+                            <div id="settings-client-sync" hidden>
+                                <details id="client-pair-phone" class="mt-3">
+                                    <summary class="btn-secondary"><i class="fa-solid fa-qrcode"></i> Pair a phone</summary>
+                                    <p class="mt-3"><strong>Only for your own devices</strong></p>
+                                    <p class="section-desc">On the new device, open <strong id="client-pair-page"></strong></p>
+                                    <p class="section-desc">Then scan this code there, or paste the link</p>
+                                    <div class="settings-veld"><button type="button" id="btn-copy-pair" class="btn-secondary"><i class="fa-regular fa-copy"></i> Copy link</button></div>
+                                    <div id="client-pair-qr" style="padding:8px;background:#fff;border-radius:4px;display:inline-block;margin-top:8px;"></div>
+                                </details>
+                                <div id="settings-mobile-sync-desc" class="section-desc"></div>
+                                <div class="settings-veld">
+                                    <label for="client-device-name">Device name</label>
+                                    <input type="text" id="client-device-name" maxlength="40">
+                                    <button type="button" id="btn-save-device-name" class="btn-secondary">Save</button>
+                                </div>
+                                <div id="inlog-koppel" class="settings-veld" hidden>
+                                    <input type="text" id="inlog-plak" aria-label="Login link" placeholder="Paste login link" autocomplete="off" autocapitalize="none" spellcheck="false">
+                                    <button type="button" id="btn-inlog-scan" class="btn-secondary"><i class="fa-solid fa-qrcode"></i> Scan</button>
+                                </div>
+                            </div>
+                            <div class="status-item-box" id="sync-devices-box" style="margin-bottom: 12px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <strong>Versions &amp; devices:</strong>
+                                    <span style="display: flex; gap: 6px;">
+                                        <button id="btn-refresh-devices" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem;"><i class="fa-solid fa-arrows-rotate"></i> Check</button>
+                                        <button id="btn-github-update" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem; display: none;"><i class="fa-brands fa-github"></i> Update</button>
+                                        <button id="btn-force-update" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem;" title="Clear cache and load the latest version"><i class="fa-solid fa-download"></i> Force update</button>
+                                    </span>
+                                </div>
+                                <div id="sync-devices-list" style="margin-top: 8px; font-size: 0.75rem;">Loading…</div>
+                                <div id="build-info-slot" style="margin-top: 8px; font-size: 0.7rem; font-family: monospace; color: rgba(var(--fg-rgb), 0.45); letter-spacing: 0.3px;">Loading build info...</div>
+                            </div>
+                            <div id="settings-mobile-sync-panel">
 
                                 <div class="scraper-status-list mt-3">
-                                    <!-- Versies & apparaten: laat in één oogopslag zien of PC en telefoon
-                                         dezelfde versie draaien. Versiedrift was hiervoor onzichtbaar. -->
-                                    <div class="status-item-box" id="sync-devices-box" style="margin-bottom: 12px;">
-                                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                                            <strong>Versions &amp; devices:</strong>
-                                            <span style="display: flex; gap: 6px;">
-                                                <button id="btn-refresh-devices" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem;"><i class="fa-solid fa-arrows-rotate"></i> Check</button>
-                                                <button id="btn-github-update" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem; display: none;"><i class="fa-brands fa-github"></i> Update</button>
-                                                <button id="btn-force-update" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem;" title="Clear cache and load the latest version"><i class="fa-solid fa-download"></i> Force update</button>
-                                            </span>
-                                        </div>
-                                        <div id="sync-devices-list" style="margin-top: 8px; font-size: 0.75rem;">Loading…</div>
-                                        <div id="build-info-slot" style="margin-top: 8px; font-size: 0.7rem; font-family: monospace; color: rgba(var(--fg-rgb), 0.45); letter-spacing: 0.3px;">Loading build info...</div>
-                                    </div>
-
                                     <div class="status-item-box" id="sync-setup-box">
                                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                                             <strong>Status:</strong>
@@ -1075,175 +1051,44 @@
                                     </div>
                                 </div>
                             </div>
-                            <div id="settings-client-sync" class="glass-panel" hidden>
-                                <h3>Cloud sync</h3>
-                                <div id="settings-mobile-sync-desc" class="section-desc"></div>
-                                <button type="button" id="btn-mobile-refresh" class="btn-secondary mt-3">
-                                    <i class="fa-solid fa-arrows-rotate"></i> Refresh now
-                                </button>
-                                <div class="mt-3" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                                    <label for="client-device-name" style="font-size:0.8rem;">Device name</label>
-                                    <input type="text" id="client-device-name" maxlength="40" style="flex:1;min-width:140px;">
-                                    <button type="button" id="btn-save-device-name" class="btn-secondary">Save</button>
-                                </div>
-                                <div id="inlog-koppel" class="mt-3" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" hidden>
-                                    <input type="text" id="inlog-plak" aria-label="Login link" placeholder="Paste login link" autocomplete="off" autocapitalize="none" spellcheck="false" style="flex:1;min-width:140px;">
-                                    <button type="button" id="btn-inlog-scan" class="btn-secondary"><i class="fa-solid fa-qrcode"></i> Scan</button>
-                                </div>
-                                <details id="client-pair-phone" class="mt-3">
-                                    <summary><i class="fa-solid fa-qrcode"></i> Add a phone</summary>
-                                    <div id="client-pair-qr" style="padding:8px;background:#fff;border-radius:4px;display:inline-block;margin-top:8px;"></div>
-                                    <div id="client-login-code" class="mt-3" hidden>
-                                        <p class="section-desc">Then scan this in the app’s Settings</p>
-                                        <div id="client-login-qr" style="padding:8px;background:#fff;border-radius:4px;display:inline-block;"></div>
-                                    </div>
-                                </details>
-                            </div>
-                            <!-- The Chrome route, moved here from the profile menu while login through the app is on (lib/inloggen.js) -->
-                            <div id="settings-chrome" class="glass-panel inlog-chrome" hidden>
-                                <h3><i class="fa-brands fa-chrome"></i> Chrome profiles</h3>
-                                <p class="section-desc">For Claude, Gemini and Z.Ai</p>
-                            </div>
+                            <button type="button" id="btn-unpair" class="btn-secondary-outline mt-3" hidden><i class="fa-solid fa-link-slash"></i> Unpair this device</button>
                         </div>
 
-                        <!-- DATA ACTIONS -->
-                        <div id="settings-data" class="glass-panel">
-                            <h3><i class="fa-solid fa-database"></i> Data Management</h3>
-                            <p class="section-desc">Export or clear your usage history.</p>
-
-                            <div class="data-actions-grid mt-3">
-                                <button id="btn-export-data" class="btn-secondary-outline">
-                                    <i class="fa-solid fa-download"></i> Export Data (JSON)
-                                </button>
-
-                                <div class="import-wrapper">
-                                    <button id="btn-trigger-import" class="btn-secondary-outline w-100">
-                                        <i class="fa-solid fa-upload"></i> Import Data
-                                    </button>
-                                    <input type="file" id="import-file-input" style="display: none;" accept=".json">
-                                </div>
-
-                                <button id="btn-clear-all" class="btn-danger w-100">
-                                    <i class="fa-solid fa-trash-can"></i> Clear All Data
-                                </button>
+                        <div id="settings-display" class="glass-panel">
+                            <h3><i class="fa-solid fa-table-cells-large"></i> Display</h3>
+                            <div id="theme-choice" class="keuze mt-3" role="group" aria-label="Theme">
+                                <button type="button" data-thema="">System</button><button type="button" data-thema="light">Light</button><button type="button" data-thema="dark">Dark</button>
                             </div>
-
-                            <details class="section-disclosure mt-4">
-                                <summary>Advanced</summary>
-                                <!-- LIMITS MANAGEMENT -->
-                                <div class="glass-panel">
-                                    <h3><i class="fa-solid fa-sliders"></i> Limit Settings</h3>
-                                    <p class="section-desc">Adjust limits for each subscription.</p>
-
-                                    <form id="settings-limits-form" class="mt-3">
-                                        <div class="settings-section-title">Claude Pro (Rolling Window)</div>
-                                        <div class="form-grid">
-                                            <div class="form-group">
-                                                <label for="limit-claude-tokens">Max Tokens in Window</label>
-                                                <input type="number" id="limit-claude-tokens" value="200000" min="1000" step="5000">
-                                            </div>
-                                            <div class="form-group">
-                                                <label for="limit-claude-hours">Window Duration (hours)</label>
-                                                <input type="number" id="limit-claude-hours" value="5" min="1" max="24">
-                                            </div>
-                                        </div>
-
-                                        <div class="settings-section-title mt-3">ChatGPT Business (Rolling Limit)</div>
-                                        <div class="form-grid">
-                                            <div class="form-group">
-                                                <label for="limit-chatgpt-msg">Max Messages</label>
-                                                <input type="number" id="limit-chatgpt-msg" value="120" min="1">
-                                            </div>
-                                            <div class="form-group">
-                                                <label for="limit-chatgpt-hours">Window Duration (hours)</label>
-                                                <input type="number" id="limit-chatgpt-hours" value="3" min="1" max="24">
-                                            </div>
-                                        </div>
-
-                                        <div class="settings-section-title mt-3">Gemini Advanced (Manual Buffer)</div>
-                                        <div class="form-grid">
-                                            <div class="form-group">
-                                                <label for="limit-gemini-msg">Max Messages</label>
-                                                <input type="number" id="limit-gemini-msg" value="100" min="1">
-                                            </div>
-                                            <div class="form-group">
-                                                <label for="limit-gemini-hours">Window Duration (hours)</label>
-                                                <input type="number" id="limit-gemini-hours" value="24" min="1" max="168">
-                                            </div>
-                                        </div>
-
-                                        <div class="settings-section-title mt-3">Z.Ai (Manual Buffer)</div>
-                                        <div class="form-grid">
-                                            <div class="form-group">
-                                                <label for="limit-zai-msg">Max Messages</label>
-                                                <input type="number" id="limit-zai-msg" value="100" min="1">
-                                            </div>
-                                            <div class="form-group">
-                                                <label for="limit-zai-hours">Window Duration (hours)</label>
-                                                <input type="number" id="limit-zai-hours" value="24" min="1" max="168">
-                                            </div>
-                                        </div>
-
-                                        <button type="submit" class="btn-primary mt-3">Save Limits</button>
-                                    </form>
+                            <ul id="tiles-list" class="settings-lijst tegel-lijst" aria-label="Tiles"></ul>
+                            <button type="button" id="btn-arrange-tiles" class="btn-secondary mt-3"><i class="fa-solid fa-up-down-left-right"></i> Change order</button>
+                            <details class="mt-3">
+                                <summary>Services</summary>
+                                <div id="visible-blocks-list" class="visible-blocks-list mt-3">
+                                    <label class="block-toggle"><input type="checkbox" id="vb-claude" data-block="claude" checked> <span class="block-toggle-dot" style="background:var(--color-claude);"></span> Claude Pro</label>
+                                    <label class="block-toggle"><input type="checkbox" id="vb-chatgpt" data-block="chatgpt" checked> <span class="block-toggle-dot" style="background:var(--color-chatgpt);"></span> ChatGPT (incl. monthly)</label>
+                                    <label class="block-toggle"><input type="checkbox" id="vb-antigravity" data-block="antigravity" checked> <span class="block-toggle-dot" style="background:var(--color-antigravity);"></span> Antigravity</label>
+                                    <label class="block-toggle"><input type="checkbox" id="vb-gemini" data-block="gemini" checked> <span class="block-toggle-dot" style="background:var(--color-gemini);"></span> Gemini</label>
+                                    <label class="block-toggle"><input type="checkbox" id="vb-zai" data-block="zai" checked> <span class="block-toggle-dot" style="background:var(--color-zai);"></span> Z.Ai</label>
                                 </div>
+                            </details>
+                        </div>
 
-                                <!-- EXTENSION STATUS -->
-                                <div id="settings-scraper" class="glass-panel">
-                                    <h3><i class="fa-solid fa-arrows-spin"></i> Scraper Connection Status</h3>
-                                    <p class="section-desc">Read usage from open browser tabs.</p>
-
-                                    <div class="scraper-status-list mt-3">
-                                        <div class="status-item-box">
-                                            <div class="label-row">
-                                                <strong>Claude Pro Scraper:</strong>
-                                                <span id="settings-status-claude" class="badge">Inactive</span>
-                                            </div>
-                                            <p class="desc">Open <a href="https://claude.ai/settings/usage" target="_blank">claude.ai/settings/usage</a> to update your remaining tokens.</p>
-                                        </div>
-
-                                        <div class="status-item-box mt-3">
-                                            <div class="label-row">
-                                                <strong>ChatGPT Business Scraper:</strong>
-                                                <span id="settings-status-chatgpt" class="badge">Inactive</span>
-                                            </div>
-                                            <p class="desc">Open <a href="https://chatgpt.com/settings/usage?tab=overview" target="_blank">chatgpt.com Settings → Usage</a> to read limits.</p>
-                                        </div>
-
-                                        <div class="status-item-box mt-3">
-                                            <div class="label-row">
-                                                <strong>Gemini Usage API:</strong>
-                                                <span id="settings-status-gemini" class="badge">Inactive</span>
-                                            </div>
-                                            <p class="desc">Open <a href="https://gemini.google.com/usage" target="_blank">gemini.google.com/usage</a> to read limits.</p>
-                                        </div>
-
-                                        <div class="status-item-box mt-3">
-                                            <div class="label-row">
-                                                <strong>Antigravity Usage API:</strong>
-                                                <span id="settings-status-antigravity" class="badge">Inactive</span>
-                                            </div>
-                                            <p class="desc">Open <a href="https://antigravity.google.com" target="_blank">antigravity.google.com</a> to read limits.</p>
-                                        </div>
-
-                                        <div class="status-item-box mt-3">
-                                            <div class="label-row">
-                                                <strong>Z.Ai Usage API:</strong>
-                                                <span id="settings-status-zai" class="badge">Inactive</span>
-                                            </div>
-                                            <p class="desc">Open <a href="https://z.ai/manage-apikey/coding-plan/personal/usage" target="_blank">z.ai coding-plan usage</a> for five-hour limits.</p>
-                                        </div>
-
-                                        <div class="status-item-box mt-3">
-                                            <div style="display: flex; justify-content: space-between; align-items: center;">
-                                                <strong>Sync Log (Debug):</strong>
-                                                <button id="btn-clear-sync-logs" class="btn-small" style="padding: 2px 6px; font-size: 0.7rem;"><i class="fa-solid fa-eraser"></i> Clear</button>
-                                            </div>
-                                            <div id="sync-debug-logs" class="font-mono" style="background: rgba(var(--sink-rgb, 0,0,0), calc(0.25 * var(--sink-k, 1))); border: 1px solid rgba(var(--fg-rgb), 0.06); border-radius: 4px; padding: 10px; font-size: 0.75rem; max-height: 180px; overflow-y: auto; color: var(--text-muted2, #a0aec0); margin-top: 5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; user-select: text; -webkit-user-select: text;">
-                                                No sync entries yet.
-                                            </div>
-                                        </div>
-                                    </div>
+                        <div id="settings-data" class="glass-panel">
+                            <h3><i class="fa-solid fa-database"></i> Data &amp; agents</h3>
+                            <div id="history-export" class="settings-knoppen" hidden>
+                                <button type="button" class="btn-secondary" data-soort="csv"><i class="fa-solid fa-download"></i> History CSV</button>
+                                <button type="button" class="btn-secondary" data-soort="json"><i class="fa-solid fa-download"></i> History JSON</button>
+                            </div>
+                            <ul id="agents-status" class="settings-lijst" hidden><li><strong>Usage API for agents</strong><span class="health-age"></span></li></ul>
+                            <details class="mt-3">
+                                <summary>Backup</summary>
+                                <div class="settings-knoppen">
+                                    <button id="btn-export-data" class="btn-secondary-outline"><i class="fa-solid fa-download"></i> Export Data (JSON)</button>
+                                    <span id="local-data-actions" class="settings-knoppen">
+                                        <button id="btn-trigger-import" class="btn-secondary-outline"><i class="fa-solid fa-upload"></i> Import Data</button>
+                                        <input type="file" id="import-file-input" style="display: none;" accept=".json">
+                                        <button id="btn-clear-all" class="btn-danger"><i class="fa-solid fa-trash-can"></i> Clear All Data</button>
+                                    </span>
                                 </div>
                             </details>
                         </div>
@@ -1273,7 +1118,7 @@
             <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-open-add-profile">
                 <i class="fa-solid fa-user-plus"></i> Add profile
             </button>
-            <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-open-onboarding-sidebar">
+            <button class="btn-add-profile-tab sidebar-add-profile-btn ext-only" id="btn-open-onboarding-sidebar">
                 <i class="fa-solid fa-route"></i> Guided setup
             </button>
             <button class="btn-add-profile-tab sidebar-add-profile-btn" id="btn-inlog-nieuw" style="display:none;">
@@ -1402,8 +1247,12 @@
     </div>
 
     <!-- Script Entry -->
-    <script src="lib/inloggen.js?v=0.50.0"></script>
-    <script src="lib/kluis.js?v=0.50.0"></script>
-    <script src="app.js?v=0.50.0"></script>
+    <script src="lib/inloggen.js?v=0.51.0"></script>
+    <script src="lib/kluis.js?v=0.51.0"></script>
+    <script src="lib/groepen.js?v=0.51.0"></script>
+    <script src="lib/analyze.js?v=0.51.0"></script>
+    <script src="lib/settings.js?v=0.51.0"></script>
+    <script src="lib/welkom.js?v=0.51.0"></script>
+    <script src="app.js?v=0.51.0"></script>
 </body>
 </html>

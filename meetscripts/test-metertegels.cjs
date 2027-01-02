@@ -220,8 +220,11 @@ async function main() {
         schrijf({ ...meta, inlogStand: { id, ...await versleutel(SLEUTEL, id, 'stand', Date.now(), { logins: [] }) } }); await tot(() => js('inlog.aan && inlog.standOp > 0'), 'inloggen aan');
         const start = (naam, soort) => js(`inlog.poging = null; window.__start = null; window.inlogStart = w => { window.__start = w; }; inlogOpen(); document.getElementById('inlog-naam').value = '${naam}'; document.querySelector('#inlog-venster [value=${soort}]').checked = true; document.querySelector('[data-inlog=start]').click()`);
         const venster = () => js("document.getElementById('inlog-venster')?.innerText ?? ''");
-        await start('voorbeeld-b', 'codex'); assert.match(await venster(), /This name already has a tile\. Continue\?/); assert.equal(await js('window.__start'), null);
+        await start('voorbeeld-b', 'codex'); assert.match(await venster(), /Name in use\. This adds a second tile\./); assert.equal(await js('window.__start'), null);
         await leg('5-zelfde-naam', '#inlog-venster');
+        await klik('[data-inlog=naam]'); assert.deepEqual(await js("[document.getElementById('inlog-naam').value, document.querySelector('[name=inlog-dienst]:checked').value, window.__start]"), ['voorbeeld-b', 'codex', null], 'back to the name');
+        await js("inlog.logins = [{ account: 'codex-voorbeeld-b' }]"); await start('voorbeeld-b', 'codex'); assert.match(await venster(), /Name already exists/); assert.equal(await js("window.__start || document.querySelector('[data-inlog=toch]')"), null, 'the server would refuse it');
+        await js('inlog.logins = []'); await start('voorbeeld-b', 'codex');
         await klik('[data-inlog=toch]'); assert.deepEqual(await js('window.__start'), { naam: 'voorbeeld-b', soort: 'codex' });
         await start('voorbeeld-b', 'antigravity'); assert.deepEqual(await js('window.__start'), { naam: 'voorbeeld-b', soort: 'antigravity' }, 'another service');
         await start('nieuw', 'codex'); assert.deepEqual(await js('window.__start'), { naam: 'nieuw', soort: 'codex' });
