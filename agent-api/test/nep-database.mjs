@@ -15,7 +15,7 @@ export async function database(t) {
     };
     const server = http.createServer((req, res) => {
         const pad = delen(req.url).join("/"), etag = () => JSON.stringify(d.lees(pad)).length + "-" + d.puts.filter(p => p.pad === pad).length;
-        if (d.stuk) return req.socket.destroy();
+        if (d.stuk || d.weiger?.(pad, req.method)) return req.socket.destroy();
         if (req.headers.accept === "text/event-stream") {
             res.writeHead(200, { "content-type": "text/event-stream" });
             const s = { pad, res, stuur: (p, data) => res.write(`event: put\ndata: ${JSON.stringify({ path: p, data })}\n\n`) };
