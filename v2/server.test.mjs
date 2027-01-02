@@ -1,5 +1,6 @@
 // node --test v2/server.test.mjs: who gets in, what may be asked, and that the token stays on the server.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
 import { createServer, groepenVan } from "./server.mjs";
@@ -58,6 +59,18 @@ test("only the files of the website; the app always with the lock", async () => 
     const app = await vraag("/app.js?v=1");
     assert.match(app.tekst, /function initApp/); assert.ok(app.tekst.indexOf("Trial: read only") > 0 && app.tekst.indexOf("Trial: read only") < app.tekst.indexOf("const APP_VERSION"), "the lock comes first");
     assert.doesNotMatch((await vraag("/")).tekst, /proef\.js/);
+});
+test("its own name and icons; the files of the website stay as they are", async () => {
+    const html = (await vraag("/")).tekst, { tekst, kop } = await vraag("/manifest.webmanifest"), m = JSON.parse(tekst), oud = JSON.parse(fs.readFileSync(new URL("../manifest.webmanifest", import.meta.url), "utf8").replace(/^\uFEFF/, ""));
+    assert.equal(kop["content-type"], "application/manifest+json"); assert.notEqual(m.name, oud.name); assert.notEqual(m.short_name, oud.short_name);
+    assert.ok(html.includes(`<meta name="apple-mobile-web-app-title" content="${m.short_name}">`)); assert.doesNotMatch(html, /assets\/icon-/);
+    const links = [...html.matchAll(/<link rel="(?:apple-touch-)?icon"[^>]* href="([^"]+)"/g)].map(l => l[1]); assert.equal(links.length, 3);
+    for (const [src, sizes] of [...m.icons.map(i => [i.src, i.sizes]), ...links.map(l => [l, null])]) {
+        const r = await vraag("/" + src); assert.equal(r.code, 200, src);
+        if (sizes) { const b = fs.readFileSync(new URL(src, import.meta.url)); assert.equal(`${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`, sizes, src); }
+    }
+    for (const doel of ["any", "maskable"]) for (const maat of ["192x192", "512x512"]) assert.equal(m.icons.filter(i => i.purpose === doel && i.sizes === maat).length, 1, doel + maat);
+    for (const pad of ["/icoon/../server.mjs", "/icoon/%2e%2e/slot.js", "/icoon/x.js"]) assert.equal((await vraag(pad)).code, 404, pad);
 });
 test("groups: tiles and history per group, no owners or members, and a wrong form is refused", async () => {
     const config = { groepen: [{ id: "een", naam: "Een", leden: ["anna"], accounts: ["a1", "a2"] }, { id: "twee", naam: "Twee", accounts: ["a2"] }],
