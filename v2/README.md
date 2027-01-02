@@ -50,7 +50,9 @@ Alleen weergave: wie v2 opent, kan nog steeds alles zien. In `~/.config/usage-v2
 
 ## Wie mag koppelen
 
-De koppelcode geeft toegang tot alles wat de app toont, en met de inlogsleutel erin ook tot inloggen. Daarom is "Pair a phone" alleen voor eigen apparaten en is er geen knop om iemand anders uit te nodigen. Het openen van een uitnodiging zit klaar in `lib/welkom.js` (`uitnodigingRuil`), maar doet niets tot de server een eenmalige code per persoon kan inwisselen.
+Zonder toegang per persoon geeft de koppelcode toegang tot alles wat de app toont, met de inlogsleutel erin ook tot inloggen. "Pair a phone" is dan alleen voor eigen apparaten en uitnodigen is onzichtbaar.
+
+Biedt de server toegang per persoon aan (`meta.toegang`, zie `agent-api/README.md`), dan vervalt die code en staat in Settings "People & devices". Een uitnodiging is een link met een eenmalige code; het toestel ruilt die voor een persoonlijke sleutel (`lib/toegang.js`, `lib/leden.js`). Het slot laat dan alleen versleutelde berichten naar het eigen adres of naar dat van de code door. De cijfers, groepen en historie van de gedeelde `/api` gebruikt zo'n toestel niet: daar staat iedereen in. Wie de proef kan openen, kan `/api` zelf nog wel opvragen; nodig dus geen anderen uit op de proef zelf.
 
 ## Weghalen
 

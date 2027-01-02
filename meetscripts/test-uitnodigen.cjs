@@ -68,7 +68,7 @@ const UA = { android: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KH
             assert.match(await anna.tekst('#settings-toegang'), /People & devices[\s\S]*Studio[\s\S]*Anna[\s\S]*You[\s\S]*Samen[\s\S]*Bram/); assert.equal(await anna.ziet('#client-pair-phone'), false);
             await anna.plaatje('1-beheer-pc', '#settings-toegang');
             const t = await toestel(w.site); assert.equal(await t.ziet('#settings-toegang'), false);
-            await t.js(`handleQRResult('usage-login:#lk=${w.gedeeld}')`); await tot(() => t.js("kluisAlleen() && document.querySelectorAll('.mp-card').length > 0"), 'shared address');
+            await t.js('window.__voor = 1'); await t.js(`handleQRResult('usage-login:#lk=${w.gedeeld}')`); await tot(() => t.js("!window.__voor && document.readyState === 'complete' && kluisAlleen() && document.querySelectorAll('.mp-card').length > 0"), 'shared address');
             await t.js(`document.querySelector('[data-tab="tab-settings"]').click()`); assert.deepEqual([await t.ziet('#settings-toegang'), await t.ziet('#nav-toegang'), await t.ziet('#client-pair-phone'), await t.js("document.querySelectorAll('[data-leden]').length")], [false, false, true, 0]); await t.sluit();
         });
         for (const soort of ['pc', 'android', 'iphone']) await proef(`new member, the whole way: link, install, join, only the own group (${soort})`, async () => {
