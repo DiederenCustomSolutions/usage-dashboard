@@ -6502,6 +6502,7 @@ function processNormalizedCloudDoc(doc, syncClient, isManual) {
         state.addResults    = doc.addResults || {};
         state.chromeInlog   = doc.chromeInlog === true;
         state.cloudClients  = doc.clients || {};
+        toegangVerwerk(doc);
         inlogVerwerk(doc);
         if (syncClient.kluis) kluisTeken(); else kluisAanbod(doc);
         if (doc.profiles && Object.keys(doc.profiles).length > 0) {
@@ -6917,6 +6918,7 @@ function startFastPollingForRemoteSync(baseline) {
         }
 
         const syncClient = isSyncClient();
+        if (!syncClient) { clearInterval(fastPollIntervalId); fastPollIntervalId = null; stopSpinners(); return; }   // koppeling intussen weg
         cs2ReadState(syncClient)
         .then(doc => {
             if (processPollResult(doc)) {
@@ -7418,7 +7420,6 @@ function initQRScanner() {
     if (details && !DB.isExtension) {
         details.open = true;
         document.getElementById("pairing-input-url").placeholder = "Paste the pairing link here";
-        document.getElementById("btn-open-invite").addEventListener("click", () => welkomLink(document.getElementById("invite-input-url").value.trim(), "That is not an invite link."));
     }
     if (details && icon) {
         details.addEventListener("toggle", () => {
@@ -7570,6 +7571,8 @@ function readQRPicture(file) {
 // gevraagd: an invite, whose own window already asked about the login key. True when the pairing is there.
 function handleQRResult(rawUrl, gevraagd = false) {
     closeQRScanner();
+    const uitnodiging = toegangUit(rawUrl);
+    if (uitnodiging) return toegangKrijg(uitnodiging);
     if (kluisAlleen()) {
         const sleutel = inlogUitLink(rawUrl);
         if (sleutel) kluisNieuweSleutel(sleutel);

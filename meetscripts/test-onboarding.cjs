@@ -1,5 +1,5 @@
 // node meetscripts/test-onboarding.cjs [--net] [--foto=<folder>] [--alleen=<text in the name of a check>] [--zonder=<text>]
-// A new user and a new device, from the start screen to figures, in the trial (login on and off) and on the website. Made-up data,
+// A new device, from the start screen to figures, in the trial (login on and off) and on the website; a new user: test-uitnodigen.cjs. Made-up data,
 // headless Edge with its own profile; nothing leaves this pc. --net loads the real fonts and icons for the pictures.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -48,35 +48,8 @@ async function tot(fn, wat) { for (let i = 0; i < 240; i++) { let v; try { v = a
     // A device that is paired and has the login key, as an existing user has.
     const bestaand = async (w, basis, o) => { const t = await toestel(basis, o); ja = true; await t.js(`handleQRResult(${JSON.stringify(w.allesIn)})`); await t.tegels(3); await tot(() => t.js('!!inlogSleutel() && inlog.aan'), 'key'); return t; };
     const mis = [], proef = async (naam, fn) => { if ((alleen && !naam.includes(alleen)) || (zonder && naam.includes(zonder))) return; vragen.length = 0; try { await fn(); console.log('ok   ' + naam); } catch (e) { mis.push(naam); console.log('FAIL ' + naam + '\n     ' + String(e.stack).split('\n').slice(0, 12).join('\n     ')); } };
-    const [aan, uit, nu] = await Promise.all([{ uitnodigen: true }, { uitnodigen: true, inloggen: false }, { inloggen: false }].map(maakWereld));
+    const [aan, uit] = await Promise.all([{}, { inloggen: false }].map(maakWereld));
     try {
-        for (const telefoon of [false, true]) await proef(`new user: invite, join, own account, tile (${telefoon ? 'phone' : 'pc'})`, async () => {
-            const w = aan, naam = telefoon ? 'daan' : 'cato', link = w.nodig(w.v2), t = await toestel(w.v2, { telefoon });
-            assert.match(await t.tekst('#login-container'), /Add your own device[\s\S]*Scan QR Code[\s\S]*Choose image[\s\S]*New here\?[\s\S]*Ask the dashboard owner for an invite/); assert.equal(await t.ziet('.bij-dicht'), false);
-            await t.plaatje('1-beginscherm-met-uitnodigen');
-            await t.vul('#invite-input-url', 'https://voorbeeld.invalid/'); await t.klik('#btn-open-invite'); assert.match(await t.js("[...document.querySelectorAll('.toast-notification')].pop().textContent"), /not an invite link/);
-            await t.ga(link); await tot(() => t.ziet('#uitnodiging-venster'), 'invite window'); await t.plaatje('2-uitnodiging');
-            assert.equal(await t.js('location.hash'), '');
-            // Closed and opened again: the invite is still there.
-            await t.ga(w.v2); await tot(() => t.ziet('#uitnodiging-venster'), 'invite window again'); assert.equal(await t.js('isSyncClient()'), null);
-            await t.klik('[data-uitnodiging=ja]');
-            await t.venster('Add your own account'); await t.plaatje('3-eigen-account');
-            assert.deepEqual(vragen, [], 'the invite window was the question'); assert.equal(await t.js('inlogSleutel()'), w.SLEUTEL); assert.equal(await t.js("JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('uitnodiging')"), false);
-            assert.doesNotMatch(await t.tekst('#inlog-venster'), /Claude|Not available/); assert.match(await t.tekst('#inlog-venster'), /ChatGPT account[\s\S]*Google account/);
-            // Cancelled: the bar leads back, also after the page was closed.
-            await t.klik('[data-inlog=sluit]'); await tot(() => t.ziet('[data-welkom=verder]'), 'bar'); await t.plaatje('4-later-verder');
-            await t.klik('[data-welkom=verder]'); await t.venster('Add your own account');
-            await t.vul('#inlog-naam', naam); await t.klik('[data-inlog=start]');
-            const id = await tot(async () => Object.entries(w.wie).find(([, v]) => v.naam === naam)?.[0], 'start'); await w.link(id, naam, 'codex');
-            await t.venster('ABCD-12345'); await t.plaatje('5-inloggen');
-            await t.ga(w.v2); await t.venster('ABCD-12345');
-            await w.ingelogd(); await t.venster('Logged in'); await t.plaatje('6-ingelogd'); await t.klik('[data-inlog=sluit]');
-            await tot(() => t.ziet('[data-welkom=ververs]'), 'waiting for the tile'); await t.plaatje('7-tegel-komt');
-            await t.klik('[data-welkom=ververs]'); await tot(async () => (await t.tekst('#multi-profile-grid')).toLowerCase().includes(naam), 'tile');
-            await tot(async () => !(await t.ziet('#welkom-balk')), 'bar gone'); await tot(() => t.js(`(r => r.top < innerHeight && r.bottom > 0)([...document.querySelectorAll('.mp-card')].find(k => k.innerText.toLowerCase().includes('${naam}')).getBoundingClientRect())`), 'own tile in view'); await t.js(`[...document.querySelectorAll('.mp-card')].find(k => k.innerText.toLowerCase().includes('${naam}')).scrollIntoView({ block: 'center' })`); await t.plaatje('8-eigen-tegel');
-            assert.equal(await t.js("localStorage.getItem('lt_welkom')"), null); await t.ga(w.v2); await t.tegels(3); await slaap(400); assert.deepEqual([await t.ziet('#welkom-balk'), await t.ziet('#inlog-venster')], [false, false]);
-            await t.sluit();
-        });
         await proef('trial with login on: only the login message is written, with the version it was read at', async () => {
             const w = aan, rest = m => JSON.stringify({ ...m, inlogVraag: 0 }), t = await bestaand(w, w.v2);
             await t.js('inlogOpen()'); await t.venster('Add user'); await t.vul('#inlog-naam', 'fleur'); await t.klik('[data-inlog=start]'); await tot(() => Object.values(w.wie).some(v => v.naam === 'fleur'), 'start'); await t.klik('[data-inlog=sluit]'); await slaap(500);
@@ -109,13 +82,10 @@ async function tot(fn, wat) { for (let i = 0; i < 240; i++) { let v; try { v = a
             assert.equal(w.geschreven.length, voor, 'nothing got out'); assert.equal(await t.js(`__schrijf(async m => ${eerste})`), 200, 'and the good one still does');
             assert.equal(await t.js("!!document.getElementById('btn-open-add-measuring')"), false); await t.sluit();
         });
-        for (const telefoon of [false, true]) await proef(`trial with login off: joining works, adding says when (${telefoon ? 'phone' : 'pc'})`, async () => {
-            const w = uit, link = w.nodig(w.v2), t = await toestel(w.v2, { telefoon }), BIJ = 'Login starts Tuesday 5 January';
-            await t.vul('#invite-input-url', link); await t.klik('#btn-open-invite'); await tot(() => t.ziet('#uitnodiging-venster'), 'window'); await t.klik('[data-uitnodiging=ja]');
-            await t.tegels(3); await tot(async () => (await t.tekst('#welkom-balk')).includes(BIJ), 'bar'); await t.plaatje('proef-inloggen-uit');
-            assert.deepEqual([await t.ziet('#inlog-venster'), await t.ziet('[data-welkom=verder]'), await t.js("(e => [e.tagName, e.textContent, e.style.display])(document.getElementById('btn-inlog-nieuw'))")], [false, false, ['P', BIJ, '']]);
-            await t.js('inlogOpen()'); assert.equal(await t.ziet('#inlog-venster'), false);
-            await t.klik('[data-welkom=klaar]'); assert.equal(await t.ziet('#welkom-balk'), false); await t.sluit();
+        for (const telefoon of [false, true]) await proef(`trial with login off: adding says when, and nothing is written (${telefoon ? 'phone' : 'pc'})`, async () => {
+            const w = uit, t = await toestel(w.koppel(w.v2), { telefoon }), BIJ = 'Login starts Tuesday 5 January'; await t.tegels(3);
+            await tot(async () => JSON.stringify(await t.js("(e => [e.tagName, e.textContent, e.style.display])(document.getElementById('btn-inlog-nieuw'))")) === JSON.stringify(['P', BIJ, '']), 'says when');
+            await t.js('inlogOpen()'); assert.deepEqual([await t.ziet('#inlog-venster'), await t.ziet('#welkom-balk')], [false, false]); await t.sluit();
             assert.deepEqual(w.geschreven.filter(g => g.van + '/' === w.v2), []);
         });
         for (const telefoon of [false, true]) await proef(`new device: one code arranges everything (${telefoon ? 'phone' : 'pc'})`, async () => {
@@ -135,34 +105,23 @@ async function tot(fn, wat) { for (let i = 0; i < 240; i++) { let v; try { v = a
             await t.klik('[data-tab="tab-settings"]'); await t.js("document.getElementById('client-pair-phone').open = true"); await slaap(300);
             await t.klik('#btn-copy-pair'); assert.deepEqual(await t.js('__klem'), [w.koppel(w.v2)]); await t.sluit();
         });
-        await proef('invite: cancel leaves nothing, it works once, and another dashboard is only replaced after a yes', async () => {
-            const w = aan, link = w.nodig(w.v2), t = await toestel(link); await tot(() => t.ziet('#uitnodiging-venster'), 'window'); await t.klik('[data-uitnodiging=nee]');
-            assert.deepEqual([await t.ziet('#uitnodiging-venster'), await t.js('localStorage.length'), await t.ziet('#start-invite'), w.uitnodigingen.size], [false, 0, true, 1]);
-            await t.js(`localStorage.setItem('lt_sync_client_config', JSON.stringify({ enabled: true, pairingKey: 'X', binId: 'ander', provider: 'firebase' }))`); vragen.length = 0; ja = false;
-            await t.ga(link); await tot(() => t.ziet('#uitnodiging-venster'), 'window'); await t.klik('[data-uitnodiging=ja]'); await tot(() => vragen.length, 'question'); await slaap(300);
-            assert.deepEqual([vragen, await t.js('isSyncClient().binId'), await t.js("localStorage.getItem('lt_welkom')")], [['Replace the current pairing?'], 'ander', null]); ja = true;
-            await t.ga(link); await tot(() => t.ziet('#uitnodiging-venster'), 'window'); await t.klik('[data-uitnodiging=ja]'); await tot(async () => /Used or expired/.test(await t.tekst('#uitnodiging-venster')), 'used'); await t.sluit();
-        });
-        for (const telefoon of [false, true]) await proef(`as it is now, without invites: says so, and nothing hands out the code to another person (${telefoon ? 'phone' : 'pc'})`, async () => {
-            const w = nu, t = await toestel(w.v2, { telefoon });
-            assert.match(await t.tekst('#start-invite'), /Invites come later\. Ask the dashboard owner/); assert.deepEqual([await t.ziet('#invite-input-url'), await t.ziet('#btn-open-invite')], [false, false]); await t.plaatje('proef-nu-beginscherm');
-            await t.ga(w.nodig(w.v2)); await tot(async () => /not available yet/.test(await t.js("document.querySelector('.toast-notification')?.textContent || ''")), 'message'); assert.deepEqual([await t.js('localStorage.length'), await t.js('location.hash')], [0, '']); await t.sluit();
-            const g = await bestaand(w, w.v2, { telefoon }); await g.klik('[data-tab="tab-settings"]'); assert.doesNotMatch(await g.js("document.getElementById('settings-sync').textContent"), /invite someone/i);
+        for (const telefoon of [false, true]) await proef(`a server without access per person: nothing of it in Settings (${telefoon ? 'phone' : 'pc'})`, async () => {
+            const g = await bestaand(uit, uit.v2, { telefoon }); await g.klik('[data-tab="tab-settings"]'); assert.equal(await g.ziet('#settings-toegang'), false); assert.doesNotMatch(await g.tekst('#tab-settings'), /invite|\bPeople\b/i);
             await g.js("document.getElementById('client-pair-phone').open = true"); assert.match(await g.tekst('#client-pair-phone'), /Only for your own devices/); await g.sluit();
         });
-        await proef('website: the same way in, without the guide of the extension', async () => {
-            const w = aan, gast = await bestaand(w, w.site), link = w.nodig(w.site);
-            assert.deepEqual(await gast.js("['getting-started-banner', 'btn-open-onboarding-sidebar'].map(id => getComputedStyle(document.getElementById(id)).display)"), ['none', 'none']); await gast.sluit();
-            const t = await toestel(link); assert.match(await t.tekst('.pairing-hint'), /Settings, Pair a phone/); await tot(() => t.ziet('#uitnodiging-venster'), 'window'); await t.klik('[data-uitnodiging=ja]'); await t.venster('Add your own account');
-            // A pasted code, for the other service.
+        await proef('website: start screen, login with a pasted code, sign out', async () => {
+            const w = aan, t = await bestaand(w, w.site);
+            assert.deepEqual(await t.js("['getting-started-banner', 'btn-open-onboarding-sidebar'].map(id => getComputedStyle(document.getElementById(id)).display)"), ['none', 'none']);
+            await t.js('inlogOpen()'); await t.venster('Add user');
             await t.vul('#inlog-naam', 'eva'); await t.js("document.querySelector('[value=antigravity]').checked = true"); await t.klik('[data-inlog=start]');
             const id = await tot(async () => Object.entries(w.wie).find(([, v]) => v.naam === 'eva')?.[0], 'start'); await w.link(id, 'eva', 'antigravity'); await t.venster('Open login page'); await t.vul('#inlog-code', 'verzonnen/code'); await t.klik('[data-inlog=code]');
-            await tot(async () => Object.values(await w.vragen()).some(v => v?.type === 'code'), 'code'); await w.antwoord(id, { stap: 'fout', fout: 'code' }); await t.venster('Code not accepted'); await t.klik('[data-inlog=sluit]'); await tot(() => t.ziet('[data-welkom=verder]'), 'bar after a failure');
-            await t.js("document.getElementById('btn-logout').click()"); await tot(() => t.ziet('#start-invite'), 'start screen'); assert.equal(await t.js("localStorage.getItem('lt_welkom')"), null); await t.sluit();
+            await tot(async () => Object.values(await w.vragen()).some(v => v?.type === 'code'), 'code'); await w.antwoord(id, { stap: 'fout', fout: 'code' }); await t.venster('Code not accepted'); await t.klik('[data-inlog=sluit]'); assert.equal(await t.ziet('#welkom-balk'), false);
+            await t.js("document.getElementById('btn-logout').click()"); await tot(() => t.ziet('#start-invite'), 'start screen'); assert.match(await t.tekst('.pairing-hint'), /Settings, Pair a phone/);
+            await t.vul('#invite-input-url', 'https://voorbeeld.invalid/'); await t.klik('#btn-open-invite'); await tot(async () => /not an invite link/.test(await t.js("[...document.querySelectorAll('.toast-notification')].pop()?.textContent || ''")), 'message'); await t.sluit();
         });
         await proef('no errors in the page', async () => assert.deepEqual(fouten, []));
     } finally {
-        await cdp('Browser.close').catch(() => {}); await Promise.race([dichtGegaan, slaap(5000)]); for (const w of [aan, uit, nu]) w.stop();
+        await cdp('Browser.close').catch(() => {}); await Promise.race([dichtGegaan, slaap(5000)]); for (const w of [aan, uit]) w.stop();
         fs.rmSync(profiel, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
     if (mis.length) { console.log(`${mis.length} failed`); process.exit(1); }
