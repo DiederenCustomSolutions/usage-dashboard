@@ -206,6 +206,13 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             assert.match(van('Anna werk')[1], /38%.*29%/); assert.equal(van('Anna werk')[0], ''); assert.match(van('Cato · ChatGPT')[1], /Month used 40%/);
             assert.deepEqual(await p.js("(v => [v.open, v.querySelector('summary').textContent, v.querySelectorAll('li').length])(document.getElementById('accounts-ended'))"), [false, 'Ended (2)', 2]);
         });
+        await proef('analyze: tokens of Claude carry no name of a person', async () => {
+            const wie = () => p.js("[...document.querySelectorAll('.model-lijst li')].map(l => [l.querySelector('.model-naam').childNodes[1].textContent, l.querySelector('small').textContent]).filter(([m]) => /claude/.test(m)).map(([, w]) => w)");
+            assert.deepEqual(await wie(), ['Claude, not split', 'Claude, not split']);
+            await p.js("(k => { k.value = 'claude'; k.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('analyze-account'))"); await tot(() => p.js("analyze.grafiek?.data.datasets.length === 1"), 'one account');
+            assert.deepEqual(await wie(), ['Claude, not split', 'Claude, not split']);
+            await p.js("(k => { k.value = ''; k.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('analyze-account'))"); await tot(() => p.js("analyze.grafiek?.data.datasets.length === 3"), 'all again');
+        });
         await proef('analyze: period, limit and account choose what is asked and drawn', async () => {
             assert.deepEqual(await p.js("analyze.grafiek.data.datasets.map(d => d.label)"), ['Claude Anna', 'ChatGPT Anna', 'ChatGPT Bram']);
             assert.ok(await p.js("analyze.grafiek.data.datasets[1].data.includes(null)"), 'a gap stays a gap');
@@ -254,7 +261,7 @@ const open = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().
             await q.js("document.getElementById('profile-switcher-menu').style.display = 'none'"); bewaar(`groepen-dashboard-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
             await q.tab('analytics'); await tot(() => q.js('!!analyze.grafiek'), 'chart');
             let a = await analyse(); assert.equal(a.rijen.length, 2); assert.match(a.rijen.join('|'), /Anna werk · Claude[^|]* Best/); assert.deepEqual([a.lijnen, a.keuze, a.klaar], [['Claude Anna', 'ChatGPT Bram'], ['', 'claude', 'account2', 'account3'], 1]);
-            assert.deepEqual([...new Set(a.modellen)].sort(), ['ChatGPT Bram', 'Claude Anna']); bewaar(`groepen-analyze-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
+            assert.deepEqual([...new Set(a.modellen)].sort(), ['ChatGPT Bram', 'Claude, not split']); bewaar(`groepen-analyze-${telefoon ? 'telefoon' : 'pc'}`, await q.beeld());
             // An account of this group that is not in the next one: the choice goes back to all of them.
             await q.js("(k => { k.value = 'account2'; k.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('analyze-account'))"); await tot(async () => (await analyse()).lijnen.join() === 'ChatGPT Bram', 'one account');
             await kies('Groep Een'); await tot(async () => (await analyse()).lijnen.join() === 'Claude Anna', 'other group'); a = await analyse();

@@ -21,7 +21,7 @@
     const isStart = i => i.type === "start" && (heeft(i, "type", "account") || heeft(i, "type", "naam", "soort"));
     const isInlog = i => isObject(i) && Object.values(i).every(v => typeof v === "string") && (isStart(i) || (i.type === "code" && heeft(i, "type", "code")) || (i.type === "stop" && heeft(i, "type")));
     // The new meta is the one that was read plus one new message that opens with the login key of this device. Anything else throws.
-    async function schrijf(url, vraag, opties) {
+    async function keur(url, vraag, opties) {
         const wie = isSyncClient(), versie = new Headers(opties.headers).get("if-match"), ruw = opties.body;
         if (vraag instanceof Request || url.search || typeof ruw !== "string" || !gelezen.has(versie) || META.exec(url.pathname)[1] !== wie.binId) nee();
         const open = tekst => { const d = JSON.parse(tekst); return heeft(d, "data") ? JSON.parse(CryptoSync.decrypt(d.data, wie.pairingKey)) : nee(); };
@@ -30,8 +30,11 @@
         const anders = Object.keys(nieuw).filter(id => !Object.hasOwn(oud, id) || !gelijk(oud[id], nieuw[id])), [id] = anders, b = nieuw[id];
         if (anders.length !== 1 || !/^[\w-]{22}$/.test(id) || !heeft(b, "n", "iv", "d") || !Number.isSafeInteger(b.n) || (oud[id] && !(b.n > oud[id].n))) nee();
         if (!isInlog(await inlogOntsleutel(id, "app", b))) nee();
-        return echt(url.href, { method: "PUT", headers: { "Content-Type": "application/json", "if-match": versie }, body: ruw });
+        return { method: "PUT", headers: { "Content-Type": "application/json", "if-match": versie }, body: ruw };
     }
+
+    // Whatever goes wrong while checking is the same no; an error of the network itself stays what it is.
+    const schrijf = async (url, vraag, opties) => echt(url.href, await keur(url, vraag, opties).catch(nee));
 
     window.fetch = async (vraag, opties = {}) => {
         const wijze = (opties.method || (vraag instanceof Request ? vraag.method : "GET")).toUpperCase();
